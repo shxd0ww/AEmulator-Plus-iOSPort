@@ -24,5 +24,9 @@ struct RootView: View {
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
+        .fullScreenCover(item: $model.activeRom) { rom in
+            VmSessionView(rom: rom)
+                .environmentObject(model)
+        }
     }
 }
