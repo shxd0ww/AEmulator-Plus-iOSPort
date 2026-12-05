@@ -87,7 +87,39 @@ binderd.c:10:10: fatal error: 'bits/wordsize.h' file not found
 
 It also includes `<sys/epoll.h>`, `<sys/un.h>`, Linux socket and mmap semantics.
 
-### Probe D: shipped binaries
+### Probe D: QEMU 8.2.4 + all AEmulator patches on macOS for iOS
+
+`engine/aemulator/ios/probe-qemu-ios.sh` downloads QEMU 8.2.4, applies the
+AEmulator patch set, and invokes QEMU's configure with the iOS SDK clang.
+
+First attempt:
+
+```text
+== configure for iOS arm64 ==
+ERROR: Unknown target name 'arm-linux-user'
+```
+
+Second attempt, forcing the feature:
+
+```text
+--enable-linux-user --target-list=arm-linux-user
+ERROR: linux-user not supported on this architecture
+```
+
+This is the hard blocker: QEMU's `linux-user` build is not available for a
+Darwin arm64 host. It is not a missing flag or a missing SDK. A Darwin host
+backend must be added to QEMU before an iOS build is possible.
+
+The patch probe also reports:
+
+```text
+patch failed (continuing): 0104-x86-sysenter-emulated-1.patch
+```
+
+That patch is x86-only; it is not needed for the ARM target, but the complete
+patch set must be made applicable before a release build.
+
+### Probe E: shipped binaries
 
 `readelf` on `libqemu_arm.so`:
 
