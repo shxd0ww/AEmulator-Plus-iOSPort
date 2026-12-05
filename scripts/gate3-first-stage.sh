@@ -45,7 +45,7 @@ mount -t tmpfs tmpfs /upper
 mkdir -p /upper/upper /upper/work
 mount -t overlay overlay -o lowerdir=/system,upperdir=/upper/upper,workdir=/upper/work /mnt/overlay || { echo "AEMU_GATE3_OVERLAY_FAIL"; exec /bin/sh; }
 echo "AEMU_GATE3_OVERLAY_OK"
-exec /mnt/overlay/system/bin/init
+exec /mnt/overlay/bin/init
 INIT
 chmod +x "$OUT/root/init"
 (cd "$OUT/root" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9 > "$OUT/initramfs-gate3.cpio.gz")
