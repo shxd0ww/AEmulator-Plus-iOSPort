@@ -8,7 +8,8 @@ let package = Package(
         .library(name: "AEmulatorCore", targets: ["AEmulatorCore"])
     ],
     targets: [
-        .target(name: "AEmulatorCore"),
-        .testTarget(name: "AEmulatorCoreTests", dependencies: ["AEmulatorCore"])
+        .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
+        .target(name: "AEmulatorCore", dependencies: ["CZlib"]),
+        .testTarget(name: "AEmulatorCoreTests", dependencies: ["AEmulatorCore", "CZlib"])
     ]
 )

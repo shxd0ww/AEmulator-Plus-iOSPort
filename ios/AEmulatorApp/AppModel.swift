@@ -62,8 +62,8 @@ final class AppModel: ObservableObject {
         if let reason = engine.availability.unavailableReason {
             return reason
         }
-        guard rom.format == .androidX86ISO else {
-            return "This build boots Android-x86 ISO images. \(rom.format.displayName) support is not wired to the engine yet."
+        guard rom.format == .androidX86ISO || rom.format == .recoveryZip else {
+            return "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(rom.format.displayName) support is not wired to the engine yet."
         }
         guard let url = romURL(for: rom) else {
             return "The ROM file is missing from the library."

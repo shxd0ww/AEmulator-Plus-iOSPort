@@ -20,6 +20,38 @@ final class QemuRunner: ObservableObject {
     private let vnc = VNCClient()
     private var shutdown: (@convention(c) (Int32) -> Void)?
 
+    private struct QemuTarget {
+        let binary: String
+        let framework: String
+        let machine: String
+        let console: String
+        let usesVirtioGPU: Bool
+    }
+
+    private static let x86Target = QemuTarget(
+        binary: "qemu-system-x86_64",
+        framework: "qemu-x86_64-softmmu",
+        machine: "pc",
+        console: "ttyS0",
+        usesVirtioGPU: false
+    )
+
+    private static let arm64Target = QemuTarget(
+        binary: "qemu-system-aarch64",
+        framework: "qemu-aarch64-softmmu",
+        machine: "virt",
+        console: "ttyAMA0",
+        usesVirtioGPU: true
+    )
+
+    private static func target(for architecture: KernelArchitecture) -> QemuTarget? {
+        switch architecture {
+        case .x86, .x86_64: return x86Target
+        case .arm64: return arm64Target
+        case .arm: return nil
+        }
+    }
+
     /// Probe entry point: boot the bundled Alpine kernel.
     func start() {
         startProbe()
@@ -32,29 +64,78 @@ final class QemuRunner: ObservableObject {
             log = "vmlinuz or initramfs is missing from the probe bundle."
             return
         }
-        guard let arguments = baseArguments(memory: "512") else { return }
+        guard let arguments = baseArguments(target: Self.x86Target, memory: "512") else { return }
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
                 "-initrd", initrd.path,
                 "-append", "console=tty0 console=ttyS0 panic=-1",
             ],
+            framework: Self.x86Target.framework,
             bootMessage: "Booting the probe kernel…\n"
         )
     }
 
-    /// Main app entry point. Only ISO images are wired to the engine so far.
+    /// Main app entry point: Android-x86 ISO or a CWM/TWRP ZIP with boot.img.
     func start(romURL: URL, format: FirmwareFormat) {
         guard !running else { return }
-        guard format == .androidX86ISO else {
-            log = "This build boots Android-x86 ISO images. \(format.displayName) support is not wired to the engine yet."
-            vncStatus = "ISO only"
+        switch format {
+        case .androidX86ISO:
+            guard let arguments = baseArguments(target: Self.x86Target, memory: "1536") else { return }
+            run(
+                arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
+                framework: Self.x86Target.framework,
+                bootMessage: "Booting \(romURL.lastPathComponent)…\n"
+            )
+        case .recoveryZip:
+            prepareRecoveryZip(romURL)
+        default:
+            log = "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(format.displayName) support is not wired to the engine yet."
+            vncStatus = "ISO and recovery ZIP only"
+        }
+    }
+
+    private func prepareRecoveryZip(_ romURL: URL) {
+        log = "Reading \(romURL.lastPathComponent)…\n"
+        vncStatus = "Preparing recovery ZIP"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("recovery-\(UUID().uuidString)", isDirectory: true)
+                let boot = try RecoveryZip.prepare(zipURL: romURL, outputDirectory: directory)
+                DispatchQueue.main.async {
+                    self.startRecovery(boot, romURL: romURL)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.log = "Recovery ZIP: \(error.localizedDescription)\n"
+                    self.vncStatus = "Cannot boot ZIP"
+                }
+            }
+        }
+    }
+
+    private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL) {
+        guard !running else { return }
+        guard let target = Self.target(for: boot.architecture) else {
+            log = "This recovery ZIP carries a 32-bit ARM kernel. The shipped iOS QEMU frameworks include x86, x86_64 and ARM64 only, so this ZIP cannot boot here.\n"
+            vncStatus = "Unsupported kernel"
             return
         }
-        guard let arguments = baseArguments(memory: "1536") else { return }
+        guard let arguments = baseArguments(target: target, memory: "1536") else { return }
+        var append = boot.commandLine
+        if !append.contains("console=") {
+            append += (append.isEmpty ? "" : " ") + "console=\(target.console)"
+        }
         run(
-            arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
-            bootMessage: "Booting \(romURL.lastPathComponent)…\n"
+            arguments: arguments + [
+                "-kernel", boot.kernelURL.path,
+                "-initrd", boot.ramdiskURL.path,
+                "-append", append,
+            ],
+            framework: target.framework,
+            bootMessage: "Booting \(romURL.lastPathComponent) (\(boot.architecture.displayName), \(boot.systemFileCount) system files)…\n"
         )
     }
 
@@ -67,7 +148,7 @@ final class QemuRunner: ObservableObject {
         vnc.sendPointer(x: x, y: y, buttons: buttons)
     }
 
-    private func baseArguments(memory: String) -> [String]? {
+    private func baseArguments(target: QemuTarget, memory: String) -> [String]? {
         guard let resources = Bundle.main.resourceURL else {
             log = "The app bundle has no resources directory."
             return nil
@@ -84,33 +165,38 @@ final class QemuRunner: ObservableObject {
             _ = freopen(path, "w", stderr)
         }
 
-        return [
-            "qemu-system-x86_64",
-            "-machine", "pc",
+        var arguments = [
+            target.binary,
+            "-machine", target.machine,
             "-accel", "tcg,thread=single,tb-size=128",
             "-smp", "2",
             "-m", memory,
             "-nodefaults",
-            "-vga", "std",
             "-vnc", "127.0.0.1:0",
             "-serial", "file:\(serial.path)",
             "-monitor", "none",
             "-no-reboot",
             "-L", bios.path,
         ]
+        if target.usesVirtioGPU {
+            arguments += ["-device", "virtio-gpu-pci", "-cpu", "max"]
+        } else {
+            arguments += ["-vga", "std"]
+        }
+        return arguments
     }
 
-    private func run(arguments: [String], bootMessage: String) {
+    private func run(arguments: [String], framework: String, bootMessage: String) {
         guard let frameworks = Bundle.main.privateFrameworksURL else {
             log = "The app bundle has no Frameworks directory."
             return
         }
-        let framework = frameworks.appendingPathComponent("qemu-x86_64-softmmu.framework/qemu-x86_64-softmmu")
-        guard FileManager.default.fileExists(atPath: framework.path) else {
+        let frameworkURL = frameworks.appendingPathComponent("\(framework).framework/\(framework)")
+        guard FileManager.default.fileExists(atPath: frameworkURL.path) else {
             log = "QEMU is missing. Run scripts/fetch-utm-qemu.sh before building."
             return
         }
-        guard let handle = dlopen(framework.path, RTLD_NOW | RTLD_LOCAL) else {
+        guard let handle = dlopen(frameworkURL.path, RTLD_NOW | RTLD_LOCAL) else {
             log = "dlopen failed: \(String(cString: dlerror()))"
             return
         }
@@ -184,7 +270,7 @@ final class QemuRunner: ObservableObject {
             allocatedArguments.forEach { free(UnsafeMutableRawPointer($0)) }
             allocatedEnvironment.forEach { free(UnsafeMutableRawPointer($0)) }
         }
-        worker.name = "qemu-system-x86_64"
+        worker.name = framework
         worker.stackSize = 8 << 20
         thread = worker
         worker.start()

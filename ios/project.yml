@@ -31,6 +31,10 @@ targets:
         embed: true
         link: false
         platformFilter: iOS
+      - framework: QemuProbe/Frameworks/qemu-aarch64-softmmu.framework
+        embed: true
+        link: false
+        platformFilter: iOS
       - framework: QemuProbe/Frameworks/pixman-1.0.framework
         embed: true
         link: false

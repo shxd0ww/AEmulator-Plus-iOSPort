@@ -74,9 +74,10 @@ def walk(name):
         walk(dependency)
 
 
-walk("qemu-x86_64-softmmu")
-if "qemu-x86_64-softmmu" not in seen:
-    sys.exit("qemu-x86_64-softmmu.framework is not in the IPA")
+for root in ("qemu-x86_64-softmmu", "qemu-aarch64-softmmu"):
+    walk(root)
+    if root not in seen:
+        sys.exit(f"{root}.framework is not in the IPA")
 
 total = 0
 for name in ordered:
