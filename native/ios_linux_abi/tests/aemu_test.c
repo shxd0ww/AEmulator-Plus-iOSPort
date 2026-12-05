@@ -125,6 +125,6 @@ int main(int argc, char **argv) {
     }
     printf("phase-0: JIT and interpreter passed twice\n");
     printf("phase-1: sandboxed openat/read/write passed twice\n");
-    printf("phase-2: binder SOCK_SEQPACKET transport passed\n");
+    printf("phase-2: binder message-boundary transport passed\n");
     return 0;
 }

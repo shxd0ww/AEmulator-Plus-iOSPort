@@ -59,5 +59,5 @@ Expected tail:
 ```text
 phase-0: JIT and interpreter passed twice
 phase-1: sandboxed openat/read/write passed twice
-phase-2: binder SOCK_SEQPACKET transport passed
+phase-2: binder message-boundary transport passed
 ```
