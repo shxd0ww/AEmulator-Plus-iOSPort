@@ -11,6 +11,11 @@ extension Data {
         return withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }.littleEndian
     }
 
+    func le64(_ offset: Int) -> UInt64 {
+        guard offset >= 0, offset + 8 <= count else { return 0 }
+        return withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt64.self) }.littleEndian
+    }
+
     func ascii(_ range: Range<Int>) -> String? {
         guard range.lowerBound >= 0, range.upperBound <= count else { return nil }
         return String(decoding: self[range], as: UTF8.self)

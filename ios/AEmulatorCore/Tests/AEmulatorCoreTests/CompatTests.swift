@@ -42,6 +42,23 @@ final class CompatInspectorTests: XCTestCase {
         XCTAssertTrue(manifest.disabledServices.contains { $0.name == "ril-daemon" })
     }
 
+    func testImportedArmRomBundleNeverReferencesX86Substitutes() throws {
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-guard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let report = try RomInspector.inspect(url: fixture)
+        let manifest = try BootGlueBuilder.build(romURL: fixture, report: report, outputDirectory: output)
+        XCTAssertEqual(manifest.report.architecture, .arm64)
+        XCTAssertEqual(manifest.profile.architecture, .arm64)
+        let json = try String(contentsOf: output.appendingPathComponent("boot.json"), encoding: .utf8).lowercased()
+        for forbidden in ["android-x86", "blissos", "phoenix", "x86_64.iso", "android-x86.iso"] {
+            XCTAssertFalse(json.contains(forbidden), "bundle references \(forbidden)")
+        }
+        let args = manifest.qemuArguments.joined(separator: " ").lowercased()
+        XCTAssertFalse(args.contains("android-x86"))
+        XCTAssertFalse(args.contains("blissos"))
+        XCTAssertTrue(manifest.provenance?.contains { $0.name == "boot" } == true)
+    }
+
     func testReportRoundTripsWithoutRomContent() throws {
         let report = try RomInspector.inspect(url: fixture)
         let data = try JSONEncoder().encode(report)
@@ -83,6 +100,8 @@ final class CompatInspectorTests: XCTestCase {
         XCTAssertEqual(manifest.profile.id, "android-aarch64-virt")
         XCTAssertEqual(manifest.kernel.family, "gki-5.15")
         XCTAssertTrue(manifest.warnings.contains { $0.contains("permissive") })
+        XCTAssertEqual(manifest.provenance?.count, 4)
+        XCTAssertTrue(manifest.provenance?.allSatisfy { $0.sha256.count == 64 } == true)
 
         let fstab = try String(contentsOf: output.appendingPathComponent("fstab.aemu"), encoding: .utf8)
         XCTAssertTrue(fstab.contains("# aemu removed"))
@@ -158,5 +177,146 @@ final class SparseImageTests: XCTestCase {
 
     func testRejectsNonSparseData() {
         XCTAssertThrowsError(try SparseImage.expand(Data(repeating: 0, count: 64)))
+    }
+}
+
+final class ImagePipelineTests: XCTestCase {
+    func testSystemNewDatConvertsToRawBlocks() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-dat-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dat = directory.appendingPathComponent("system.new.dat")
+        let transfer = directory.appendingPathComponent("system.transfer.list")
+        let output = directory.appendingPathComponent("system.img")
+        var data = Data()
+        data.append(contentsOf: [UInt8](repeating: 0xAA, count: ImagePipeline.blockSize))
+        data.append(contentsOf: [UInt8](repeating: 0xBB, count: ImagePipeline.blockSize))
+        try data.write(to: dat)
+        try "4\n4\n0\nnew 2 0,2\nzero 1\n".write(to: transfer, atomically: true, encoding: .utf8)
+        try ImagePipeline.convertSystemNewDat(datURL: dat, transferURL: transfer, to: output)
+        let raw = try Data(contentsOf: output)
+        XCTAssertEqual(raw.count, 4 * ImagePipeline.blockSize)
+        XCTAssertEqual(raw[0], 0xAA)
+        XCTAssertEqual(raw[2 * ImagePipeline.blockSize], 0xBB)
+        XCTAssertEqual(raw[3 * ImagePipeline.blockSize], 0)
+    }
+
+    func testSparseFileExpandsThroughPipeline() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-sparse-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("system.img")
+        let output = directory.appendingPathComponent("system.raw")
+        var bytes = Data()
+        func le16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { bytes.append(contentsOf: $0) } }
+        func le32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { bytes.append(contentsOf: $0) } }
+        le32(0xED26_FF3A); le16(1); le16(0); le16(28); le16(12)
+        le32(4); le32(1); le32(1); le32(0)
+        le16(0xCAC1); le16(0); le32(1); le32(16)
+        bytes.append(contentsOf: [1, 2, 3, 4])
+        try bytes.write(to: source)
+        try ImagePipeline.expandSparse(fileAt: source, to: output)
+        XCTAssertEqual(try Data(contentsOf: output), Data([1, 2, 3, 4]))
+    }
+}
+
+final class SuperImageTests: XCTestCase {
+    func testSplitsLogicalPartitionFromLpMetadata() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-super-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("super.img")
+        var bytes = Data(repeating: 0, count: 100 * 512 + 1024)
+        func put32(_ value: UInt32, _ offset: Int) { withUnsafeBytes(of: value.littleEndian) { bytes.replaceSubrange(offset..<offset+4, with: $0) } }
+        func put64(_ value: UInt64, _ offset: Int) { withUnsafeBytes(of: value.littleEndian) { bytes.replaceSubrange(offset..<offset+8, with: $0) } }
+        put32(0x616C_4467, 0)
+        put32(4096, 40)
+        put32(1, 44)
+        put32(4096, 48)
+        put32(0x414C_5030, 8192)
+        put32(128, 8192 + 8)
+        let table = 8192 + 128
+        put32(0, 8192 + 80); put32(1, 8192 + 84); put32(52, 8192 + 88)
+        put32(52, 8192 + 92); put32(1, 8192 + 96); put32(24, 8192 + 100)
+        put32(76, 8192 + 104); put32(0, 8192 + 108); put32(40, 8192 + 112)
+        put32(76, 8192 + 116); put32(1, 8192 + 120); put32(64, 8192 + 124)
+        let name = Array("system".utf8)
+        bytes.replaceSubrange(table..<table+name.count, with: name)
+        put32(0, table + 36)
+        put32(0, table + 40)
+        put32(1, table + 44)
+        put32(0, table + 48)
+        put64(2, table + 52)
+        put32(0, table + 60)
+        put64(100, table + 64)
+        put32(0, table + 72)
+        let payloadOffset = 100 * 512
+        bytes.replaceSubrange(payloadOffset..<payloadOffset+1024, with: Data(repeating: 0x5A, count: 1024))
+        try bytes.write(to: source)
+        let parts = try SuperImage.partitions(at: source)
+        XCTAssertEqual(parts.map(\.name), ["system"])
+        let outputs = try SuperImage.split(fileAt: source, to: directory.appendingPathComponent("out"))
+        XCTAssertEqual(try Data(contentsOf: outputs[0]).count, 1024)
+        XCTAssertEqual(try Data(contentsOf: outputs[0]).first, 0x5A)
+    }
+}
+
+final class BootRunnerTests: XCTestCase {
+    private final class FakeLauncher: BootLaunching, @unchecked Sendable {
+        var observations: [BootObservation]
+        init(_ observations: [BootObservation]) { self.observations = observations }
+        func launch(manifest: BootManifest, attempt: Int) async throws -> BootObservation {
+            observations.removeFirst()
+        }
+    }
+
+    func testRunnerRetriesAfterSurfaceFlingerDeathAndPersistsWinner() async throws {
+        let fixture = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/oem-trap.zip")
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-run-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let report = try RomInspector.inspect(url: fixture)
+        let manifest = try BootGlueBuilder.build(romURL: fixture, report: report, outputDirectory: output)
+        let launcher = FakeLauncher([
+            BootObservation(serial: "SurfaceFlinger died", bootCompleted: false, frameVisible: false),
+            BootObservation(serial: "sys.boot_completed=1", logcat: "Launcher: com.sec.android.app.launcher",
+                            bootCompleted: true, frameVisible: true,
+                            launcherPackage: "com.sec.android.app.launcher",
+                            fingerprint: manifest.fingerprint),
+        ])
+        let store = CompatProfileStore()
+        let runner = BootSupervisorRunner(maxAttempts: 3, store: store)
+        let result = await runner.run(manifest: manifest, launcher: launcher)
+        XCTAssertTrue(result.success)
+        XCTAssertEqual(result.attempts.count, 2)
+        XCTAssertEqual(result.attempts.last?.assessment?.failure, BootFailureClass.none)
+        XCTAssertTrue(result.profile?.winningFixes.contains("attempt 1: ramfb display") == true)
+        XCTAssertNotNil(result.profile)
+    }
+
+    func testRunnerRejectsWrongSystemIdentity() async throws {
+        let fixture = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/oem-trap.zip")
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-run-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let report = try RomInspector.inspect(url: fixture)
+        let manifest = try BootGlueBuilder.build(romURL: fixture, report: report, outputDirectory: output)
+        let launcher = FakeLauncher([
+            BootObservation(serial: "sys.boot_completed=1", bootCompleted: true, frameVisible: true,
+                            launcherPackage: "com.sec.android.app.launcher",
+                            fingerprint: "wrong/wrong/wrong:14/XX:user/release-keys"),
+        ])
+        let result = await BootSupervisorRunner(maxAttempts: 2).run(manifest: manifest, launcher: launcher)
+        XCTAssertFalse(result.success)
+        XCTAssertTrue(result.finalAssessment.evidence.contains { $0.contains("wrong system booted") })
+    }
+}
+
+final class SHA256Tests: XCTestCase {
+    func testKnownVectors() {
+        XCTAssertEqual(SHA256Hasher.hash(Data()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(SHA256Hasher.hash(Data("abc".utf8)), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     }
 }

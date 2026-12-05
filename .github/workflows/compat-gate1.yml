@@ -53,3 +53,73 @@ jobs:
           path: ${{ runner.temp }}/gate1/out
           if-no-files-found: ignore
           retention-days: 30
+
+  gate2-image-mount:
+    name: Mount ext4, erofs, f2fs and sparse disks
+    needs: build-and-boot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU and filesystem tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             qemu-system-arm erofs-utils f2fs-tools e2fsprogs cpio gzip
+
+      - name: Download the Gate 1 kernel
+        uses: actions/download-artifact@v4
+        with:
+          name: compat-gate1-kernel
+          path: ${{ runner.temp }}/gate1/out
+
+      - name: Build and mount image fixtures
+        env:
+          GATE2_WORK: ${{ runner.temp }}/gate2
+          GATE2_KERNEL: ${{ runner.temp }}/gate1/out/Image
+          GATE2_INITRD: ${{ runner.temp }}/gate1/out/initramfs.cpio.gz
+        run: ./scripts/gate2-image-mount.sh
+
+      - name: Upload Gate 2 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-gate2-images
+          path: ${{ runner.temp }}/gate2/out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  gate3-first-stage:
+    name: First-stage init, system mount and overlay
+    needs: gate2-image-mount
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU and ext4 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm e2fsprogs cpio gzip
+
+      - name: Download the Gate 1 kernel
+        uses: actions/download-artifact@v4
+        with:
+          name: compat-gate1-kernel
+          path: ${{ runner.temp }}/gate1/out
+
+      - name: Run the first-stage fixture
+        env:
+          GATE3_WORK: ${{ runner.temp }}/gate3
+          GATE3_KERNEL: ${{ runner.temp }}/gate1/out/Image
+          GATE3_INITRD: ${{ runner.temp }}/gate1/out/initramfs.cpio.gz
+        run: ./scripts/gate3-first-stage.sh
+
+      - name: Upload Gate 3 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-gate3-first-stage
+          path: ${{ runner.temp }}/gate3/out
+          if-no-files-found: ignore
+          retention-days: 30

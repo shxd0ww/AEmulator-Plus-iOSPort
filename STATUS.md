@@ -6,11 +6,11 @@ Fixtures never count as OEM ROM results.
 
 | Gate | Status | Evidence |
 |---|---|---|
-| 1. Real kernel boots | IN PROGRESS | `compat-gate1.yml`: builds Linux 6.1 arm64 with the compat fragment, static initramfs, QEMU virt; artifact `compat-gate1-kernel`. |
-| 2. Image pipeline | UNVERIFIED | Sparse expansion exists; super/payload/dat parsers and mount proof are not complete. |
+| 1. Real kernel boots | IN PROGRESS | `compat-gate1.yml` run `47580306063`: Linux 6.1 arm64 + compat fragment + static initramfs + QEMU virt; artifact `compat-gate1-kernel`. |
+| 2. Image pipeline | IN PROGRESS | Sparse->raw, system.new.dat, and LP super splitting have unit tests; `gate2-image-mount` job mounts ext4/erofs/f2fs/sparse. payload.bin, brotli and qcow2 app wiring remain. |
 | 3. First-stage ramdisk | UNVERIFIED | Boot-glue metadata exists; real Android first-stage init is not assembled. |
 | 4. Generic virtual vendor | UNVERIFIED | HALs are manifest-only; no AOSP Cuttlefish/GSI vendor image is attached. |
-| 5. Supervisor executes playbook | UNVERIFIED | Classifiers/playbook are tested; relaunch loop is not wired. |
+| 5. Supervisor executes playbook | PARTIAL | `BootSupervisorRunner` retries, applies fixes, rejects wrong identity and persists a winner in tests; the iOS runner is not wired to it. |
 | 6. OEM framework tolerance | UNVERIFIED | Synthetic OEM-trap fixture only. |
 | 7. On-device iOS runtime | UNVERIFIED | No iPhone/device-farm run; aarch64 Linux QEMU screenshot is not an iOS device. |
 | 8. Legacy/non-Treble | UNVERIFIED | ARMv7 profile and open kernel boot exist; legacy Android userspace not booted. |

@@ -24,6 +24,20 @@ public struct HalShim: Codable, Equatable, Sendable {
     }
 }
 
+public struct PartitionProvenance: Codable, Equatable, Sendable {
+    public var name: String
+    public var path: String
+    public var sha256: String
+    public var bytes: Int
+
+    public init(name: String, path: String, sha256: String, bytes: Int) {
+        self.name = name
+        self.path = path
+        self.sha256 = sha256
+        self.bytes = bytes
+    }
+}
+
 public struct BootManifest: Codable, Equatable, Sendable {
     public var schema: Int
     public var fingerprint: String
@@ -40,6 +54,7 @@ public struct BootManifest: Codable, Equatable, Sendable {
     public var halShims: [HalShim]
     public var appliedPatches: [String]
     public var warnings: [String]
+    public var provenance: [PartitionProvenance]?
     public var generatedAt: Date
 
     public init(
@@ -58,6 +73,7 @@ public struct BootManifest: Codable, Equatable, Sendable {
         halShims: [HalShim] = [],
         appliedPatches: [String] = [],
         warnings: [String] = [],
+        provenance: [PartitionProvenance]? = nil,
         generatedAt: Date = Date()
     ) {
         self.schema = schema
@@ -75,6 +91,7 @@ public struct BootManifest: Codable, Equatable, Sendable {
         self.halShims = halShims
         self.appliedPatches = appliedPatches
         self.warnings = warnings
+        self.provenance = provenance
         self.generatedAt = generatedAt
     }
 }
@@ -142,7 +159,9 @@ public enum BootGlueBuilder {
             .sorted { $0.count < $1.count }
             .first
         guard let bootName else { throw BootGlueError.missingBootImage }
-        let boot = try AndroidBootImageParser.parse(try archive.read(bootName))
+        let bootData = try archive.read(bootName)
+        try bootData.write(to: outputDirectory.appendingPathComponent("boot.img.original"))
+        let boot = try AndroidBootImageParser.parse(bootData)
 
         let kernelPath = outputDirectory.appendingPathComponent("kernel")
         let initrdPath = outputDirectory.appendingPathComponent("initrd")
@@ -223,6 +242,19 @@ public enum BootGlueBuilder {
             warnings.append("The extracted system tree is exposed through virtfs/9p; the guest kernel must support 9p. A raw ext4 image is not generated yet.")
         }
 
+        var provenance: [PartitionProvenance] = []
+        func addProvenance(_ name: String, _ url: URL) {
+            guard let hash = try? SHA256Hasher.hash(fileAt: url),
+                  let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return }
+            provenance.append(PartitionProvenance(name: name, path: url.path, sha256: hash, bytes: size))
+        }
+        addProvenance("boot", outputDirectory.appendingPathComponent("boot.img.original"))
+        if let rootfsPath {
+            let hash = directoryHash(rootfsPath)
+            provenance.append(PartitionProvenance(name: "rootfs", path: rootfsPath.path, sha256: hash, bytes: 0))
+        }
+        addProvenance("kernel", kernelPath)
+        addProvenance("initrd", initrdPath)
         let manifest = BootManifest(
             fingerprint: report.fingerprint,
             report: report,
@@ -237,7 +269,8 @@ public enum BootGlueBuilder {
             disabledServices: disabled,
             halShims: shims,
             appliedPatches: fstabChanges + ["generated init.aemu.rc", "generated props.aemu", "androidboot.selinux=permissive"],
-            warnings: warnings
+            warnings: warnings,
+            provenance: provenance
         )
         let dataJSON = try JSONEncoder.pretty.encode(manifest)
         try dataJSON.write(to: outputDirectory.appendingPathComponent("boot.json"))
@@ -260,6 +293,21 @@ public enum BootGlueBuilder {
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try archive.read(name).write(to: url)
         }
+    }
+
+    private static func directoryHash(_ root: URL) -> String {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else {
+            return SHA256Hasher.hash(Data())
+        }
+        var hasher = SHA256Hasher()
+        for case let url as URL in enumerator {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let relative = url.path.replacingOccurrences(of: root.path, with: "")
+            hasher.update(Data(relative.utf8))
+            if let hash = try? SHA256Hasher.hash(fileAt: url) { hasher.update(Data(hash.utf8)) }
+        }
+        return hasher.finalize()
     }
 
     private static func readFirst(archive: Archive, names: [String]) -> String {
