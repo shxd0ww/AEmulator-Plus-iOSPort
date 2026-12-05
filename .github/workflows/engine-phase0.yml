@@ -12,7 +12,7 @@ on:
 jobs:
   gate:
     name: ARM hello gate (JIT + interpreter, restart)
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
