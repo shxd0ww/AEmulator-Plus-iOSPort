@@ -76,10 +76,6 @@ struct RomGalleryView: View {
                     model.importError = error.localizedDescription
                 }
             }
-            .fullScreenCover(item: $model.activeRom) { rom in
-                VmSessionView(rom: rom)
-                    .environmentObject(model)
-            }
             .alert(
                 "Import failed",
                 isPresented: Binding(
@@ -108,6 +104,13 @@ struct RomGalleryView: View {
                             GalleryCard(rom: rom)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                model.launch(rom)
+                            } label: {
+                                Label("Boot Image", systemImage: "play.fill")
+                            }
+                        }
                     }
                 }
                 .padding()

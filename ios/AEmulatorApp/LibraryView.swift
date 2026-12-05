@@ -111,8 +111,8 @@ struct LibraryView: View {
                     Text("No ROMs at the top level").foregroundStyle(.secondary)
                 }
                 ForEach(rootRoms) { rom in
-                    RomRow(rom: rom)
-                        .contextMenu { moveMenu(for: rom) }
+                    RomRow(rom: rom, onBoot: { model.launch(rom) })
+                        .contextMenu { contextMenu(for: rom) }
                 }
                 .onMove { model.move(within: rootRoms, fromOffsets: $0, toOffset: $1) }
                 .onDelete { offsets in
@@ -137,8 +137,8 @@ struct LibraryView: View {
                 Text("Empty folder").foregroundStyle(.secondary)
             }
             ForEach(roms) { rom in
-                RomRow(rom: rom)
-                    .contextMenu { moveMenu(for: rom) }
+                RomRow(rom: rom, onBoot: { model.launch(rom) })
+                    .contextMenu { contextMenu(for: rom) }
             }
             .onMove { model.move(within: roms, fromOffsets: $0, toOffset: $1) }
         } header: {
@@ -170,7 +170,7 @@ struct LibraryView: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
                 ForEach(model.library.roms) { rom in
-                    RomCard(rom: rom)
+                    RomCard(rom: rom, onBoot: { model.launch(rom) })
                         .onDrag {
                             draggedID = rom.id
                             return NSItemProvider(object: rom.id.uuidString as NSString)
@@ -183,7 +183,7 @@ struct LibraryView: View {
                                 dragged: $draggedID
                             )
                         )
-                        .contextMenu { moveMenu(for: rom) }
+                        .contextMenu { contextMenu(for: rom) }
                 }
             }
             .padding()
@@ -191,6 +191,17 @@ struct LibraryView: View {
     }
 
     // MARK: Menu / actions
+
+    @ViewBuilder
+    private func contextMenu(for rom: Rom) -> some View {
+        Button {
+            model.launch(rom)
+        } label: {
+            Label("Boot Image", systemImage: "play.fill")
+        }
+        Divider()
+        moveMenu(for: rom)
+    }
 
     @ViewBuilder
     private func moveMenu(for rom: Rom) -> some View {
@@ -268,6 +279,7 @@ struct LibraryView: View {
 
 private struct RomRow: View {
     let rom: Rom
+    let onBoot: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -287,6 +299,14 @@ private struct RomRow: View {
                     .foregroundStyle(.green)
                     .font(.caption)
             }
+            Button(action: onBoot) {
+                Image(systemName: "play.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Boot \(rom.name)")
+            .accessibilityHint("Starts this ROM in the QEMU engine")
         }
         .padding(.vertical, 2)
     }
@@ -294,6 +314,7 @@ private struct RomRow: View {
 
 private struct RomCard: View {
     let rom: Rom
+    let onBoot: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -304,6 +325,18 @@ private struct RomCard: View {
                     Image(systemName: "iphone.gen3")
                         .font(.system(size: 34))
                         .foregroundStyle(.tint)
+                }
+                .overlay(alignment: .topTrailing) {
+                    Button(action: onBoot) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.title2)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.45))
+                            .padding(6)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Boot \(rom.name)")
+                    .accessibilityHint("Starts this ROM in the QEMU engine")
                 }
             Text(rom.name).font(.subheadline.weight(.medium)).lineLimit(2)
             Text(rom.format.displayName)
