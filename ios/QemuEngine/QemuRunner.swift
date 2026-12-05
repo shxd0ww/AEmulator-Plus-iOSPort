@@ -207,6 +207,7 @@ final class QemuRunner: ObservableObject {
             "-smp", "\(max(1, settings.cpuCores))",
             "-m", ram,
             "-nodefaults",
+            "-display", "none",
             "-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off",
             "-serial", "file:\(serial.path)",
             "-monitor", "none",
