@@ -5,6 +5,9 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var folderID: UUID?
     public var format: FirmwareFormat
+    /// File name inside the app's ROM directory, once imported. `nil` for
+    /// library entries that were added without a backing file.
+    public var fileName: String?
     public var createdAt: Date
 
     public init(
@@ -12,12 +15,14 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
         name: String,
         folderID: UUID? = nil,
         format: FirmwareFormat = .unknown,
+        fileName: String? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
         self.name = name
         self.folderID = folderID
         self.format = format
+        self.fileName = fileName
         self.createdAt = createdAt
     }
 }

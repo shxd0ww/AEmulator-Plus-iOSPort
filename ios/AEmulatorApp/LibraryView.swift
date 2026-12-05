@@ -17,7 +17,9 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.layout == .list {
+                if model.library.roms.isEmpty && model.library.folders.isEmpty {
+                    emptyLibrary
+                } else if model.layout == .list {
                     listView
                 } else {
                     gridView
@@ -25,6 +27,11 @@ struct LibraryView: View {
             }
             .navigationTitle("Library")
             .toolbar { toolbar }
+            .overlay(alignment: .bottomTrailing) { galleryButton }
+            .sheet(isPresented: $model.isGalleryPresented) {
+                RomGalleryView()
+                    .environmentObject(model)
+            }
             .alert("New folder", isPresented: $showNewFolder) {
                 TextField("Folder name", text: $newFolderName)
                 Button("Cancel", role: .cancel) { resetNewFolder() }
@@ -50,6 +57,49 @@ struct LibraryView: View {
             get: { renamingFolder != nil },
             set: { if !$0 { renamingFolder = nil } }
         )
+    }
+
+    // MARK: Empty state and gallery button
+
+    private var emptyLibrary: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.stack.3d.up.slash")
+                .font(.system(size: 46))
+                .foregroundStyle(.secondary)
+            Text("No ROMs yet")
+                .font(.title3.weight(.semibold))
+            Text("Open the ROM gallery to import an Android ROM. Nothing is preloaded.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 36)
+            Button {
+                model.isGalleryPresented = true
+            } label: {
+                Label("Open ROM gallery", systemImage: "square.grid.2x2")
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private var galleryButton: some View {
+        Button {
+            model.isGalleryPresented = true
+        } label: {
+            Image(systemName: "square.grid.2x2.fill")
+                .font(.title2)
+                .foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(Circle().fill(.tint))
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+        }
+        .padding(.trailing, 20)
+        .padding(.bottom, 20)
+        .accessibilityLabel("ROM gallery")
+        .accessibilityHint("Browse, import and launch Android ROMs")
     }
 
     // MARK: List
@@ -187,10 +237,9 @@ struct LibraryView: View {
                     Label("New folder", systemImage: "folder.badge.plus")
                 }
                 Button {
-                    let n = model.library.roms.count + 1
-                    model.library.addRom(Rom(name: "New ROM \(n)"))
+                    model.isGalleryPresented = true
                 } label: {
-                    Label("Add sample ROM", systemImage: "plus.rectangle.on.folder")
+                    Label("ROM gallery", systemImage: "square.grid.2x2")
                 }
             } label: {
                 Image(systemName: "plus")

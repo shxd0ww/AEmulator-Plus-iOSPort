@@ -11,8 +11,9 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
     var symbol: String { self == .list ? "list.bullet" : "square.grid.2x2" }
 }
 
-/// App-wide state for the shell. The emulator engine is not wired in yet; this
-/// drives the library, theme editor and renderer preference that already work.
+/// App-wide state for the shell. The library starts empty on purpose: nothing
+/// is preloaded, and ROMs only appear after an import from the ROM gallery.
+@MainActor
 final class AppModel: ObservableObject {
     @Published var library: RomLibrary
     @Published var theme: Aetheme
@@ -20,18 +21,106 @@ final class AppModel: ObservableObject {
         didSet { rendererPref.backend = renderer }
     }
     @Published var layout: LibraryLayout = .list
+    @Published var isGalleryPresented = false
+    @Published var activeRom: Rom?
+    @Published var isImporting = false
+    @Published var importError: String?
 
     private let rendererPref = RendererPreference()
+    private let engine: EmulatorEngine
+    private let store = RomStore()
 
     init(
-        library: RomLibrary = SampleData.library,
+        library: RomLibrary = RomLibrary(),
         theme: Aetheme = ThemePresets.sunset,
-        renderer: RendererBackend? = nil
+        renderer: RendererBackend? = nil,
+        engine: EmulatorEngine = UnavailableEngine()
     ) {
         self.library = library
         self.theme = theme
         self.renderer = renderer ?? RendererPreference().backend
+        self.engine = engine
     }
+
+    var engineAvailability: EngineAvailability { engine.availability }
+
+    // MARK: Launching
+
+    func launch(_ rom: Rom) {
+        activeRom = rom
+    }
+
+    /// Starts a ROM. Returns `nil` when the engine accepted it, or a
+    /// user-facing reason when it could not start.
+    func start(_ rom: Rom) -> String? {
+        do {
+            try engine.start(rom: rom)
+            return nil
+        } catch let EmulatorError.engineUnavailable(reason) {
+            return reason
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func romURL(for rom: Rom) -> URL? {
+        guard let fileName = rom.fileName else { return nil }
+        return store.directory.appendingPathComponent(fileName)
+    }
+
+    // MARK: Importing
+
+    func importRoms(from urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        isImporting = true
+        importError = nil
+        let store = self.store
+
+        Task.detached(priority: .userInitiated) {
+            var imported: [Rom] = []
+            var failures: [String] = []
+
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+                do {
+                    let handle = try FileHandle(forReadingFrom: url)
+                    let magic = [UInt8](handle.readData(ofLength: 512))
+                    try? handle.close()
+
+                    let format = FirmwareFormat.detect(fileName: url.lastPathComponent, magic: magic)
+                    guard format != .unknown else {
+                        failures.append("\(url.lastPathComponent): unrecognised firmware format")
+                        continue
+                    }
+
+                    let stored = try store.store(url)
+                    imported.append(
+                        Rom(
+                            name: url.deletingPathExtension().lastPathComponent,
+                            format: format,
+                            fileName: stored.lastPathComponent
+                        )
+                    )
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+
+            let added = imported
+            let failed = failures
+            await MainActor.run {
+                added.forEach { self.library.addRom($0) }
+                self.isImporting = false
+                if !failed.isEmpty {
+                    self.importError = failed.joined(separator: "\n")
+                }
+            }
+        }
+    }
+
+    // MARK: Library edits
 
     /// Applying a preset keeps the current theme's identity so the editor is stable.
     func applyPreset(_ preset: Aetheme) {
@@ -58,18 +147,29 @@ final class AppModel: ObservableObject {
     }
 }
 
-enum SampleData {
-    static var library: RomLibrary {
-        var lib = RomLibrary()
-        let kitkat = lib.addFolder(named: "KitKat")
-        let jellybean = lib.addFolder(named: "Jelly Bean")
+/// Copies imported ROMs into the app container, because the file picker's URL
+/// is temporary.
+struct RomStore: Sendable {
+    let directory: URL
 
-        lib.addRom(Rom(name: "Android 4.4 · Nexus 5", folderID: kitkat.id, format: .recoveryZip))
-        lib.addRom(Rom(name: "Android 4.4 · Galaxy S4", folderID: kitkat.id, format: .odinTar))
-        lib.addRom(Rom(name: "Android 4.1 · Galaxy Nexus", folderID: jellybean.id, format: .googleFactoryTgz))
-        lib.addRom(Rom(name: "Android-x86 9.0", format: .androidX86ISO))
-        lib.addRom(Rom(name: "HTC Desire HD RUU", format: .htcRuuexe))
-        lib.addRom(Rom(name: "Recovery · TWRP 3.7", format: .recoveryZip))
-        return lib
+    init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        directory = docs.appendingPathComponent("ROMs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    func store(_ source: URL) throws -> URL {
+        let base = source.deletingPathExtension().lastPathComponent
+        let ext = source.pathExtension
+        var candidate = directory.appendingPathComponent(source.lastPathComponent)
+        var counter = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            let name = ext.isEmpty ? "\(base) \(counter)" : "\(base) \(counter).\(ext)"
+            candidate = directory.appendingPathComponent(name)
+            counter += 1
+        }
+        try FileManager.default.copyItem(at: source, to: candidate)
+        return candidate
     }
 }
