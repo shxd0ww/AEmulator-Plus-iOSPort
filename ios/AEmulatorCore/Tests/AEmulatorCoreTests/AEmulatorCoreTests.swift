@@ -224,3 +224,39 @@ final class RendererBackendTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 }
+
+final class EmulatorEngineTests: XCTestCase {
+    func testUnavailableEngineReportsReason() {
+        let engine = UnavailableEngine(reason: "not linked")
+        XCTAssertFalse(engine.availability.isAvailable)
+        XCTAssertEqual(engine.availability.unavailableReason, "not linked")
+    }
+
+    func testUnavailableEngineThrowsOnStart() {
+        let engine = UnavailableEngine()
+        XCTAssertThrowsError(try engine.start(rom: Rom(name: "TWRP"))) { error in
+            guard case EmulatorError.engineUnavailable(let reason) = error else {
+                return XCTFail("unexpected error: \(error)")
+            }
+            XCTAssertFalse(reason.isEmpty)
+        }
+    }
+
+    func testEmptyLibraryIsEmpty() {
+        let library = RomLibrary()
+        XCTAssertTrue(library.roms.isEmpty)
+        XCTAssertTrue(library.folders.isEmpty)
+    }
+
+    func testRomFileNameRoundTripsThroughJSON() throws {
+        let rom = Rom(name: "TWRP 3.7", format: .recoveryZip, fileName: "twrp-3.7.zip")
+        let data = try JSONEncoder().encode(rom)
+        XCTAssertEqual(try JSONDecoder().decode(Rom.self, from: data), rom)
+    }
+
+    func testRomWithoutFileNameDecodesFromLegacyJSON() throws {
+        let json = #"{"id":"\#(UUID().uuidString)","name":"Old","format":"unknown","createdAt":0}"#
+        let rom = try JSONDecoder().decode(Rom.self, from: Data(json.utf8))
+        XCTAssertNil(rom.fileName)
+    }
+}
