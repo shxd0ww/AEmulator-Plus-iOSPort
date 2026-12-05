@@ -6,10 +6,12 @@ on:
     paths:
       - "ios/QemuProbe/**"
       - "ios/QemuEngine/**"
+      - "ios/AEmulatorCore/**"
       - "scripts/fetch-utm-qemu.sh"
       - "scripts/qemu-boot-smoke.sh"
       - "scripts/qemu-display-smoke.sh"
       - "scripts/qemu-android-smoke.sh"
+      - "scripts/recovery-zip-smoke.sh"
       - ".github/workflows/qemu-probe.yml"
 
 permissions:
@@ -71,6 +73,38 @@ jobs:
           path: |
             ${{ runner.temp }}/android-smoke/screen.png
             ${{ runner.temp }}/android-smoke/menu.png
+          if-no-files-found: ignore
+
+  recovery-zip-smoke:
+    name: Recovery ZIP boot (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+
+      - name: Install QEMU and VNC capture tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 python3-venv
+          python3 -m venv "$RUNNER_TEMP/vnc-venv"
+          "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
+          echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Boot a synthetic recovery ZIP
+        run: ./scripts/recovery-zip-smoke.sh
+
+      - name: Upload recovery screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-zip-screen
+          path: ${{ runner.temp }}/recovery-smoke/screen.png
           if-no-files-found: ignore
 
   build-probe-ipa:
