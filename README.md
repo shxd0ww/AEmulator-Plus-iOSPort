@@ -45,6 +45,10 @@ ios/project.yml              # XcodeGen spec -> AEmulator.xcodeproj
 
 ## Build
 
+CI builds an installable **unsigned IPA** artifact on every push (sign it with
+AltStore/SideStore/Sideloadly on install), and an optional **signed IPA** when
+Apple credentials are configured. See [`docs/CI.md`](docs/CI.md).
+
 Core package (any platform with Swift):
 
 ```sh
