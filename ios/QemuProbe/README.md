@@ -10,17 +10,21 @@ the main app and it does not boot Android yet.
 - `QemuRunner` `dlopen`s `qemu-x86_64-softmmu.framework`, resolves
   `qemu_init`, `qemu_main_loop`, and `qemu_cleanup`, and runs QEMU on a
   background thread.
+- QEMU exposes `-vnc 127.0.0.1:0`. `VNCClient` speaks RFB 3.8: Raw
+  framebuffer updates in, absolute pointer events out. The screen shows those
+  real pixels; dragging sends touch to the guest.
 - QEMU writes its serial console to `Documents/serial.log`; the app tails that
   file. QEMU's stderr goes to `Documents/qemu-stderr.log`.
-- The screen shows the real serial output. There is no simulated boot state.
+- There is no simulated boot state or placeholder frame.
 
-The argv is the same one `scripts/qemu-boot-smoke.sh` runs on macOS:
+The argv is the same one the CI smoke tests run on macOS:
 
 ```
 qemu-system-x86_64 -machine pc -accel tcg,thread=single,tb-size=128
-  -m 512 -nodefaults -display none -serial file:serial.log -monitor none
-  -no-reboot -L <bundle>/qemu -kernel vmlinuz -initrd initramfs
-  -append "console=ttyS0 panic=-1"
+  -m 512 -nodefaults -vga std -vnc 127.0.0.1:0
+  -serial file:serial.log -monitor none -no-reboot
+  -L <bundle>/qemu -kernel vmlinuz -initrd initramfs
+  -append "console=tty0 console=ttyS0 panic=-1"
 ```
 
 ## Build

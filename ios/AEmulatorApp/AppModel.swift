@@ -33,12 +33,13 @@ final class AppModel: ObservableObject {
     private let store = RomStore()
     private let downloader = RomDownloader()
     private var downloadTasks: [Int: Int] = [:]
+    let qemu = QemuRunner()
 
     init(
         library: RomLibrary = RomLibrary(),
         theme: Aetheme = ThemePresets.sunset,
         renderer: RendererBackend? = nil,
-        engine: EmulatorEngine = UnavailableEngine()
+        engine: EmulatorEngine = QemuSystemEngine()
     ) {
         self.library = library
         self.theme = theme
@@ -58,14 +59,17 @@ final class AppModel: ObservableObject {
     /// Starts a ROM. Returns `nil` when the engine accepted it, or a
     /// user-facing reason when it could not start.
     func start(_ rom: Rom) -> String? {
-        do {
-            try engine.start(rom: rom)
-            return nil
-        } catch let EmulatorError.engineUnavailable(reason) {
+        if let reason = engine.availability.unavailableReason {
             return reason
-        } catch {
-            return error.localizedDescription
         }
+        guard rom.format == .androidX86ISO else {
+            return "This build boots Android-x86 ISO images. \(rom.format.displayName) support is not wired to the engine yet."
+        }
+        guard let url = romURL(for: rom) else {
+            return "The ROM file is missing from the library."
+        }
+        qemu.start(romURL: url, format: rom.format)
+        return nil
     }
 
     func romURL(for rom: Rom) -> URL? {
