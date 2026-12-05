@@ -46,6 +46,7 @@ cd "$SRC/build-ios-probe" || exit 1
 
 echo "== configure for iOS arm64 =="
 "$SRC/configure" \
+    --enable-linux-user \
     --target-list=arm-linux-user \
     --disable-system \
     --disable-tools \
