@@ -99,12 +99,15 @@ struct VmSessionView: View {
             }
             .padding(.horizontal, 12)
         } else if model.qemu.frame == nil {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .tint(.white)
-                Text("Starting the guest…")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.65))
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Waiting for guest display…")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                EngineLogView(runner: model.qemu)
             }
         } else if model.qemu.guestSize.width > 0, model.qemu.guestSize.height > 0 {
             Text("\(Int(model.qemu.guestSize.width))×\(Int(model.qemu.guestSize.height))")
@@ -117,6 +120,35 @@ struct VmSessionView: View {
         guard !didStart else { return }
         didStart = true
         message = model.start(rom)
+    }
+}
+
+private struct EngineLogView: View {
+    @ObservedObject var runner: QemuRunner
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !runner.vncStatus.isEmpty {
+                Text(runner.vncStatus)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            if !runner.diagnostic.isEmpty {
+                Text(runner.diagnostic)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.orange.opacity(0.9))
+            }
+            ScrollView {
+                Text(runner.log.isEmpty ? "No serial output yet." : runner.log)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(maxHeight: 92)
+        }
+        .padding(8)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

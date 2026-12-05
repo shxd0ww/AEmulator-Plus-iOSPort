@@ -18,12 +18,23 @@ typedef enum {
 } aemu_status;
 
 typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;          /* bytes per row; 0: width * 4 */
+    uint8_t *pixels;          /* RGBA8888, owned by the caller */
+    void (*present)(void *user, const uint8_t *rgba, uint32_t width,
+                    uint32_t height, uint32_t stride);
+    void *user;
+} aemu_framebuffer;
+
+typedef struct {
     const uint8_t *elf;
     size_t elf_size;
     int use_jit;              /* 1: Unicorn TCG, 0: built-in interpreter */
     uint32_t guest_base;      /* 0: use the ELF link address */
     size_t stack_size;        /* 0: default 64 KiB */
     const char *sandbox_root; /* host directory backing /system, /data, ... */
+    aemu_framebuffer *framebuffer; /* optional /dev/fb0 backing store */
 } aemu_config;
 
 typedef struct {

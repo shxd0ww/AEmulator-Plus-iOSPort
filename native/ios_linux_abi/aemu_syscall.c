@@ -17,9 +17,12 @@
 
 #define AEMU_PATH_MAX 4096
 #define AEMU_GUEST_BASE 0x10000u
-#define AEMU_GUEST_LIMIT 0x40000u
-#define AEMU_STACK_TOP 0x3F000u
+#define AEMU_GUEST_LIMIT 0x1000000u
+#define AEMU_STACK_TOP 0x800000u
 #define AEMU_BRK_START 0x20000u
+#define AEMU_FB_BASE 0x400000u
+#define AEMU_FB_FD 100
+#define AEMU_FBIOFLUSH 0x4601u
 #define AEMU_MAX_FDS 128
 
 #define AEMU_AT_FDCWD (-100)
@@ -51,6 +54,7 @@
 #define AEMU_ARM_GETEUID 201u
 #define AEMU_ARM_GETEGID 202u
 #define AEMU_ARM_GETTID 224u
+#define AEMU_ARM_IOCTL 54u
 #define AEMU_ARM_FUTEX 240u
 #define AEMU_ARM_EXIT_GROUP 248u
 #define AEMU_ARM_SET_TID_ADDRESS 256u
@@ -71,7 +75,9 @@ struct AemuSyscall {
     char root[AEMU_PATH_MAX];
     size_t root_length;
     const aemu_callbacks *callbacks;
+    const aemu_framebuffer *framebuffer;
     AemuMemoryOps memory;
+    int fb_fd;
     uint32_t brk;
     uint32_t mmap_next;
     int fds[AEMU_MAX_FDS];
@@ -191,6 +197,10 @@ static uint32_t do_openat(AemuSyscall *s, uint32_t dirfd, uint32_t path_address,
     char guest[AEMU_PATH_MAX];
     if (guest_read(s, path_address, guest, sizeof(guest) - 1) != 0) return (uint32_t)-AEMU_EFAULT;
     guest[sizeof(guest) - 1] = 0;
+    if (s->framebuffer && strcmp(guest, "/dev/fb0") == 0) {
+        s->fb_fd = AEMU_FB_FD;
+        return AEMU_FB_FD;
+    }
     char host[AEMU_PATH_MAX];
     int rc = resolve_host_path(s, guest, host, sizeof(host));
     if (rc != 0) return (uint32_t)rc;
@@ -222,6 +232,10 @@ static uint32_t do_read(AemuSyscall *s, uint32_t fd, uint32_t buffer_address, ui
 }
 
 static uint32_t do_write(AemuSyscall *s, uint32_t fd, uint32_t buffer_address, uint32_t length) {
+    if ((int)fd == s->fb_fd && s->fb_fd != 0) {
+        aemu_syscall_present(s);
+        return length;
+    }
     if (length == 0) return 0;
     if (length > 1u << 20) return (uint32_t)-AEMU_EINVAL;
     uint8_t *buffer = (uint8_t *)malloc(length);
@@ -320,6 +334,12 @@ static uint32_t do_getrandom(AemuSyscall *s, uint32_t address, uint32_t length) 
 }
 
 static uint32_t do_mmap(AemuSyscall *s, uint32_t length, uint32_t fd) {
+    if (s->framebuffer && (int)fd == s->fb_fd && s->fb_fd != 0) {
+        uint32_t stride = s->framebuffer->stride ? s->framebuffer->stride : s->framebuffer->width * 4;
+        if ((uint64_t)stride * s->framebuffer->height > (1u << 24)) return (uint32_t)-AEMU_EINVAL;
+        if (length > stride * s->framebuffer->height) return (uint32_t)-AEMU_EINVAL;
+        return AEMU_FB_BASE;
+    }
     if (fd != (uint32_t)-1) return (uint32_t)-AEMU_ENOSYS;
     uint32_t aligned = (length + 0xFFFu) & ~0xFFFu;
     uint32_t base = (s->mmap_next + 0xFFFu) & ~0xFFFu;
@@ -354,8 +374,20 @@ int aemu_syscall_dispatch(AemuSyscall *s, uint32_t number,
             *result = do_openat(s, a0, a1, a2, a3);
             return 0;
         case AEMU_ARM_CLOSE:
-            if (remove_fd(s, (int)a0) == 0) close((int)a0);
+            if ((int)a0 == s->fb_fd && s->fb_fd != 0) {
+                s->fb_fd = 0;
+            } else if (remove_fd(s, (int)a0) == 0) {
+                close((int)a0);
+            }
             *result = 0;
+            return 0;
+        case AEMU_ARM_IOCTL:
+            if ((int)a0 == s->fb_fd && s->fb_fd != 0 && a1 == AEMU_FBIOFLUSH) {
+                aemu_syscall_present(s);
+                *result = 0;
+            } else {
+                *result = (uint32_t)-AEMU_ENOTTY;
+            }
             return 0;
         case AEMU_ARM_LSEEK:
             *result = (uint32_t)lseek((int)a0, (off_t)(int32_t)a1, (int)a2);
@@ -442,10 +474,12 @@ int aemu_syscall_dispatch(AemuSyscall *s, uint32_t number,
 }
 
 AemuSyscall *aemu_syscall_create(const char *sandbox_root, const aemu_callbacks *callbacks,
-                                 const AemuMemoryOps *memory) {
+                                 const AemuMemoryOps *memory, const aemu_framebuffer *framebuffer) {
     AemuSyscall *s = (AemuSyscall *)calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->callbacks = callbacks;
+    s->framebuffer = framebuffer;
+    s->fb_fd = 0;
     if (memory) s->memory = *memory;
     if (sandbox_root && *sandbox_root) {
         snprintf(s->root, sizeof(s->root), "%s", sandbox_root);
@@ -458,6 +492,16 @@ AemuSyscall *aemu_syscall_create(const char *sandbox_root, const aemu_callbacks 
     s->mmap_next = AEMU_BRK_START;
     s->strace = getenv("AEMU_STRACE") != NULL;
     return s;
+}
+
+void aemu_syscall_present(AemuSyscall *s) {
+    if (!s || !s->framebuffer || !s->framebuffer->pixels) return;
+    const aemu_framebuffer *fb = s->framebuffer;
+    uint32_t stride = fb->stride ? fb->stride : fb->width * 4;
+    size_t length = (size_t)stride * fb->height;
+    if (length == 0 || length > (1u << 24)) return;
+    if (guest_read(s, AEMU_FB_BASE, fb->pixels, length) != 0) return;
+    if (fb->present) fb->present(fb->user, fb->pixels, fb->width, fb->height, stride);
 }
 
 void aemu_syscall_destroy(AemuSyscall *s) {

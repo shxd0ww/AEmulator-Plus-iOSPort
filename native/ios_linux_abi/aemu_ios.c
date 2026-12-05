@@ -12,8 +12,8 @@
 #endif
 
 #define AEMU_GUEST_BASE 0x10000u
-#define AEMU_GUEST_SIZE 0x40000u
-#define AEMU_STACK_TOP 0x3F000u
+#define AEMU_GUEST_SIZE 0x1000000u
+#define AEMU_STACK_TOP 0x800000u
 #define AEMU_STACK_SIZE 0x10000u
 
 typedef struct {
@@ -196,7 +196,7 @@ static int run_unicorn(const aemu_config *config, const ElfInfo *info, RunContex
 
     UnicornContext context = { ctx, uc };
     AemuMemoryOps memory_ops = { &context, unicorn_read_memory, unicorn_write_memory };
-    ctx->syscalls = aemu_syscall_create(config->sandbox_root, ctx->callbacks, &memory_ops);
+    ctx->syscalls = aemu_syscall_create(config->sandbox_root, ctx->callbacks, &memory_ops, config->framebuffer);
     if (!ctx->syscalls) {
         set_error("cannot create the guest syscall layer");
         uc_close(uc);
@@ -215,6 +215,7 @@ static int run_unicorn(const aemu_config *config, const ElfInfo *info, RunContex
     emit_status(ctx->callbacks, "jit: unicorn");
     error = uc_emu_start(uc, info->entry, 0, 0, 0);
     atomic_store(&g_active_engine, NULL);
+    aemu_syscall_present(ctx->syscalls);
     aemu_syscall_destroy(ctx->syscalls);
     ctx->syscalls = NULL;
     uc_close(uc);
@@ -261,7 +262,7 @@ static int run_interpreter(const aemu_config *config, const ElfInfo *info, RunCo
         return loaded;
     }
     AemuMemoryOps memory_ops = { memory, interpreter_read_memory, interpreter_write_memory };
-    ctx->syscalls = aemu_syscall_create(config->sandbox_root, ctx->callbacks, &memory_ops);
+    ctx->syscalls = aemu_syscall_create(config->sandbox_root, ctx->callbacks, &memory_ops, config->framebuffer);
     if (!ctx->syscalls) {
         set_error("cannot create the guest syscall layer");
         free(memory);
@@ -296,6 +297,7 @@ static int run_interpreter(const aemu_config *config, const ElfInfo *info, RunCo
                                       regs[3], regs[4], regs[5], &result, &exit_code)) {
                 ctx->exit_code = exit_code;
                 ctx->exited = 1;
+                aemu_syscall_present(ctx->syscalls);
                 aemu_syscall_destroy(ctx->syscalls);
                 ctx->syscalls = NULL;
                 free(memory);

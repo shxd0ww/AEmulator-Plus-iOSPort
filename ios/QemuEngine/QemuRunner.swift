@@ -22,6 +22,7 @@ final class QemuRunner: ObservableObject {
     private let vnc = VNCClient()
     private var qmp: QMPDisplay?
     private var qmpPort: UInt16 = 0
+    private var vncPort: UInt16 = 0
     private var qmpActive = false
     private var qmpFallback: DispatchWorkItem?
     private var frameDirectory: URL?
@@ -200,6 +201,8 @@ final class QemuRunner: ObservableObject {
         }
 
         qmpPort = UInt16.random(in: UInt16(20_000)...UInt16(30_000))
+        vncPort = UInt16.random(in: UInt16(5_901)...UInt16(5_999))
+        let vncDisplay = vncPort - 5_900
         let ram = settings.ramMB > 0 ? "\(settings.ramMB)" : memory
         var arguments = [
             target.binary,
@@ -209,6 +212,7 @@ final class QemuRunner: ObservableObject {
             "-m", ram,
             "-nodefaults",
             "-display", "none",
+            "-vnc", "127.0.0.1:\(vncDisplay)",
             "-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off",
             "-serial", "file:\(serial.path)",
             "-monitor", "none",
@@ -301,6 +305,7 @@ final class QemuRunner: ObservableObject {
         frameDirectory = documents
         commandLine = arguments.joined(separator: " ")
         log = bootMessage
+        vncStatus = "Waiting for QEMU VNC on 127.0.0.1:\(vncPort)…"
 
         let worker = Thread {
             let result = argv.withUnsafeBufferPointer { argvBuffer in
@@ -335,6 +340,8 @@ final class QemuRunner: ObservableObject {
         thread = worker
         worker.start()
 
+        vnc.connect(port: UInt32(vncPort))
+
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.refreshLog()
@@ -345,11 +352,11 @@ final class QemuRunner: ObservableObject {
             self?.startQMPFallbackIfNeeded()
         }
         qmpFallback = fallback
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: fallback)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: fallback)
     }
 
     private func startQMPFallbackIfNeeded() {
-        guard running, !qmpActive, let frameDirectory else { return }
+        guard running, !qmpActive, frame == nil, let frameDirectory else { return }
         qmpActive = true
         let display = QMPDisplay(port: qmpPort, directory: frameDirectory)
         display.onFrame = { [weak self] image, size in

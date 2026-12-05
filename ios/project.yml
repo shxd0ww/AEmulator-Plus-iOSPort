@@ -25,6 +25,10 @@ targets:
       - path: QemuProbe/Resources/qemu
         type: folder
         buildPhase: resources
+      - path: QemuProbe/Resources/vmlinuz
+        buildPhase: resources
+      - path: QemuProbe/Resources/initramfs
+        buildPhase: resources
     dependencies:
       - package: AEmulatorCore
       - framework: QemuProbe/Frameworks/qemu-x86_64-softmmu.framework

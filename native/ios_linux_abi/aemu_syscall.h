@@ -19,8 +19,12 @@ typedef struct {
 } AemuMemoryOps;
 
 AemuSyscall *aemu_syscall_create(const char *sandbox_root, const aemu_callbacks *callbacks,
-                                 const AemuMemoryOps *memory);
+                                 const AemuMemoryOps *memory, const aemu_framebuffer *framebuffer);
 void aemu_syscall_destroy(AemuSyscall *syscall);
+
+/* Copies the guest /dev/fb0 region into the caller's RGBA buffer and invokes
+ * the present callback. Safe to call when no framebuffer is configured. */
+void aemu_syscall_present(AemuSyscall *syscall);
 
 /* Returns 1 when the guest exited; exit_code is then set. */
 int aemu_syscall_dispatch(AemuSyscall *syscall, uint32_t number,

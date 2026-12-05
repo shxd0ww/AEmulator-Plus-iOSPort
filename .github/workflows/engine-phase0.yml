@@ -26,9 +26,14 @@ jobs:
       - name: Build iOS arm64 static library
         run: ./scripts/build-aemu-ios.sh ios
 
+      - name: Convert framebuffer proof to PNG
+        run: python3 scripts/ppm-to-png.py framebuffer.ppm framebuffer.png
+
       - name: Upload engine artifacts
         uses: actions/upload-artifact@v4
         with:
           name: aemu-phase0
-          path: build/aemu-*/out
+          path: |
+            build/aemu-*/out
+            framebuffer.png
           if-no-files-found: error

@@ -6,6 +6,118 @@ loaded directly. For the current verified engine state see
 [`docs/ENGINE-STATUS.md`](docs/ENGINE-STATUS.md). Nothing here should be read
 as a claim that Android boots.
 
+
+## 0. Gate status (current branch)
+
+| Gate | Status | Evidence |
+|---|---|---|
+| A: legacy QEMU display | **UNVERIFIED on device** | Root cause found and fixed in code: QEMU had `-display none` but no `-vnc`, and `VNCClient.connect()` was never called. VNC server/client, probe resources, visible serial log and QMP fallback delay added. iOS device run still required. |
+| B1: `/dev/fb0` + SwiftUI present | **PASSED headless**; device UNVERIFIED | `tests/fb_test.elf` fills a 128x128 RGBA framebuffer and calls `ioctl(FBIOFLUSH)`. JIT and interpreter both exit 0 with two presents; `framebuffer.ppm`/`framebuffer.png` is uploaded by CI. The app has a device-only `Run /dev/fb0 test` button. |
+| B2: evdev input | **NOT STARTED** | No input device yet. |
+| B3: audio | **NOT STARTED** | No audio device yet. |
+| C1: bionic dynamic linking | **NOT STARTED** | No linker, TLS, proc maps or file-backed MAP_FIXED. |
+| C2: clone/futex/signals | **NOT STARTED** | Only `ENOSYS` for futex. |
+| C3: binder daemon | **PARTIAL** | Message-boundary transport primitive passes; full `binderd`/`/dev/binder` not ported. |
+| C4: ashmem/properties/logd | **NOT STARTED** | Not implemented. |
+| C5: servicemanager | **NOT STARTED** | Requires C1-C4. |
+| C6: zygote/SurfaceFlinger | **NOT STARTED** | Feasibility note below is the only work. |
+| D: engine picker/status/rootfs/CI | **PARTIAL** | Existing engine picker and diagnostics; probe resources and framebuffer proof added. One-format rootfs extraction not done. |
+
+## 0.1 Track A diagnosis log
+
+### Exact code path and message
+
+The string is inside the shipped QEMU framework:
+
+```
+$ grep -a -o "Display output is not active." ios/QemuProbe/Frameworks/qemu-x86_64-softmmu.framework/qemu-x86_64-softmmu
+Display output is not active.
+```
+
+The Swift path is `QemuRunner.baseArguments` -> `-display none` -> QEMU has no
+VNC server. `QemuRunner.run` never called `vnc.connect()`, so the only frame
+source was the delayed QMP `screendump` fallback. When the guest has not
+initialized the graphic console, QEMU answers the screendump with the
+"Display output is not active" state instead of a PPM.
+
+Command line before the fix (x86 ISO path):
+
+```
+qemu-system-x86_64 -machine pc -accel tcg,thread=single,tb-size=128
+  -smp 2 -m 2048 -nodefaults -display none
+  -qmp tcp:127.0.0.1:<port>,server=on,wait=off
+  -serial file:Documents/serial.log -monitor none -no-reboot
+  -L <bundle>/qemu -device qemu-xhci -device usb-tablet
+  -device VGA,id=video0 -cpu max -cdrom <iso> -boot d
+```
+
+Display device: `VGA,id=video0` for x86; `virtio-gpu-pci,id=video0` for
+ARM64/ARM. Firmware: `-L <bundle>/qemu` (edk2 files are in the framework's
+resource directory; the app does not add a separate `-bios`). Boot media:
+Android-x86 ISO via `-cdrom`/`-boot d`; recovery ZIP extracts `boot.img` to
+kernel + initrd. Serial: `Documents/serial.log`; stderr:
+`Documents/qemu-stderr.log`. The UI only showed a spinner and did not show
+either file.
+
+### Diagnosis order
+
+a. **Display backend attached?** No. `-display none` disables the local UI and
+   no `-vnc` server was started. `VNCClient` existed but was dead code. The
+   QMP fallback attached after 0.5 s but could not make an uninitialized
+   console produce a frame.
+
+b. **Device match?** x86 uses `VGA`; ARM uses `virtio-gpu-pci`. No fallback
+   chain yet. `ramfb`/`virtio-vga` are not selected. This remains UNVERIFIED
+   on device; the code now exposes the exact device in Diagnostics.
+
+c. **Guest output?** The serial log was written to disk but not surfaced in
+   the session. The app now shows `vncStatus`, QMP diagnostic and `serial.log`
+   in a scrollable panel while waiting for a frame. The bundled Alpine probe
+   resources (`vmlinuz`, `initramfs`) were not in the app bundle; they are now
+   included and the Diagnostics sheet has a "Boot bundled Alpine probe"
+   button.
+
+d. **Firmware/boot media?** `-L` points at the bundled `qemu` resource
+   directory; the probe uses `-kernel`/`-initrd` and `console=tty0
+   console=ttyS0`. Android-x86 uses `-cdrom`/`-boot d`. Recovery ZIP uses the
+   extracted `boot.img` kernel/initrd and `console=ttyAMA0`/`ttyS0` from its
+   command line. No device run has confirmed the firmware is readable at
+   runtime.
+
+### Fixes applied
+
+- `-vnc 127.0.0.1:<5901..5999>` added alongside `-display none`.
+- `vnc.connect(port:)` is now called after the QEMU worker starts.
+- QMP fallback waits 3 s and only starts if no VNC frame arrived.
+- Probe kernel/initramfs are bundled and launchable from Diagnostics.
+- Session view shows engine status, QMP error and serial/stderr log while
+  waiting, instead of a silent blank screen.
+- `/dev/fb0` gate (B1) is independently green headless.
+
+### Three approaches tried / recorded
+
+1. **VNC attach** — implemented; requires an iOS device run to verify.
+2. **QMP screendump** — retained as fallback, but QEMU reports
+   "Display output is not active" until the guest initializes the display.
+3. **Serial-first diagnosis** — implemented by surfacing `serial.log` and
+   bundling the Alpine probe. This is the unblocked evidence path if VNC
+   remains blank.
+
+Track A success gate is still **UNVERIFIED** because this Linux container
+cannot run the iOS arm64 QEMU framework or an iOS device. The code path and
+fix are recorded; CI only proves the app builds.
+
+## 0.2 C6 feasibility note (requested before C6)
+
+The in-process ARM32 engine can plausibly run a **stripped Android userspace**
+only after C1-C5. Without a guest linker, TLS, threads, binder, ashmem and
+properties, `app_process`/zygote cannot start. Expected performance: native
+ARM32 interpreter is instruction-bound; Unicorn JIT is the only practical
+path for UI. SurfaceFlinger additionally needs gralloc/ashmem and a real
+display transport. Fallback: keep the working QEMU system-mode path for
+Android boot while the user-mode engine matures; do not claim app_process or
+SurfaceFlinger until a log shows them running.
+
 ## 1. Recon
 
 Upstream: `somerandomusernam2/AEmulator-Plus` (GPL-3.0), checkout used for the
