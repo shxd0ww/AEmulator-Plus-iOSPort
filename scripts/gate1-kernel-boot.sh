@@ -42,10 +42,11 @@ if [ ! -d "$BUSY/.git" ]; then
 fi
 make -C "$BUSY" defconfig >/dev/null
 sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' "$BUSY/.config"
+sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' "$BUSY/.config"
 make -C "$BUSY" CROSS_COMPILE="$CROSS" -j"$(nproc)" >/dev/null
 rm -rf "$WORK/initramfs"
 mkdir -p "$WORK/initramfs"/{bin,proc,sys,dev,tmp,mnt}
-make -C "$BUSY" CONFIG_PREFIX="$WORK/initramfs" install >/dev/null
+make -C "$BUSY" CROSS_COMPILE="$CROSS" CONFIG_PREFIX="$WORK/initramfs" install >/dev/null
 
 cat > "$WORK/initramfs/init" <<'INIT'
 #!/bin/sh
