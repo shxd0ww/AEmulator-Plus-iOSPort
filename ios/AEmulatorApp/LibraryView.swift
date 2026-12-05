@@ -299,9 +299,16 @@ private struct RomRow: View {
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(rom.name).font(.body)
-                Text(rom.format.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(rom.format.displayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let tier = rom.compatTier {
+                        Text(tier.title)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(CompatTierStyle.color(for: tier))
+                    }
+                }
             }
             Spacer()
             if rom.format.isBootableFirmware {
@@ -349,10 +356,18 @@ private struct RomCard: View {
                     .accessibilityHint("Starts this ROM in the QEMU engine")
                 }
             Text(rom.name).font(.subheadline.weight(.medium)).lineLimit(2)
-            Text(rom.format.displayName)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(rom.format.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let tier = rom.compatTier {
+                    Text(tier.title)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(CompatTierStyle.color(for: tier))
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground)))
@@ -378,5 +393,19 @@ private struct RomGridDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         dragged = nil
         return true
+    }
+}
+
+
+private enum CompatTierStyle {
+    static func color(for tier: CompatTier) -> Color {
+        switch tier {
+        case .bootsToHome: return .green
+        case .bootsWithIssues: return .orange
+        case .bootsToRecovery: return .yellow
+        case .doesNotBoot: return .red
+        case .unsupported: return .secondary
+        case .untested: return .blue
+        }
     }
 }

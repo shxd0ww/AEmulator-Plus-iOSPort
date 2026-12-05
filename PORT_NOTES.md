@@ -336,3 +336,22 @@ Unverified / not done:
 - `aemu_run` API, Swift bridge, IPA link.
 - Guest ELF execution, stdout capture, exit code.
 - Restart, JIT on/off, Android binary/ROM.
+
+## Universal ROM boot adapter (compat layer)
+
+The full-system compatibility layer is documented in `COMPAT_NOTES.md` and
+`COMPAT_MATRIX.md`. It adds:
+
+- `RomInspector`: read-only `rom_report` from ZIP/tar metadata (props, ABI,
+  SDK, OEM, Treble, fstab flags, init scripts, partitions).
+- `HardwareProfileStore`: data-driven aarch64/arm32/x86_64 QEMU virt/pc
+  profiles.
+- `KernelMatrix`: SDK/ABI selection and reproducible kernel config fragments.
+- `BootGlueBuilder`: sandbox boot bundle (`boot.json`, `fstab.aemu`,
+  `init.aemu.rc`, `props.aemu`, `qemu.args`); removes forceencrypt/verity,
+  prunes known hardware services, and never modifies the source ROM.
+- `BootLogClassifier`/`BootPlaybook` and `CompatProfileStore`.
+- Compatibility tier in the library and ROM editor.
+
+Evidence: 81 core tests pass, including the synthetic OEM-trap ZIP. Real ROM
+boot and on-device display remain UNVERIFIED; see the gate table.

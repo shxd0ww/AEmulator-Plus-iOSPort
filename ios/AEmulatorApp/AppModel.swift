@@ -133,11 +133,16 @@ final class AppModel: ObservableObject {
                     }
 
                     let stored = try store.store(url)
+                    let report = try? RomInspector.inspect(url: stored, format: format)
+                    if let report { try? report.write(to: stored.appendingPathExtension("rom_report.json")) }
                     imported.append(
                         Rom(
                             name: url.deletingPathExtension().lastPathComponent,
                             format: format,
-                            fileName: stored.lastPathComponent
+                            fileName: stored.lastPathComponent,
+                            compatTier: report?.compatibility,
+                            compatSummary: report?.summary,
+                            compatReport: report
                         )
                     )
                 } catch {
@@ -213,7 +218,11 @@ final class AppModel: ObservableObject {
             do {
                 let stored = try store.adopt(temporary, preferredName: entry.suggestedFileName)
                 let format = FirmwareFormat.detect(fileName: stored.lastPathComponent)
-                let rom = Rom(name: entry.name, format: format, fileName: stored.lastPathComponent)
+                let report = try? RomInspector.inspect(url: stored, format: format)
+                if let report { try? report.write(to: stored.appendingPathExtension("rom_report.json")) }
+                let rom = Rom(name: entry.name, format: format, fileName: stored.lastPathComponent,
+                              compatTier: report?.compatibility, compatSummary: report?.summary,
+                              compatReport: report)
                 library.addRom(rom)
                 var state = downloads[entry.id] ?? DownloadProgress()
                 state.phase = .completed

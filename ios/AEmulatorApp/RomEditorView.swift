@@ -21,6 +21,7 @@ struct RomEditorView: View {
                         .textInputAutocapitalization(.words)
                 }
 
+                compatibilitySection
                 displaySection
                 graphicsSection
                 performanceSection
@@ -53,6 +54,31 @@ struct RomEditorView: View {
                 Button("Reset", role: .destructive) {
                     draft.settings = RomSettings()
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var compatibilitySection: some View {
+        if let report = draft.compatReport {
+            Section {
+                LabeledContent("Tier", value: report.compatibility.title)
+                LabeledContent("OEM", value: report.oem.title)
+                LabeledContent("Summary", value: report.summary)
+                LabeledContent("Profile", value: HardwareProfileStore.select(for: report).title)
+                LabeledContent("Kernel", value: KernelMatrix.select(for: report).family)
+                if report.forceEncryption { LabeledContent("Encryption", value: "removed for VM") }
+                if report.dmVerity { LabeledContent("Verity", value: "permissive first boot") }
+                ForEach(report.findings.prefix(4), id: \.self) { finding in
+                    Text(finding)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("This is a pre-boot estimate. A ROM is only marked as booting after a captured home frame and sys.boot_completed=1.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Compatibility")
             }
         }
     }

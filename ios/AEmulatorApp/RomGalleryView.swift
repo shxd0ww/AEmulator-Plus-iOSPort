@@ -187,10 +187,18 @@ private struct GalleryCard: View {
                 .font(.subheadline.weight(.medium))
                 .lineLimit(2)
                 .foregroundStyle(.primary)
-            Text(rom.format.displayName)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(rom.format.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let tier = rom.compatTier {
+                    Text(tier.title)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.blue)
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemGroupedBackground)))

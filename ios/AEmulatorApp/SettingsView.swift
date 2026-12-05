@@ -54,7 +54,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("The QEMU system engine boots Android-x86 ISO and CWM/TWRP ZIP images. Long-press a ROM in the library and choose Edit ROM for its guest screen, DPI, RAM and CPU settings.")
+                    Text("The QEMU system engine boots Android-x86 ISO and CWM/TWRP ZIP images. The compatibility adapter inspects each ROM, selects a hardware profile and kernel family, and prepares a sandbox bundle; a ROM is only marked as booting after a captured home frame and sys.boot_completed=1. Long-press a ROM and choose Edit ROM for its compatibility report, guest screen, DPI, RAM and CPU settings.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

@@ -10,6 +10,11 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
     public var fileName: String?
     public var createdAt: Date
     public var settings: RomSettings
+    /// Pre-boot compatibility tier from the read-only inspector. `nil` for
+    /// library entries imported before the compat layer existed.
+    public var compatTier: CompatTier?
+    public var compatSummary: String?
+    public var compatReport: RomReport?
 
     public init(
         id: UUID = UUID(),
@@ -18,7 +23,10 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
         format: FirmwareFormat = .unknown,
         fileName: String? = nil,
         createdAt: Date = Date(),
-        settings: RomSettings = RomSettings()
+        settings: RomSettings = RomSettings(),
+        compatTier: CompatTier? = nil,
+        compatSummary: String? = nil,
+        compatReport: RomReport? = nil
     ) {
         self.id = id
         self.name = name
@@ -27,10 +35,13 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
         self.fileName = fileName
         self.createdAt = createdAt
         self.settings = settings
+        self.compatTier = compatTier
+        self.compatSummary = compatSummary
+        self.compatReport = compatReport
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, folderID, format, fileName, createdAt, settings
+        case id, name, folderID, format, fileName, createdAt, settings, compatTier, compatSummary, compatReport
     }
 
     /// Libraries written before per-ROM settings existed still decode.
@@ -43,6 +54,9 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
         fileName = try container.decodeIfPresent(String.self, forKey: .fileName)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         settings = try container.decodeIfPresent(RomSettings.self, forKey: .settings) ?? RomSettings()
+        compatTier = try container.decodeIfPresent(CompatTier.self, forKey: .compatTier)
+        compatSummary = try container.decodeIfPresent(String.self, forKey: .compatSummary)
+        compatReport = try container.decodeIfPresent(RomReport.self, forKey: .compatReport)
     }
 }
 

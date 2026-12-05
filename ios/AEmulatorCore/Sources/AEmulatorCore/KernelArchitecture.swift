@@ -1,6 +1,6 @@
 import Foundation
 
-public enum KernelArchitecture: String, Sendable, CaseIterable {
+public enum KernelArchitecture: String, Codable, Sendable, CaseIterable {
     case x86
     case x86_64
     case arm64

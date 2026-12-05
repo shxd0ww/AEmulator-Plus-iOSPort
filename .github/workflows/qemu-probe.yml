@@ -15,6 +15,8 @@ on:
       - "scripts/qemu-android-smoke.sh"
       - "scripts/recovery-zip-smoke.sh"
       - "scripts/armv7-recovery-smoke.sh"
+      - "scripts/compat-aarch64-smoke.sh"
+      - "compat/**"
       - ".github/workflows/qemu-probe.yml"
 
 permissions:
@@ -186,6 +188,32 @@ jobs:
         with:
           name: armv7-recovery-screen
           path: ${{ runner.temp }}/armv7-recovery-smoke/screen.png
+          if-no-files-found: ignore
+
+  aarch64-profile-smoke:
+    name: AArch64 virtio-gpu profile (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm
+
+      - name: Boot the open aarch64 kernel through the virt profile
+        run: ./scripts/compat-aarch64-smoke.sh
+
+      - name: Upload aarch64 profile screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-aarch64-screen
+          path: |
+            ${{ runner.temp }}/compat-aarch64-smoke/screen.ppm
+            ${{ runner.temp }}/compat-aarch64-smoke/screen.png
+            ${{ runner.temp }}/compat-aarch64-smoke/serial.log
           if-no-files-found: ignore
 
   build-probe-ipa:

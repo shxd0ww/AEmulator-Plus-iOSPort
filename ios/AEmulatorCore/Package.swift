@@ -6,12 +6,14 @@ let package = Package(
     platforms: [.iOS(.v16), .macOS(.v13)],
     products: [
         .library(name: "AEmulatorCore", targets: ["AEmulatorCore"]),
-        .executable(name: "RecoveryZipTool", targets: ["RecoveryZipTool"])
+        .executable(name: "RecoveryZipTool", targets: ["RecoveryZipTool"]),
+        .executable(name: "CompatFixtureTool", targets: ["CompatFixtureTool"])
     ],
     targets: [
         .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
-        .target(name: "AEmulatorCore", dependencies: ["CZlib"]),
+        .target(name: "AEmulatorCore", dependencies: ["CZlib"], resources: [.process("Resources")]),
         .executableTarget(name: "RecoveryZipTool", dependencies: ["AEmulatorCore"]),
-        .testTarget(name: "AEmulatorCoreTests", dependencies: ["AEmulatorCore", "CZlib"])
+        .executableTarget(name: "CompatFixtureTool", dependencies: ["AEmulatorCore"]),
+        .testTarget(name: "AEmulatorCoreTests", dependencies: ["AEmulatorCore", "CZlib"], exclude: ["Fixtures"])
     ]
 )

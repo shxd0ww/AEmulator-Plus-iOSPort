@@ -53,8 +53,29 @@ jobs:
         uses: swift-actions/setup-swift@v2
         with:
           swift-version: "6.0"
+      - name: Install zlib headers
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+
       - name: swift test
         run: swift test --package-path "$IOS_PROJECT_DIR/AEmulatorCore"
+
+      - name: Validate compat kernel fragments
+        run: ./scripts/check-compat-kernel-configs.sh
+
+      - name: Build synthetic OEM compat bundle
+        run: |
+          set -euo pipefail
+          swift run --package-path "$IOS_PROJECT_DIR/AEmulatorCore" CompatFixtureTool \
+            "$IOS_PROJECT_DIR/AEmulatorCore/Tests/AEmulatorCoreTests/Fixtures/oem-trap.zip" \
+            "$RUNNER_TEMP/compat-fixture-bundle"
+
+      - name: Upload compat fixture evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-fixture-bundle
+          path: ${{ runner.temp }}/compat-fixture-bundle
+          if-no-files-found: error
+          retention-days: 30
 
   build-unsigned-ipa:
     name: Build unsigned IPA (macOS)
