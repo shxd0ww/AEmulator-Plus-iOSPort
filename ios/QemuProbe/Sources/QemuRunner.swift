@@ -78,14 +78,19 @@ final class QemuRunner: ObservableObject {
             "-append", "console=ttyS0 panic=-1",
         ]
 
-        let allocatedArguments = arguments.map { strdup($0) }
-        let allocatedEnvironment = [
+        let allocatedArguments: [UnsafeMutablePointer<CChar>] = arguments.compactMap { argument in
+            argument.withCString { strdup($0) }
+        }
+        let environment = [
             "HOME=\(documents.path)",
             "TMPDIR=\(NSTemporaryDirectory())",
-        ].map { strdup($0) }
+        ]
+        let allocatedEnvironment: [UnsafeMutablePointer<CChar>] = environment.compactMap { entry in
+            entry.withCString { strdup($0) }
+        }
 
-        var argv = allocatedArguments.map { $0.map { UnsafePointer($0) } }
-        var envp = allocatedEnvironment.map { $0.map { UnsafePointer($0) } }
+        var argv: [UnsafePointer<CChar>?] = allocatedArguments.map { UnsafePointer($0) }
+        var envp: [UnsafePointer<CChar>?] = allocatedEnvironment.map { UnsafePointer($0) }
         argv.append(nil)
         envp.append(nil)
 
@@ -111,12 +116,8 @@ final class QemuRunner: ObservableObject {
                     self.log += "\nqemu_init returned \(result).\n"
                 }
             }
-            allocatedArguments.forEach { pointer in
-                if let pointer { free(UnsafeMutableRawPointer(pointer)) }
-            }
-            allocatedEnvironment.forEach { pointer in
-                if let pointer { free(UnsafeMutableRawPointer(pointer)) }
-            }
+            allocatedArguments.forEach { free(UnsafeMutableRawPointer($0)) }
+            allocatedEnvironment.forEach { free(UnsafeMutableRawPointer($0)) }
         }
         worker.name = "qemu-system-x86_64"
         worker.stackSize = 8 << 20
