@@ -34,12 +34,13 @@ raw = open(sys.argv[1], 'rb').read()
 block = 4096
 chunks = (len(raw) + block - 1) // block
 with open(sys.argv[2], 'wb') as out:
-    out.write(struct.pack('<IHHIIII', 0xED26FF3A, 1, 0, 28, 12, block, chunks, chunks, 0))
+    out.write(struct.pack('<IHHHHIIII', 0xED26FF3A, 1, 0, 28, 12, block, chunks, chunks, 0))
     for i in range(chunks):
         data = raw[i * block:(i + 1) * block].ljust(block, b'\0')
         out.write(struct.pack('<HHII', 0xCAC1, 0, 1, 12 + block))
         out.write(data)
 PY
+python3 scripts/sparse-expand.py "$OUT/images/system.sparse.img" "$OUT/images/system.sparse.raw"
 
 echo "== rebuilding initramfs with mount probe =="
 (cd "$OUT/root" && gzip -dc "$GATE1_INITRD" | cpio -id --quiet)
@@ -77,7 +78,7 @@ timeout 120 qemu-system-aarch64 \
     -drive "file=$EXT4,if=virtio,format=raw,readonly=on" \
     -drive "file=$OUT/images/system.erofs,if=virtio,format=raw,readonly=on" \
     -drive "file=$F2FS,if=virtio,format=raw,readonly=on" \
-    -drive "file=$OUT/images/system.sparse.img,if=virtio,format=raw,readonly=on" \
+    -drive "file=$OUT/images/system.sparse.raw,if=virtio,format=raw,readonly=on" \
     -kernel "$KERNEL" -initrd "$OUT/initramfs-gate2.cpio.gz" \
     -append "console=ttyAMA0 rdinit=/init panic=-1" || true
 
@@ -88,4 +89,4 @@ for label in ext4 erofs f2fs sparse-raw; do
 done
 echo "Gate 2 image mount passed:"
 grep -E 'AEMU_GATE2_(BOOT_OK|MOUNT_OK|DONE)' "$OUT/serial.log"
-(cd "$OUT" && sha256sum images/system.ext4 images/system.erofs images/userdata.f2fs images/system.sparse.img > SHA256SUMS)
+(cd "$OUT" && sha256sum images/system.ext4 images/system.erofs images/userdata.f2fs images/system.sparse.img images/system.sparse.raw > SHA256SUMS)
