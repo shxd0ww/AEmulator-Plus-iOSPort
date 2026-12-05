@@ -1,0 +1,99 @@
+#include "aemu_ios.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    char output[256];
+    size_t output_length;
+    int log_count;
+    int status_count;
+} Capture;
+
+static void on_output(void *user, const char *bytes, size_t length) {
+    Capture *capture = (Capture *)user;
+    size_t room = sizeof(capture->output) - capture->output_length - 1;
+    if (length > room) length = room;
+    memcpy(capture->output + capture->output_length, bytes, length);
+    capture->output_length += length;
+    capture->output[capture->output_length] = 0;
+}
+
+static void on_log(void *user, const char *message) {
+    (void)message;
+    ((Capture *)user)->log_count++;
+}
+
+static void on_status(void *user, const char *message) {
+    (void)message;
+    ((Capture *)user)->status_count++;
+}
+
+static unsigned char *read_file(const char *path, size_t *size) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    if (fseek(file, 0, SEEK_END) != 0) { fclose(file); return NULL; }
+    long length = ftell(file);
+    if (length <= 0) { fclose(file); return NULL; }
+    rewind(file);
+    unsigned char *data = (unsigned char *)malloc((size_t)length);
+    if (!data) { fclose(file); return NULL; }
+    if (fread(data, 1, (size_t)length, file) != (size_t)length) {
+        free(data);
+        fclose(file);
+        return NULL;
+    }
+    fclose(file);
+    *size = (size_t)length;
+    return data;
+}
+
+static int run_once(const unsigned char *elf, size_t size, int use_jit, int iteration) {
+    Capture capture;
+    memset(&capture, 0, sizeof(capture));
+    aemu_config config;
+    memset(&config, 0, sizeof(config));
+    config.elf = elf;
+    config.elf_size = size;
+    config.use_jit = use_jit;
+    aemu_callbacks callbacks = { &capture, on_output, on_log, on_status };
+
+    int result = aemu_run(&config, &callbacks);
+    printf("mode=%s iteration=%d exit=%d output=%s", use_jit ? "jit" : "interpreter", iteration, result, capture.output);
+    if (result != 0) {
+        printf("error=%s\n", aemu_last_error());
+        return 1;
+    }
+    if (strcmp(capture.output, "hello\n") != 0) {
+        printf("expected hello output\n");
+        return 1;
+    }
+    if (capture.log_count == 0 || capture.status_count == 0) {
+        printf("missing log/status callback\n");
+        return 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : "hello_arm.elf";
+    size_t size = 0;
+    unsigned char *elf = read_file(path, &size);
+    if (!elf) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return 2;
+    }
+    int failures = 0;
+    failures += run_once(elf, size, 1, 1);
+    failures += run_once(elf, size, 1, 2);
+    failures += run_once(elf, size, 0, 1);
+    failures += run_once(elf, size, 0, 2);
+    free(elf);
+    if (failures) {
+        fprintf(stderr, "%d phase-0 checks failed\n", failures);
+        return 1;
+    }
+    printf("phase-0: JIT and interpreter passed twice\n");
+    return 0;
+}
