@@ -27,7 +27,7 @@ final class GuestELFTests: XCTestCase {
     func testRejectsMissingLoadSegments() {
         let elf = makeELF(machine: 40, type: 2, segments: [])
         XCTAssertThrowsError(try GuestELF.parse(Data(elf))) { error in
-            XCTAssertEqual(error as? GuestELFError, .badProgramHeader)
+            XCTAssertEqual(error as? GuestELFError, .badHeader)
         }
     }
 
