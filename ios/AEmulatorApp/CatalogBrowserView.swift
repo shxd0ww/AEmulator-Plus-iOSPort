@@ -66,7 +66,7 @@ private struct CatalogEntryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(entry.name)
                     .font(.body)
                 if !subtitle.isEmpty {
@@ -85,8 +85,57 @@ private struct CatalogEntryRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                downloadState
             }
             Spacer(minLength: 8)
+            controls
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var downloadState: some View {
+        if let state = model.downloads[entry.id] {
+            switch state.phase {
+            case .downloading:
+                VStack(alignment: .leading, spacing: 4) {
+                    if let fraction = state.fraction {
+                        ProgressView(value: fraction)
+                            .tint(.accentColor)
+                    } else {
+                        ProgressView()
+                    }
+                    HStack(spacing: 4) {
+                        if let percent = state.percent {
+                            Text("\(percent)%")
+                        }
+                        Text(bytesText(state))
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.top, 3)
+            case .completed:
+                Label("Downloaded", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            case .failed:
+                Text(state.message ?? "Download failed")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        if model.downloads[entry.id]?.phase == .completed {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.title3)
+                .foregroundStyle(.green)
+                .accessibilityLabel("Downloaded")
+        } else {
             if let url = entry.url {
                 Link(destination: url) {
                     Image(systemName: "safari")
@@ -95,22 +144,41 @@ private struct CatalogEntryRow: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Open \(entry.name) in the browser")
             }
-            Button {
-                model.download(entry)
-            } label: {
-                Image(systemName: entry.url == nil ? "xmark.circle" : "arrow.down.circle")
-                    .font(.title3)
+            if model.downloads[entry.id]?.phase == .downloading {
+                Button {
+                    model.cancelDownload(entry)
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.title3)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel \(entry.name)")
+            } else {
+                Button {
+                    model.download(entry)
+                } label: {
+                    Image(systemName: entry.url == nil ? "xmark.circle" : "arrow.down.circle")
+                        .font(.title3)
+                }
+                .buttonStyle(.borderless)
+                .disabled(entry.url == nil)
+                .accessibilityLabel("Download \(entry.name)")
             }
-            .buttonStyle(.borderless)
-            .disabled(entry.url == nil || model.isDownloading)
-            .accessibilityLabel("Download \(entry.name)")
         }
-        .padding(.vertical, 2)
     }
 
     private var subtitle: String {
         [entry.device, entry.romVersion]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
+    }
+
+    private func bytesText(_ state: DownloadProgress) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        if let total = state.totalBytes {
+            return "\(formatter.string(fromByteCount: state.receivedBytes)) / \(formatter.string(fromByteCount: total))"
+        }
+        return formatter.string(fromByteCount: state.receivedBytes)
     }
 }

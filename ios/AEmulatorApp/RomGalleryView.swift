@@ -45,7 +45,7 @@ struct RomGalleryView: View {
                     }
                 }
 
-                if model.isImporting || model.isDownloading {
+                if model.isImporting {
                     busyOverlay
                 }
             }
@@ -61,7 +61,7 @@ struct RomGalleryView: View {
                     } label: {
                         Label("Import", systemImage: "plus")
                     }
-                    .disabled(model.isImporting || model.isDownloading)
+                    .disabled(model.isImporting)
                 }
             }
             .fileImporter(
@@ -143,7 +143,7 @@ struct RomGalleryView: View {
             Color.black.opacity(0.3).ignoresSafeArea()
             VStack(spacing: 12) {
                 ProgressView()
-                Text(model.downloadStatus ?? "Importing…")
+                Text("Importing…")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
             }

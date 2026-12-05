@@ -12,6 +12,10 @@ struct VmSessionView: View {
     @State private var message: String?
     @State private var didStart = false
 
+    private var statusMessage: String? {
+        model.engineAvailability.unavailableReason ?? message
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -52,7 +56,7 @@ struct VmSessionView: View {
             }
             .aspectRatio(9.0 / 16.0, contentMode: .fit)
             .overlay {
-                if message == nil {
+                if statusMessage == nil {
                     ProgressView().tint(.white)
                 } else {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -65,12 +69,12 @@ struct VmSessionView: View {
 
     @ViewBuilder
     private var status: some View {
-        if let message {
+        if let statusMessage {
             VStack(spacing: 6) {
                 Text("Cannot start this ROM")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
-                Text(message)
+                Text(statusMessage)
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center)
@@ -87,6 +91,7 @@ struct VmSessionView: View {
     private func startIfNeeded() {
         guard !didStart else { return }
         didStart = true
+        guard model.engineAvailability.isAvailable else { return }
         message = model.start(rom)
     }
 }
