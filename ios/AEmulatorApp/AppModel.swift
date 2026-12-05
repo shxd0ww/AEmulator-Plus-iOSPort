@@ -29,9 +29,12 @@ final class AppModel: ObservableObject {
     @Published var importError: String?
     @Published var catalog: [CatalogVariant] = []
     @Published var downloads: [Int: DownloadProgress] = [:]
+    @Published var engineKind: EngineKind {
+        didSet { UserDefaults.standard.set(engineKind.rawValue, forKey: Self.engineKindKey) }
+    }
 
+    private static let engineKindKey = "AEmulator.engineKind"
     private let rendererPref = RendererPreference()
-    private let engine: EmulatorEngine
     private let store = RomStore()
     private let libraryStore: RomLibraryStore
     private let downloader = RomDownloader()
@@ -43,14 +46,16 @@ final class AppModel: ObservableObject {
         library: RomLibrary? = nil,
         theme: Aetheme = ThemePresets.sunset,
         renderer: RendererBackend? = nil,
-        engine: EmulatorEngine = QemuSystemEngine()
+        engineKind: EngineKind? = nil
     ) {
         let libraryStore = RomLibraryStore()
         self.libraryStore = libraryStore
         self.library = library ?? libraryStore.load() ?? RomLibrary()
         self.theme = theme
         self.renderer = renderer ?? RendererPreference().backend
-        self.engine = engine
+        self.engineKind = engineKind
+            ?? UserDefaults.standard.string(forKey: Self.engineKindKey).flatMap(EngineKind.init(rawValue:))
+            ?? .system
         didLoadLibrary = true
         loadCatalog()
     }
@@ -58,6 +63,14 @@ final class AppModel: ObservableObject {
     private func persistLibrary() {
         guard didLoadLibrary else { return }
         try? libraryStore.save(library)
+    }
+
+    private var engine: EmulatorEngine {
+        switch engineKind {
+        case .system: return QemuSystemEngine()
+        case .remote: return RemoteEngine()
+        case .userMode: return UserModeEngine()
+        }
     }
 
     var engineAvailability: EngineAvailability { engine.availability }
@@ -73,6 +86,9 @@ final class AppModel: ObservableObject {
     func start(_ rom: Rom) -> String? {
         if let reason = engine.availability.unavailableReason {
             return reason
+        }
+        guard engineKind == .system else {
+            return "The selected engine is not available in this build."
         }
         guard rom.format == .androidX86ISO || rom.format == .recoveryZip else {
             return "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(rom.format.displayName) support is not wired to the engine yet."

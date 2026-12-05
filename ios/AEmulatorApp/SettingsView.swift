@@ -8,6 +8,28 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Engine", selection: $model.engineKind) {
+                        ForEach(EngineKind.allCases) { kind in
+                            Text(kind.title).tag(kind)
+                        }
+                    }
+
+                    Text(model.engineKind.detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                    if let reason = model.engineAvailability.unavailableReason {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Engine")
+                } footer: {
+                    Text("Only full-system QEMU is available locally. Remote and user-mode engines are separate paths and report their host-layer blockers instead of falling back to a different engine.")
+                }
+
+                Section {
                     Picker("Renderer", selection: $model.renderer) {
                         ForEach(RendererBackend.allCases) { backend in
                             Text(backend.displayName).tag(backend)
