@@ -1,0 +1,55 @@
+name: Compat Gate 1 (kernel boot)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "compat/kernel-configs/**"
+      - "scripts/gate1-kernel-boot.sh"
+      - ".github/workflows/compat-gate1.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-gate1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-boot:
+    name: Build and boot aarch64 kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kernel build and QEMU tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            qemu-system-arm cpio gzip make bc flex bison libssl-dev libelf-dev
+
+      - name: Build kernel and boot minimal initramfs
+        env:
+          GATE1_WORK: ${{ runner.temp }}/gate1
+          KERNEL_REF: v6.1
+          BUSYBOX_URL: https://github.com/mirror/busybox.git
+        run: ./scripts/gate1-kernel-boot.sh
+
+      - name: Show Gate 1 evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          OUT="${{ runner.temp }}/gate1/out"
+          test -f "$OUT/serial.log" && tail -120 "$OUT/serial.log" || true
+          test -f "$OUT/SHA256SUMS" && cat "$OUT/SHA256SUMS" || true
+
+      - name: Upload kernel and boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-gate1-kernel
+          path: ${{ runner.temp }}/gate1/out
+          if-no-files-found: ignore
+          retention-days: 30
