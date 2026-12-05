@@ -7,7 +7,11 @@
 int aemu_binder_pair(AemuBinderPair *pair) {
     if (!pair) return -EINVAL;
     int fds[2] = {-1, -1};
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fds) != 0) return -errno;
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fds) != 0) {
+        /* Darwin does not implement SOCK_SEQPACKET for every AF_UNIX pair;
+         * SOCK_DGRAM keeps the message boundaries the binder protocol needs. */
+        if (socketpair(AF_UNIX, SOCK_DGRAM, 0, fds) != 0) return -errno;
+    }
     pair->guest_fd = fds[0];
     pair->daemon_fd = fds[1];
     return 0;
