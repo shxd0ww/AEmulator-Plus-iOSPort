@@ -260,3 +260,44 @@ final class EmulatorEngineTests: XCTestCase {
         XCTAssertNil(rom.fileName)
     }
 }
+
+final class RomCatalogTests: XCTestCase {
+    private let json = """
+    {"roms":[
+      {"id":1,"variant":"Samsung","version_category":"5.x","name":"TouchWiz","rom_version":"5.0","device":"S4","submitted_by":"a","download_url":"https://example.com/s4.zip","file_size_bytes":1048576,"emulator_version":"0.0.0.3","notes":"n"},
+      {"id":2,"variant":"Samsung","version_category":"4.x","name":"KitKat","rom_version":"4.4","device":"S3","submitted_by":"b","download_url":null,"file_size_bytes":null,"emulator_version":null,"notes":null},
+      {"id":3,"variant":"HTC","version_category":"","name":"Sense","rom_version":"1.0","device":"Desire","submitted_by":"c","download_url":"javascript:alert(1)","file_size_bytes":0,"emulator_version":null,"notes":null}
+    ]}
+    """
+
+    func testGroupingPreservesOrderAndCounts() throws {
+        let doc = try RomCatalogDocument.decode(Data(json.utf8))
+        let variants = doc.grouped()
+        XCTAssertEqual(variants.map(\.name), ["Samsung", "HTC"])
+        XCTAssertEqual(variants[0].categories.map(\.name), ["5.x", "4.x"])
+        XCTAssertEqual(variants[0].romCount, 2)
+        XCTAssertEqual(variants[1].categories.map(\.displayName), ["Other"])
+        XCTAssertEqual(variants[1].romCount, 1)
+    }
+
+    func testURLAcceptsOnlyPlainWebLinks() throws {
+        let doc = try RomCatalogDocument.decode(Data(json.utf8))
+        XCTAssertEqual(doc.roms[0].url?.host, "example.com")
+        XCTAssertNil(doc.roms[1].url)
+        XCTAssertNil(doc.roms[2].url)
+    }
+
+    func testDisplaySizeAndSuggestedFileName() throws {
+        let doc = try RomCatalogDocument.decode(Data(json.utf8))
+        XCTAssertNotNil(doc.roms[0].displaySize)
+        XCTAssertNil(doc.roms[2].displaySize)
+        XCTAssertEqual(doc.roms[0].suggestedFileName, "s4.zip")
+    }
+
+    func testDecodingToleratesMissingFields() throws {
+        let doc = try RomCatalogDocument.decode(Data(#"{"roms":[{"name":"Bare"}]}"#.utf8))
+        XCTAssertEqual(doc.roms.count, 1)
+        XCTAssertEqual(doc.roms[0].name, "Bare")
+        XCTAssertEqual(doc.roms[0].variant, "")
+    }
+}

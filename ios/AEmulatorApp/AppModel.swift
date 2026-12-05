@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     @Published var activeRom: Rom?
     @Published var isImporting = false
     @Published var importError: String?
+    @Published var catalog: [CatalogVariant] = []
+    @Published var isDownloading = false
+    @Published var downloadStatus: String?
 
     private let rendererPref = RendererPreference()
     private let engine: EmulatorEngine
@@ -40,6 +43,7 @@ final class AppModel: ObservableObject {
         self.theme = theme
         self.renderer = renderer ?? RendererPreference().backend
         self.engine = engine
+        loadCatalog()
     }
 
     var engineAvailability: EngineAvailability { engine.availability }
@@ -120,6 +124,64 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Catalog
+
+    private func loadCatalog() {
+        let url = Bundle.main.url(forResource: "rom-catalog", withExtension: "json")
+            ?? Bundle.main.url(forResource: "rom-catalog", withExtension: "json", subdirectory: "Resources")
+        guard let url, let data = try? Data(contentsOf: url),
+              let document = try? RomCatalogDocument.decode(data)
+        else {
+            catalog = []
+            return
+        }
+        catalog = document.grouped()
+    }
+
+    /// Downloads a catalog entry into the ROM directory. Web-page links are
+    /// rejected rather than saved as a bogus ROM.
+    func download(_ entry: CatalogEntry) {
+        guard let url = entry.url else {
+            importError = "This catalog entry has no usable download link."
+            return
+        }
+        guard !isDownloading else { return }
+        isDownloading = true
+        downloadStatus = "Downloading \(entry.name)…"
+        let store = self.store
+
+        Task {
+            do {
+                let (temporary, response) = try await URLSession.shared.download(from: url)
+                let mime = (response as? HTTPURLResponse)?.mimeType?.lowercased() ?? ""
+                if mime.contains("html") || mime.contains("json") || mime.contains("text") {
+                    try? FileManager.default.removeItem(at: temporary)
+                    await MainActor.run {
+                        self.isDownloading = false
+                        self.downloadStatus = nil
+                        self.importError = "That link is a web page, not a ROM file."
+                    }
+                    return
+                }
+                let name = response.suggestedFilename ?? entry.suggestedFileName
+                let stored = try store.adopt(temporary, preferredName: name)
+                let format = FirmwareFormat.detect(fileName: stored.lastPathComponent)
+                let rom = Rom(name: entry.name, format: format, fileName: stored.lastPathComponent)
+                await MainActor.run {
+                    self.library.addRom(rom)
+                    self.isDownloading = false
+                    self.downloadStatus = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.isDownloading = false
+                    self.downloadStatus = nil
+                    self.importError = error.localizedDescription
+                }
+            }
+        }
+    }
+
     // MARK: Library edits
 
     /// Applying a preset keeps the current theme's identity so the editor is stable.
@@ -170,6 +232,21 @@ struct RomStore: Sendable {
             counter += 1
         }
         try FileManager.default.copyItem(at: source, to: candidate)
+        return candidate
+    }
+
+    func adopt(_ temporary: URL, preferredName: String) throws -> URL {
+        let name = preferredName.isEmpty ? "rom" : preferredName
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var candidate = directory.appendingPathComponent(name)
+        var counter = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            let next = ext.isEmpty ? "\(base) \(counter)" : "\(base) \(counter).\(ext)"
+            candidate = directory.appendingPathComponent(next)
+            counter += 1
+        }
+        try FileManager.default.moveItem(at: temporary, to: candidate)
         return candidate
     }
 }

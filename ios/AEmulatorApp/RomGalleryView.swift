@@ -2,12 +2,21 @@ import SwiftUI
 import UIKit
 import AEmulatorCore
 
-/// The ROM gallery: a grid of imported ROMs opened from the floating button on
-/// the library screen. Tapping a ROM starts it.
+enum GallerySource: String, CaseIterable, Identifiable {
+    case mine
+    case catalog
+
+    var id: String { rawValue }
+    var title: String { self == .mine ? "My ROMs" : "Catalog" }
+}
+
+/// The ROM gallery: imported ROMs plus the bundled upstream catalog, opened
+/// from the floating button on the library screen.
 struct RomGalleryView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var showImporter = false
+    @State private var source: GallerySource = .mine
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
@@ -15,9 +24,29 @@ struct RomGalleryView: View {
         NavigationStack {
             ZStack {
                 Color(.systemGroupedBackground).ignoresSafeArea()
-                content
-                if model.isImporting {
-                    importingOverlay
+
+                VStack(spacing: 0) {
+                    Picker("Source", selection: $source) {
+                        ForEach(GallerySource.allCases) { source in
+                            Text(source.title).tag(source)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+
+                    Group {
+                        if source == .mine {
+                            myRoms
+                        } else {
+                            CatalogBrowserView()
+                        }
+                    }
+                }
+
+                if model.isImporting || model.isDownloading {
+                    busyOverlay
                 }
             }
             .navigationTitle("ROM gallery")
@@ -32,7 +61,7 @@ struct RomGalleryView: View {
                     } label: {
                         Label("Import", systemImage: "plus")
                     }
-                    .disabled(model.isImporting)
+                    .disabled(model.isImporting || model.isDownloading)
                 }
             }
             .fileImporter(
@@ -66,7 +95,7 @@ struct RomGalleryView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private var myRoms: some View {
         if model.library.roms.isEmpty {
             emptyState
         } else {
@@ -93,7 +122,7 @@ struct RomGalleryView: View {
                 .foregroundStyle(.secondary)
             Text("No ROMs in the gallery")
                 .font(.title3.weight(.semibold))
-            Text("Import an Android firmware file to add it here. Supported formats are detected automatically.")
+            Text("Import an Android firmware file, or pick one from the catalog.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -109,15 +138,18 @@ struct RomGalleryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var importingOverlay: some View {
+    private var busyOverlay: some View {
         ZStack {
             Color.black.opacity(0.3).ignoresSafeArea()
             VStack(spacing: 12) {
                 ProgressView()
-                Text("Importing…").font(.subheadline)
+                Text(model.downloadStatus ?? "Importing…")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
             }
             .padding(24)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(32)
         }
     }
 }
