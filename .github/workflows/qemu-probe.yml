@@ -7,6 +7,7 @@ on:
       - "ios/QemuProbe/**"
       - "scripts/fetch-utm-qemu.sh"
       - "scripts/qemu-boot-smoke.sh"
+      - "scripts/qemu-display-smoke.sh"
       - ".github/workflows/qemu-probe.yml"
 
 permissions:
@@ -27,8 +28,18 @@ jobs:
       - name: Install QEMU
         run: brew install qemu
 
+      - name: Install VNC capture tools
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/vnc-venv"
+          "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
+          echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
+
       - name: Boot a real kernel to serial
         run: ./scripts/qemu-boot-smoke.sh
+
+      - name: Capture the VNC framebuffer
+        run: ./scripts/qemu-display-smoke.sh
 
   build-probe-ipa:
     name: Build probe IPA (device)

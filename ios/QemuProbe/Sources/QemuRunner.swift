@@ -1,17 +1,22 @@
 import Darwin
 import Foundation
+import UIKit
 
-/// Loads the JIT-less QEMU system framework and runs one kernel to a serial
-/// log. This is the same entry-point contract UTM uses on iOS: dlopen,
-/// qemu_init, qemu_main_loop, qemu_cleanup.
+/// Loads the JIT-less QEMU system framework and runs one kernel with VNC as
+/// the display. This is the same entry-point contract UTM uses on iOS:
+/// dlopen, qemu_init, qemu_main_loop, qemu_cleanup.
 final class QemuRunner: ObservableObject {
     @Published private(set) var log = "Idle."
     @Published private(set) var running = false
+    @Published private(set) var frame: UIImage?
+    @Published private(set) var guestSize = CGSize(width: 640, height: 480)
+    @Published private(set) var vncStatus = ""
 
     private var thread: Thread?
     private var timer: Timer?
     private var serialURL: URL?
     private var errorURL: URL?
+    private let vnc = VNCClient()
 
     func start() {
         guard !running else { return }
@@ -68,14 +73,15 @@ final class QemuRunner: ObservableObject {
             "-accel", "tcg,thread=single,tb-size=128",
             "-m", "512",
             "-nodefaults",
-            "-display", "none",
+            "-vga", "std",
+            "-vnc", "127.0.0.1:0",
             "-serial", "file:\(serial.path)",
             "-monitor", "none",
             "-no-reboot",
             "-L", bios.path,
             "-kernel", kernel.path,
             "-initrd", initrd.path,
-            "-append", "console=ttyS0 panic=-1",
+            "-append", "console=tty0 console=ttyS0 panic=-1",
         ]
 
         let allocatedArguments: [UnsafeMutablePointer<CChar>] = arguments.compactMap { argument in
@@ -94,6 +100,17 @@ final class QemuRunner: ObservableObject {
         argv.append(nil)
         envp.append(nil)
 
+        vnc.onFrame = { [weak self] image in
+            let uiImage = UIImage(cgImage: image)
+            DispatchQueue.main.async { self?.frame = uiImage }
+        }
+        vnc.onSize = { [weak self] size in
+            DispatchQueue.main.async { self?.guestSize = size }
+        }
+        vnc.onStatus = { [weak self] status in
+            DispatchQueue.main.async { self?.vncStatus = status }
+        }
+
         running = true
         log = "Booting the probe kernel…\n"
 
@@ -111,6 +128,7 @@ final class QemuRunner: ObservableObject {
                 self.running = false
                 self.timer?.invalidate()
                 self.thread = nil
+                self.vnc.disconnect()
                 self.refreshLog()
                 if result != 0 {
                     self.log += "\nqemu_init returned \(result).\n"
@@ -128,6 +146,12 @@ final class QemuRunner: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.refreshLog()
         }
+
+        vnc.connect()
+    }
+
+    func sendPointer(x: Int, y: Int, buttons: UInt8) {
+        vnc.sendPointer(x: x, y: y, buttons: buttons)
     }
 
     private func refreshLog() {
