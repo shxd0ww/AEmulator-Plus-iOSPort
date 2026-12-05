@@ -22,7 +22,7 @@ qemu-system-x86_64 \
     -m 512 \
     -nodefaults \
     -display none \
-    -vga std \
+    -device VGA,id=video0 \
     -device qemu-xhci \
     -device usb-tablet \
     -qmp tcp:127.0.0.1:4444,server=on,wait=off \
@@ -126,7 +126,7 @@ _, buffer = command(sock, buffer, "qmp_capabilities")
 
 result = None
 for attempt in range(30):
-    message, buffer = command(sock, buffer, "screendump", {"filename": path, "format": "ppm"})
+    message, buffer = command(sock, buffer, "screendump", {"filename": path, "device": "video0"})
     if "error" in message:
         time.sleep(1)
         continue

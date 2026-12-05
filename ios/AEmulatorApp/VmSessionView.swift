@@ -11,6 +11,7 @@ struct VmSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var message: String?
     @State private var didStart = false
+    @State private var showingDiagnostics = false
 
     private var statusMessage: String? {
         model.engineAvailability.unavailableReason ?? message
@@ -22,6 +23,18 @@ struct VmSessionView: View {
 
             VStack(spacing: 16) {
                 Spacer(minLength: 12)
+
+                HStack {
+                    Spacer()
+                    Button {
+                        showingDiagnostics = true
+                    } label: {
+                        Label("Diagnostics", systemImage: "stethoscope")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                }
 
                 screen
 
@@ -51,6 +64,9 @@ struct VmSessionView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             model.qemu.stop()
+        }
+        .sheet(isPresented: $showingDiagnostics) {
+            DiagnosticsView(runner: model.qemu)
         }
     }
 

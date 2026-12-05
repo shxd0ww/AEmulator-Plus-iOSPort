@@ -76,7 +76,7 @@ final class QMPDisplay {
             frameNumber += 1
             try? FileManager.default.removeItem(at: url)
 
-            let response = command("screendump", ["filename": url.path])
+            let response = command("screendump", ["filename": url.path, "device": "video0"])
             if let error = response?["error"] as? [String: Any] {
                 onDiagnostic?("QMP screendump: \(error["desc"] as? String ?? "failed")")
                 Thread.sleep(forTimeInterval: 0.5)

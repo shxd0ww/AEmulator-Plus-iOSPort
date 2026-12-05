@@ -12,7 +12,8 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var frame: UIImage?
     @Published private(set) var guestSize = CGSize(width: 640, height: 480)
     @Published private(set) var vncStatus = ""
-    private(set) var diagnostic = ""
+    @Published private(set) var diagnostic = ""
+    @Published private(set) var commandLine = ""
 
     private var thread: Thread?
     private var timer: Timer?
@@ -218,13 +219,13 @@ final class QemuRunner: ObservableObject {
         // QMP input-send-event fallback.
         arguments += ["-device", "qemu-xhci", "-device", "usb-tablet"]
         if target.usesVirtioGPU {
-            var device = "virtio-gpu-pci"
+            var device = "virtio-gpu-pci,id=video0"
             if settings.width > 0, settings.height > 0 {
                 device += ",xres=\(settings.width),yres=\(settings.height)"
             }
             arguments += ["-device", device]
         } else {
-            arguments += ["-vga", "std"]
+            arguments += ["-device", "VGA,id=video0"]
         }
         if let cpu = target.cpu {
             arguments += ["-cpu", cpu]
@@ -298,6 +299,7 @@ final class QemuRunner: ObservableObject {
 
         running = true
         frameDirectory = documents
+        commandLine = arguments.joined(separator: " ")
         log = bootMessage
 
         let worker = Thread {
