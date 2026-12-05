@@ -22,10 +22,10 @@ mkfs.ext4 -F -q -L system "$EXT4"
 
 mkdir -p "$OUT/images/erofs-root"
 printf 'gate2 erofs\n' > "$OUT/images/erofs-root/README"
-mkfs.erofs -q "$OUT/images/system.erofs" "$OUT/images/erofs-root"
+mkfs.erofs "$OUT/images/system.erofs" "$OUT/images/erofs-root"
 
 F2FS="$OUT/images/userdata.f2fs"
-truncate -s 32M "$F2FS"
+truncate -s 128M "$F2FS"
 mkfs.f2fs -q -f "$F2FS" >/dev/null
 
 python3 - "$EXT4" "$OUT/images/system.sparse.img" <<'PY'
