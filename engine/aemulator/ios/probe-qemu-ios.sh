@@ -31,8 +31,11 @@ if [ ! -d "$SRC" ]; then
 fi
 
 if ! python3 -c 'import distlib' >/dev/null 2>&1; then
-    python3 -m pip install --user distlib >/dev/null 2>&1 || true
+    python3 -m pip install --break-system-packages distlib >/dev/null 2>&1 \
+        || python3 -m pip install --user distlib >/dev/null 2>&1 \
+        || true
 fi
+python3 -c 'import distlib; print("distlib:", distlib.__version__)' 2>/dev/null || true
 
 command -v xcrun >/dev/null 2>&1 || { echo "no xcrun: this probe needs macOS + Xcode" >&2; exit 1; }
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
