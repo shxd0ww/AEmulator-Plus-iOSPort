@@ -15,12 +15,16 @@ on:
   push:
     paths:
       - "ios/**"
+      - "native/ios_linux_abi/**"
+      - "scripts/build-aemu-ios.sh"
       - "scripts/fetch-utm-qemu.sh"
       - "docs/CI.md"
       - ".github/workflows/ios-build.yml"
   pull_request:
     paths:
       - "ios/**"
+      - "native/ios_linux_abi/**"
+      - "scripts/build-aemu-ios.sh"
       - "scripts/fetch-utm-qemu.sh"
       - "docs/CI.md"
       - ".github/workflows/ios-build.yml"
@@ -76,6 +80,9 @@ jobs:
 
       - name: Fetch UTM QEMU frameworks
         run: ./scripts/fetch-utm-qemu.sh
+
+      - name: Build in-process ARM engine
+        run: ./scripts/build-aemu-ios.sh ios
 
       - name: Generate Xcode project
         run: cd "$IOS_PROJECT_DIR" && xcodegen generate
@@ -156,6 +163,9 @@ jobs:
 
       - name: Fetch UTM QEMU frameworks
         run: ./scripts/fetch-utm-qemu.sh
+
+      - name: Build in-process ARM engine
+        run: ./scripts/build-aemu-ios.sh ios
 
       - name: Generate Xcode project
         run: cd "$IOS_PROJECT_DIR" && xcodegen generate

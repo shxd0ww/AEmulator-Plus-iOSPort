@@ -135,6 +135,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: AEmulatorApp/AemuIOS-Bridging-Header.h
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/../native/ios_linux_abi"
+        LIBRARY_SEARCH_PATHS[sdk=iphoneos*]: "$(SRCROOT)/../build/aemu-ios/out"
+        OTHER_LDFLAGS[sdk=iphoneos*]: "$(inherited) -laemu_ios"
 
   AEmulatorTests:
     type: bundle.unit-test
