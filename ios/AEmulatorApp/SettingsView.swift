@@ -43,6 +43,8 @@ struct SettingsView: View {
 
                 Section("About") {
                     LabeledContent("App", value: "AEmulator for iOS")
+                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                    LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
                     LabeledContent("Upstream", value: "0.0.0.3.19 (Android)")
                     LabeledContent("License", value: "GPL-3.0")
                     Link(

@@ -76,11 +76,17 @@ final class QMPDisplay {
             frameNumber += 1
             try? FileManager.default.removeItem(at: url)
 
-            let response = command("screendump", ["filename": url.path, "device": "video0"])
+            var response = command("screendump", ["filename": url.path, "device": "video0"])
             if let error = response?["error"] as? [String: Any] {
-                onDiagnostic?("QMP screendump: \(error["desc"] as? String ?? "failed")")
-                Thread.sleep(forTimeInterval: 0.5)
-                continue
+                // Older UTM builds may not expose the qdev ID. Fall back to
+                // QEMU's primary console instead of leaving the screen blank.
+                let primary = error["desc"] as? String ?? "failed"
+                response = command("screendump", ["filename": url.path])
+                if let fallback = response?["error"] as? [String: Any] {
+                    onDiagnostic?("QMP screendump: \(primary); primary: \(fallback["desc"] as? String ?? "failed")")
+                    Thread.sleep(forTimeInterval: 0.5)
+                    continue
+                }
             }
             if let image = loadPPM(url) {
                 onFrame?(image, CGSize(width: width, height: height))
