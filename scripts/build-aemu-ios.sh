@@ -21,6 +21,9 @@ if [ ! -d "$UNICORN/.git" ]; then
     git clone --depth 1 --branch "$UNICORN_TAG" https://github.com/unicorn-engine/unicorn.git "$UNICORN"
 fi
 
+# Xcode's SDK already provides __int128_t; Unicorn's fallback typedef clashes on iOS.
+patch -d "$UNICORN" -p1 -N < "$ROOT/native/ios_linux_abi/patches/unicorn-ios-int128.patch" >/dev/null 2>&1 || true
+
 COMMON=(
     -DUNICORN_ARCH=arm
     -DUNICORN_BUILD_TESTS=OFF
