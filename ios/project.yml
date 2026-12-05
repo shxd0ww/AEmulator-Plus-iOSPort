@@ -21,8 +21,100 @@ targets:
     platform: iOS
     sources:
       - path: AEmulatorApp
+      - path: QemuEngine
+      - path: QemuProbe/Resources/qemu
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: AEmulatorCore
+      - framework: QemuProbe/Frameworks/qemu-x86_64-softmmu.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/pixman-1.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/jpeg.62.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/epoxy.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/gio-2.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/glib-2.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/iconv.2.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/intl.8.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/gobject-2.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/ffi.8.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/gmodule-2.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/zstd.1.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/slirp.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/spice-server.1.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/ssl.1.1.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/crypto.1.1.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/opus.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/gstreamer-1.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/gstapp-1.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/gstbase-1.0.0.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/virglrenderer.1.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/vulkan.1.framework
+        embed: true
+        link: false
+        platformFilter: iOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aemu.ios

@@ -4,6 +4,9 @@ options:
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
+packages:
+  AEmulatorCore:
+    path: ../AEmulatorCore
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -16,6 +19,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      - path: ../QemuEngine
       - path: Resources/vmlinuz
         buildPhase: resources
       - path: Resources/initramfs
@@ -35,6 +39,7 @@ targets:
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
     dependencies:
+      - package: AEmulatorCore
       - framework: Frameworks/qemu-x86_64-softmmu.framework
         embed: true
       - framework: Frameworks/pixman-1.0.framework

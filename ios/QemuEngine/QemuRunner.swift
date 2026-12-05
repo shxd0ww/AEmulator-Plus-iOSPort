@@ -1,8 +1,9 @@
+import AEmulatorCore
 import Darwin
 import Foundation
 import UIKit
 
-/// Loads the JIT-less QEMU system framework and runs one kernel with VNC as
+/// Loads the JIT-less QEMU system framework and runs one guest with VNC as
 /// the display. This is the same entry-point contract UTM uses on iOS:
 /// dlopen, qemu_init, qemu_main_loop, qemu_cleanup.
 final class QemuRunner: ObservableObject {
@@ -17,10 +18,88 @@ final class QemuRunner: ObservableObject {
     private var serialURL: URL?
     private var errorURL: URL?
     private let vnc = VNCClient()
+    private var shutdown: (@convention(c) (Int32) -> Void)?
 
+    /// Probe entry point: boot the bundled Alpine kernel.
     func start() {
-        guard !running else { return }
+        startProbe()
+    }
 
+    func startProbe() {
+        guard !running else { return }
+        guard let kernel = Bundle.main.url(forResource: "vmlinuz", withExtension: nil),
+              let initrd = Bundle.main.url(forResource: "initramfs", withExtension: nil) else {
+            log = "vmlinuz or initramfs is missing from the probe bundle."
+            return
+        }
+        guard let arguments = baseArguments(memory: "512") else { return }
+        run(
+            arguments: arguments + [
+                "-kernel", kernel.path,
+                "-initrd", initrd.path,
+                "-append", "console=tty0 console=ttyS0 panic=-1",
+            ],
+            bootMessage: "Booting the probe kernel…\n"
+        )
+    }
+
+    /// Main app entry point. Only ISO images are wired to the engine so far.
+    func start(romURL: URL, format: FirmwareFormat) {
+        guard !running else { return }
+        guard format == .androidX86ISO else {
+            log = "This build boots Android-x86 ISO images. \(format.displayName) support is not wired to the engine yet."
+            vncStatus = "ISO only"
+            return
+        }
+        guard let arguments = baseArguments(memory: "1536") else { return }
+        run(
+            arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
+            bootMessage: "Booting \(romURL.lastPathComponent)…\n"
+        )
+    }
+
+    func stop() {
+        shutdown?(2)
+        vnc.disconnect()
+    }
+
+    func sendPointer(x: Int, y: Int, buttons: UInt8) {
+        vnc.sendPointer(x: x, y: y, buttons: buttons)
+    }
+
+    private func baseArguments(memory: String) -> [String]? {
+        guard let resources = Bundle.main.resourceURL else {
+            log = "The app bundle has no resources directory."
+            return nil
+        }
+        let bios = resources.appendingPathComponent("qemu", isDirectory: true)
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let serial = documents.appendingPathComponent("serial.log")
+        let errors = documents.appendingPathComponent("qemu-stderr.log")
+        try? FileManager.default.removeItem(at: serial)
+        try? FileManager.default.removeItem(at: errors)
+        serialURL = serial
+        errorURL = errors
+        errors.path.withCString { path in
+            _ = freopen(path, "w", stderr)
+        }
+
+        return [
+            "qemu-system-x86_64",
+            "-machine", "pc",
+            "-accel", "tcg,thread=single,tb-size=128",
+            "-m", memory,
+            "-nodefaults",
+            "-vga", "std",
+            "-vnc", "127.0.0.1:0",
+            "-serial", "file:\(serial.path)",
+            "-monitor", "none",
+            "-no-reboot",
+            "-L", bios.path,
+        ]
+    }
+
+    private func run(arguments: [String], bootMessage: String) {
         guard let frameworks = Bundle.main.privateFrameworksURL else {
             log = "The app bundle has no Frameworks directory."
             return
@@ -40,6 +119,9 @@ final class QemuRunner: ObservableObject {
             log = "The QEMU framework does not export qemu_init/qemu_main_loop/qemu_cleanup."
             return
         }
+        if let shutdownSymbol = dlsym(handle, "qemu_system_shutdown_request") {
+            shutdown = unsafeBitCast(shutdownSymbol, to: (@convention(c) (Int32) -> Void).self)
+        }
 
         typealias InitFunction = @convention(c) (Int32, UnsafePointer<UnsafePointer<CChar>?>?, UnsafePointer<UnsafePointer<CChar>?>?) -> Int32
         typealias VoidFunction = @convention(c) () -> Void
@@ -47,43 +129,7 @@ final class QemuRunner: ObservableObject {
         let qemuMainLoop = unsafeBitCast(loopSymbol, to: VoidFunction.self)
         let qemuCleanup = unsafeBitCast(cleanupSymbol, to: VoidFunction.self)
 
-        guard let kernel = Bundle.main.url(forResource: "vmlinuz", withExtension: nil),
-              let initrd = Bundle.main.url(forResource: "initramfs", withExtension: nil),
-              let resources = Bundle.main.resourceURL else {
-            log = "vmlinuz, initramfs, or the bundle resources are missing."
-            return
-        }
-
-        let bios = resources.appendingPathComponent("qemu", isDirectory: true)
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let serial = documents.appendingPathComponent("serial.log")
-        let errors = documents.appendingPathComponent("qemu-stderr.log")
-        try? FileManager.default.removeItem(at: serial)
-        try? FileManager.default.removeItem(at: errors)
-        serialURL = serial
-        errorURL = errors
-
-        errors.path.withCString { path in
-            _ = freopen(path, "w", stderr)
-        }
-
-        let arguments = [
-            "qemu-system-x86_64",
-            "-machine", "pc",
-            "-accel", "tcg,thread=single,tb-size=128",
-            "-m", "512",
-            "-nodefaults",
-            "-vga", "std",
-            "-vnc", "127.0.0.1:0",
-            "-serial", "file:\(serial.path)",
-            "-monitor", "none",
-            "-no-reboot",
-            "-L", bios.path,
-            "-kernel", kernel.path,
-            "-initrd", initrd.path,
-            "-append", "console=tty0 console=ttyS0 panic=-1",
-        ]
-
         let allocatedArguments: [UnsafeMutablePointer<CChar>] = arguments.compactMap { argument in
             argument.withCString { strdup($0) }
         }
@@ -112,7 +158,7 @@ final class QemuRunner: ObservableObject {
         }
 
         running = true
-        log = "Booting the probe kernel…\n"
+        log = bootMessage
 
         let worker = Thread {
             let result = argv.withUnsafeBufferPointer { argvBuffer in
@@ -148,10 +194,6 @@ final class QemuRunner: ObservableObject {
         }
 
         vnc.connect()
-    }
-
-    func sendPointer(x: Int, y: Int, buttons: UInt8) {
-        vnc.sendPointer(x: x, y: y, buttons: buttons)
     }
 
     private func refreshLog() {
