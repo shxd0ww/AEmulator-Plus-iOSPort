@@ -1,0 +1,83 @@
+name: QEMU probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/QemuProbe/**"
+      - "scripts/fetch-utm-qemu.sh"
+      - "scripts/qemu-boot-smoke.sh"
+      - ".github/workflows/qemu-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qemu-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot-smoke:
+    name: Boot smoke (macOS, TCG)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: brew install qemu
+
+      - name: Boot a real kernel to serial
+        run: ./scripts/qemu-boot-smoke.sh
+
+  build-probe-ipa:
+    name: Build probe IPA (device)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Fetch UTM QEMU frameworks
+        run: ./scripts/fetch-utm-qemu.sh
+
+      - name: Generate project
+        run: cd ios/QemuProbe && xcodegen generate
+
+      - name: Archive
+        run: |
+          set -euo pipefail
+          cd ios/QemuProbe
+          xcodebuild archive \
+            -project QemuProbe.xcodeproj \
+            -scheme QemuProbe \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -archivePath build/QemuProbe.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          cd ios/QemuProbe
+          APP="build/QemuProbe.xcarchive/Products/Applications/QemuProbe.app"
+          test -d "$APP"
+          rm -rf build/Payload build/QemuProbe.ipa
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          /usr/bin/zip -qry QemuProbe.ipa Payload
+          unzip -l QemuProbe.ipa | grep -E "Frameworks/qemu-x86_64|Resources/qemu/bios.bin|vmlinuz|initramfs" | head
+
+      - name: Upload probe IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: QemuProbe-unsigned-ipa
+          path: ios/QemuProbe/build/QemuProbe.ipa
+          if-no-files-found: error
+          retention-days: 30

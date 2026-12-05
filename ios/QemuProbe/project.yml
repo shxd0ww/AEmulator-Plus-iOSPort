@@ -1,0 +1,86 @@
+name: QemuProbe
+options:
+  bundleIdPrefix: app.aemu.ios
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+targets:
+  QemuProbe:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources/vmlinuz
+        buildPhase: resources
+      - path: Resources/initramfs
+        buildPhase: resources
+      - path: Resources/qemu
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.aemu.ios.probe
+        PRODUCT_NAME: QemuProbe
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: NO
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - framework: Frameworks/qemu-x86_64-softmmu.framework
+        embed: true
+      - framework: Frameworks/pixman-1.0.framework
+        embed: true
+      - framework: Frameworks/jpeg.62.framework
+        embed: true
+      - framework: Frameworks/epoxy.0.framework
+        embed: true
+      - framework: Frameworks/gio-2.0.0.framework
+        embed: true
+      - framework: Frameworks/glib-2.0.0.framework
+        embed: true
+      - framework: Frameworks/iconv.2.framework
+        embed: true
+      - framework: Frameworks/intl.8.framework
+        embed: true
+      - framework: Frameworks/gobject-2.0.0.framework
+        embed: true
+      - framework: Frameworks/ffi.8.framework
+        embed: true
+      - framework: Frameworks/gmodule-2.0.0.framework
+        embed: true
+      - framework: Frameworks/zstd.1.framework
+        embed: true
+      - framework: Frameworks/slirp.0.framework
+        embed: true
+      - framework: Frameworks/spice-server.1.framework
+        embed: true
+      - framework: Frameworks/ssl.1.1.framework
+        embed: true
+      - framework: Frameworks/crypto.1.1.framework
+        embed: true
+      - framework: Frameworks/opus.0.framework
+        embed: true
+      - framework: Frameworks/gstreamer-1.0.0.framework
+        embed: true
+      - framework: Frameworks/gstapp-1.0.0.framework
+        embed: true
+      - framework: Frameworks/gstbase-1.0.0.framework
+        embed: true
+      - framework: Frameworks/virglrenderer.1.framework
+        embed: true
+      - framework: Frameworks/vulkan.1.framework
+        embed: true
+schemes:
+  QemuProbe:
+    build:
+      targets:
+        QemuProbe: all

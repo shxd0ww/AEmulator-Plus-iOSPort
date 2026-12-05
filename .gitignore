@@ -20,3 +20,11 @@ ios/AEmulator.xcodeproj/
 # Artifacts
 *.ipa
 *.xcarchive
+
+# QEMU probe (fetched, not committed)
+.cache/
+ios/QemuProbe/Frameworks/
+ios/QemuProbe/Resources/qemu/
+ios/QemuProbe/Resources/vmlinuz
+ios/QemuProbe/Resources/initramfs
+ios/QemuProbe/QemuProbe.xcodeproj/
