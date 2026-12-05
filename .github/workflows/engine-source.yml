@@ -1,0 +1,27 @@
+name: AEmulator engine source
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [engine/aemulator-user-mode]
+    paths:
+      - "scripts/verify-aemulator-engine-source.sh"
+      - "docs/UPSTREAM-ENGINE-MIGRATION.md"
+      - ".github/workflows/engine-source.yml"
+
+jobs:
+  source-contract:
+    name: Verify AEmulator user-mode sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch upstream AEmulator Plus
+        run: |
+          git clone --depth 1 https://github.com/somerandomusernam2/AEmulator-Plus.git "$RUNNER_TEMP/AEmulator-Plus"
+
+      - name: Verify source contract
+        env:
+          AEMULATOR_UPSTREAM: ${{ runner.temp }}/AEmulator-Plus
+        run: ./scripts/verify-aemulator-engine-source.sh
