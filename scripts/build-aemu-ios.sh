@@ -114,11 +114,19 @@ fi
 
 # The three archives are produced by Unicorn's CMake build. libtool is the
 # macOS/iOS static-archive tool and preserves all object files.
-ARCHIVES=(
-    "$BUILD/libunicorn.a"
-    "$BUILD/libarm-softmmu.a"
-    "$BUILD/libunicorn-common.a"
-)
+if [ -f "$BUILD/libunicorn.a" ]; then
+    ARCHIVES=(
+        "$BUILD/libunicorn.a"
+        "$BUILD/libarm-softmmu.a"
+        "$BUILD/libunicorn-common.a"
+    )
+else
+    ARCHIVES=(
+        "$BUILD/Release-iphoneos/libunicorn-static.a"
+        "$BUILD/Release-iphoneos/libarm-softmmu.a"
+        "$BUILD/Release-iphoneos/libunicorn-common.a"
+    )
+fi
 for archive in "${ARCHIVES[@]}"; do
     [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
 done
