@@ -19,6 +19,11 @@ final class QemuRunner: ObservableObject {
     private var serialURL: URL?
     private var errorURL: URL?
     private let vnc = VNCClient()
+    private var qmp: QMPDisplay?
+    private var qmpPort: UInt16 = 0
+    private var qmpActive = false
+    private var qmpFallback: DispatchWorkItem?
+    private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
 
     private struct QemuTarget {
@@ -159,12 +164,21 @@ final class QemuRunner: ObservableObject {
     }
 
     func stop() {
+        qmpFallback?.cancel()
+        qmpFallback = nil
+        qmp?.disconnect()
+        qmp = nil
+        qmpActive = false
         shutdown?(2)
         vnc.disconnect()
     }
 
     func sendPointer(x: Int, y: Int, buttons: UInt8) {
-        vnc.sendPointer(x: x, y: y, buttons: buttons)
+        if qmpActive {
+            qmp?.sendPointer(x: x, y: y, buttons: buttons)
+        } else {
+            vnc.sendPointer(x: x, y: y, buttons: buttons)
+        }
     }
 
     private func baseArguments(target: QemuTarget, memory: String, settings: RomSettings) -> [String]? {
@@ -184,6 +198,7 @@ final class QemuRunner: ObservableObject {
             _ = freopen(path, "w", stderr)
         }
 
+        qmpPort = UInt16.random(in: UInt16(20_000)...UInt16(30_000))
         let ram = settings.ramMB > 0 ? "\(settings.ramMB)" : memory
         var arguments = [
             target.binary,
@@ -192,12 +207,15 @@ final class QemuRunner: ObservableObject {
             "-smp", "\(max(1, settings.cpuCores))",
             "-m", ram,
             "-nodefaults",
-            "-vnc", "127.0.0.1:0",
+            "-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off",
             "-serial", "file:\(serial.path)",
             "-monitor", "none",
             "-no-reboot",
             "-L", bios.path,
         ]
+        // An absolute pointer device is needed for VNC touch and for the
+        // QMP input-send-event fallback.
+        arguments += ["-device", "qemu-xhci", "-device", "usb-tablet"]
         if target.usesVirtioGPU {
             var device = "virtio-gpu-pci"
             if settings.width > 0, settings.height > 0 {
@@ -262,7 +280,10 @@ final class QemuRunner: ObservableObject {
 
         vnc.onFrame = { [weak self] image in
             let uiImage = UIImage(cgImage: image)
-            DispatchQueue.main.async { self?.frame = uiImage }
+            DispatchQueue.main.async {
+                self?.qmpFallback?.cancel()
+                self?.frame = uiImage
+            }
         }
         vnc.onSize = { [weak self] size in
             DispatchQueue.main.async { self?.guestSize = size }
@@ -275,6 +296,7 @@ final class QemuRunner: ObservableObject {
         }
 
         running = true
+        frameDirectory = documents
         log = bootMessage
 
         let worker = Thread {
@@ -291,6 +313,11 @@ final class QemuRunner: ObservableObject {
                 self.running = false
                 self.timer?.invalidate()
                 self.thread = nil
+                self.qmpFallback?.cancel()
+                self.qmpFallback = nil
+                self.qmp?.disconnect()
+                self.qmp = nil
+                self.qmpActive = false
                 self.vnc.disconnect()
                 self.refreshLog()
                 if result != 0 {
@@ -310,7 +337,30 @@ final class QemuRunner: ObservableObject {
             self?.refreshLog()
         }
 
-        vnc.connect()
+        qmpFallback?.cancel()
+        let fallback = DispatchWorkItem { [weak self] in
+            self?.startQMPFallbackIfNeeded()
+        }
+        qmpFallback = fallback
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: fallback)
+    }
+
+    private func startQMPFallbackIfNeeded() {
+        guard running, !qmpActive, let frameDirectory else { return }
+        qmpActive = true
+        let display = QMPDisplay(port: qmpPort, directory: frameDirectory)
+        display.onFrame = { [weak self] image, size in
+            let uiImage = UIImage(cgImage: image)
+            DispatchQueue.main.async {
+                self?.frame = uiImage
+                self?.guestSize = size
+            }
+        }
+        display.onDiagnostic = { [weak self] message in
+            DispatchQueue.main.async { self?.diagnostic = message }
+        }
+        qmp = display
+        display.connect()
     }
 
     private func refreshLog() {
