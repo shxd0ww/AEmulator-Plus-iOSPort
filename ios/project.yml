@@ -138,7 +138,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: AEmulatorApp/AemuIOS-Bridging-Header.h
         HEADER_SEARCH_PATHS: "$(SRCROOT)/../native/ios_linux_abi"
         LIBRARY_SEARCH_PATHS[sdk=iphoneos*]: "$(SRCROOT)/../build/aemu-ios/out"
-        OTHER_LDFLAGS[sdk=iphoneos*]: "$(inherited) -laemu_ios"
+        OTHER_LDFLAGS[sdk=iphoneos*]: "$(inherited) -Wl,-force_load,$(SRCROOT)/../build/aemu-ios/out/libaemu_ios.a"
 
   AEmulatorTests:
     type: bundle.unit-test
