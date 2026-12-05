@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "ios/QemuProbe/**"
+      - "ios/QemuEngine/**"
       - "scripts/fetch-utm-qemu.sh"
       - "scripts/qemu-boot-smoke.sh"
       - "scripts/qemu-display-smoke.sh"
@@ -46,7 +47,6 @@ jobs:
     name: Android-x86 ISO boot (macOS, TCG)
     runs-on: macos-latest
     timeout-minutes: 60
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -63,12 +63,14 @@ jobs:
       - name: Boot Android-x86 ISO and capture the screen
         run: ./scripts/qemu-android-smoke.sh
 
-      - name: Upload screen on failure
-        if: failure()
+      - name: Upload Android screen
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: android-x86-screen
-          path: ${{ runner.temp }}/android-smoke/screen.png
+          path: |
+            ${{ runner.temp }}/android-smoke/screen.png
+            ${{ runner.temp }}/android-smoke/menu.png
           if-no-files-found: ignore
 
   build-probe-ipa:

@@ -88,6 +88,7 @@ final class QemuRunner: ObservableObject {
             "qemu-system-x86_64",
             "-machine", "pc",
             "-accel", "tcg,thread=single,tb-size=128",
+            "-smp", "2",
             "-m", memory,
             "-nodefaults",
             "-vga", "std",
