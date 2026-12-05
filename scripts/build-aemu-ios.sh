@@ -110,7 +110,8 @@ else
     CFLAGS=(-isysroot "$SYSROOT" -target "$(uname -m)-apple-macos11.0" -O2 -fPIC)
 fi
 
-"$CC" "${CFLAGS[@]}" -I"$UNICORN/include" -c "$ROOT/native/ios_linux_abi/aemu_ios.c" -o "$OUT/aemu_ios.o"
+"$CC" "${CFLAGS[@]}" -I"$UNICORN/include" -I"$ROOT/native/ios_linux_abi" -c "$ROOT/native/ios_linux_abi/aemu_ios.c" -o "$OUT/aemu_ios.o"
+"$CC" "${CFLAGS[@]}" -I"$UNICORN/include" -I"$ROOT/native/ios_linux_abi" -c "$ROOT/native/ios_linux_abi/aemu_syscall.c" -o "$OUT/aemu_syscall.o"
 
 # The three archives are produced by Unicorn's CMake build. libtool is the
 # macOS/iOS static-archive tool and preserves all object files.
@@ -130,7 +131,7 @@ fi
 for archive in "${ARCHIVES[@]}"; do
     [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
 done
-libtool -static -o "$OUT/libaemu_ios.a" "$OUT/aemu_ios.o" "${ARCHIVES[@]}"
+libtool -static -o "$OUT/libaemu_ios.a" "$OUT/aemu_ios.o" "$OUT/aemu_syscall.o" "${ARCHIVES[@]}"
 mkdir -p "$OUT/include"
 cp "$ROOT/native/ios_linux_abi/aemu_ios.h" "$OUT/include/"
 cp -R "$UNICORN/include/unicorn" "$OUT/include/"

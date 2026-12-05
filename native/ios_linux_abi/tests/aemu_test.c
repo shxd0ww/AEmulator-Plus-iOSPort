@@ -49,7 +49,8 @@ static unsigned char *read_file(const char *path, size_t *size) {
     return data;
 }
 
-static int run_once(const unsigned char *elf, size_t size, int use_jit, int iteration) {
+static int run_once(const unsigned char *elf, size_t size, int use_jit, int iteration,
+                    const char *sandbox, const char *expected) {
     Capture capture;
     memset(&capture, 0, sizeof(capture));
     aemu_config config;
@@ -57,6 +58,7 @@ static int run_once(const unsigned char *elf, size_t size, int use_jit, int iter
     config.elf = elf;
     config.elf_size = size;
     config.use_jit = use_jit;
+    config.sandbox_root = sandbox;
     aemu_callbacks callbacks = { &capture, on_output, on_log, on_status };
 
     int result = aemu_run(&config, &callbacks);
@@ -65,8 +67,8 @@ static int run_once(const unsigned char *elf, size_t size, int use_jit, int iter
         printf("error=%s\n", aemu_last_error());
         return 1;
     }
-    if (strcmp(capture.output, "hello\n") != 0) {
-        printf("expected hello output\n");
+    if (strcmp(capture.output, expected) != 0) {
+        printf("expected %s output\n", expected);
         return 1;
     }
     if (capture.log_count == 0 || capture.status_count == 0) {
@@ -85,15 +87,30 @@ int main(int argc, char **argv) {
         return 2;
     }
     int failures = 0;
-    failures += run_once(elf, size, 1, 1);
-    failures += run_once(elf, size, 1, 2);
-    failures += run_once(elf, size, 0, 1);
-    failures += run_once(elf, size, 0, 2);
+    failures += run_once(elf, size, 1, 1, NULL, "hello\n");
+    failures += run_once(elf, size, 1, 2, NULL, "hello\n");
+    failures += run_once(elf, size, 0, 1, NULL, "hello\n");
+    failures += run_once(elf, size, 0, 2, NULL, "hello\n");
     free(elf);
+
+    const char *sandbox = argc > 2 ? argv[2] : "native/ios_linux_abi/tests/sandbox";
+    size_t path_size = 0;
+    unsigned char *path_elf = read_file("native/ios_linux_abi/tests/path_test.elf", &path_size);
+    if (!path_elf) {
+        fprintf(stderr, "cannot read path_test.elf\n");
+        return 2;
+    }
+    failures += run_once(path_elf, path_size, 1, 1, sandbox, "sandbox\n");
+    failures += run_once(path_elf, path_size, 1, 2, sandbox, "sandbox\n");
+    failures += run_once(path_elf, path_size, 0, 1, sandbox, "sandbox\n");
+    failures += run_once(path_elf, path_size, 0, 2, sandbox, "sandbox\n");
+    free(path_elf);
+
     if (failures) {
         fprintf(stderr, "%d phase-0 checks failed\n", failures);
         return 1;
     }
     printf("phase-0: JIT and interpreter passed twice\n");
+    printf("phase-1: sandboxed openat/read/write passed twice\n");
     return 0;
 }

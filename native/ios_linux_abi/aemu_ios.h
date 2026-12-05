@@ -23,6 +23,7 @@ typedef struct {
     int use_jit;              /* 1: Unicorn TCG, 0: built-in interpreter */
     uint32_t guest_base;      /* 0: use the ELF link address */
     size_t stack_size;        /* 0: default 64 KiB */
+    const char *sandbox_root; /* host directory backing /system, /data, ... */
 } aemu_config;
 
 typedef struct {
