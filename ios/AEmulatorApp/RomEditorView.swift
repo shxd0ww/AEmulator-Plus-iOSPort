@@ -1,0 +1,217 @@
+import SwiftUI
+import AEmulatorCore
+
+/// Per-ROM settings, mirroring the AEmulator Plus guest-screen and VM options.
+/// Display, RAM and CPU values are applied by the QEMU runner at the next boot.
+struct RomEditorView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: Rom
+    @State private var showingReset = false
+
+    init(rom: Rom) {
+        _draft = State(initialValue: rom)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name") {
+                    TextField("ROM name", text: $draft.name)
+                        .textInputAutocapitalization(.words)
+                }
+
+                displaySection
+                graphicsSection
+                performanceSection
+                controlsSection
+                networkSection
+
+                Section {
+                    Text("Display, RAM and CPU settings take effect at the next boot. Guest-side switches are stored per ROM for parity with AEmulator Plus; the QEMU system engine cannot enforce every guest-side option.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Edit ROM")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Save", action: save)
+                        .fontWeight(.semibold)
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Reset settings", role: .destructive) {
+                        showingReset = true
+                    }
+                }
+            }
+            .confirmationDialog("Reset this ROM's settings?", isPresented: $showingReset) {
+                Button("Reset", role: .destructive) {
+                    draft.settings = RomSettings()
+                }
+            }
+        }
+    }
+
+    private var displaySection: some View {
+        Section {
+            Menu {
+                Button {
+                    setResolution(.automatic)
+                } label: {
+                    HStack {
+                        Text("Automatic (guest)")
+                        if draft.settings.resolution.isAutomatic {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                Divider()
+                ForEach(DisplayResolution.portrait) { resolution in
+                    Button(resolution.label) { setResolution(resolution) }
+                }
+                Divider()
+                ForEach(DisplayResolution.landscape) { resolution in
+                    Button(resolution.label) { setResolution(resolution) }
+                }
+            } label: {
+                HStack {
+                    Text("Resolution")
+                    Spacer()
+                    Text(draft.settings.resolutionLabel)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 10) {
+                numberField("Width", value: $draft.settings.width)
+                numberField("Height", value: $draft.settings.height)
+                numberField("DPI", value: $draft.settings.density)
+            }
+
+            Stepper(value: $draft.settings.refreshRate, in: 10...240, step: 10) {
+                LabeledContent("Screen refresh rate", value: "\(draft.settings.refreshRate) Hz")
+            }
+
+            Toggle("Keep screen on", isOn: $draft.settings.keepScreenOn)
+
+            Text(previewText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Guest screen")
+        } footer: {
+            Text("A smaller screen is faster. Width, height and DPI are saved per ROM; the guest screen keeps this shape while it is scaled to fit.")
+        }
+    }
+
+    private var graphicsSection: some View {
+        Section {
+            Toggle("Phone GPU", isOn: $draft.settings.gpu)
+            Toggle("App hardware acceleration (hwui)", isOn: $draft.settings.hwui)
+            Toggle("Dalvik JIT", isOn: $draft.settings.jit)
+            Toggle("Full dexopt", isOn: $draft.settings.fullDexopt)
+        } header: {
+            Text("Graphics")
+        } footer: {
+            Text("Hardware graphics use the host GL bridge. The guest-side hwui, JIT and dexopt switches are recorded per ROM.")
+        }
+    }
+
+    private var performanceSection: some View {
+        Section {
+            HStack {
+                Text("Guest RAM")
+                Spacer()
+                TextField("Auto", text: integerText($draft.settings.ramMB))
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 76)
+                Text("MB").foregroundStyle(.secondary)
+            }
+
+            Stepper(value: $draft.settings.cpuCores, in: 1...8) {
+                LabeledContent("CPU cores", value: "\(draft.settings.cpuCores)")
+            }
+
+            Toggle("Low memory mode", isOn: $draft.settings.lowRam)
+
+            Picker("Memory management", selection: $draft.settings.memoryMode) {
+                ForEach(RomMemoryMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+        } header: {
+            Text("Performance")
+        } footer: {
+            Text("Automatic RAM follows the engine default. RAM and CPU cores are passed to QEMU at the next boot.")
+        }
+    }
+
+    private var controlsSection: some View {
+        Section("Controls") {
+            Toggle("Android button bar", isOn: $draft.settings.showNavBar)
+            Toggle("Keyboard", isOn: $draft.settings.keyboard)
+            Toggle("Mouse", isOn: $draft.settings.mouse)
+            Toggle("Trackball", isOn: $draft.settings.trackball)
+            Toggle("Show device frame", isOn: $draft.settings.showFrame)
+        }
+    }
+
+    private var networkSection: some View {
+        Section {
+            Toggle("Modern TLS proxy", isOn: $draft.settings.netProxy)
+            Toggle("HTTP debugger", isOn: $draft.settings.netDebug)
+            Toggle("VPN apps", isOn: $draft.settings.vpn)
+        } header: {
+            Text("Network")
+        } footer: {
+            Text("These are stored per ROM so a shared configuration keeps its network intent.")
+        }
+    }
+
+    private var previewText: String {
+        if draft.settings.resolution.isAutomatic {
+            return "The guest chooses its own resolution."
+        }
+        let dpi = draft.settings.density > 0 ? "\(draft.settings.density) dpi" : "automatic dpi"
+        return "\(draft.settings.width)×\(draft.settings.height) · \(dpi) · \(draft.settings.refreshRate) Hz"
+    }
+
+    private func setResolution(_ resolution: DisplayResolution) {
+        draft.settings.width = resolution.width
+        draft.settings.height = resolution.height
+    }
+
+    private func numberField(_ title: String, value: Binding<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("Auto", text: integerText(value))
+                .keyboardType(.numberPad)
+                .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private func integerText(_ value: Binding<Int>) -> Binding<String> {
+        Binding(
+            get: { value.wrappedValue == 0 ? "" : String(value.wrappedValue) },
+            set: { value.wrappedValue = Int($0.filter(\.isNumber)) ?? 0 }
+        )
+    }
+
+    private func save() {
+        let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            draft.name = trimmed
+        }
+        draft.settings = draft.settings.clamped()
+        model.updateRom(draft)
+        dismiss()
+    }
+}

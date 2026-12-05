@@ -30,7 +30,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("This build is the porting shell. The library, themes and renderer setting work; the emulator engine is not wired in yet.")
+                    Text("The QEMU system engine boots Android-x86 ISO and CWM/TWRP ZIP images. Long-press a ROM in the library and choose Edit ROM for its guest screen, DPI, RAM and CPU settings.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

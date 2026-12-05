@@ -12,6 +12,7 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var frame: UIImage?
     @Published private(set) var guestSize = CGSize(width: 640, height: 480)
     @Published private(set) var vncStatus = ""
+    private(set) var diagnostic = ""
 
     private var thread: Thread?
     private var timer: Timer?
@@ -78,7 +79,7 @@ final class QemuRunner: ObservableObject {
             log = "vmlinuz or initramfs is missing from the probe bundle."
             return
         }
-        guard let arguments = baseArguments(target: Self.x86Target, memory: "512") else { return }
+        guard let arguments = baseArguments(target: Self.x86Target, memory: "512", settings: RomSettings()) else { return }
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
@@ -91,25 +92,25 @@ final class QemuRunner: ObservableObject {
     }
 
     /// Main app entry point: Android-x86 ISO or a CWM/TWRP ZIP with boot.img.
-    func start(romURL: URL, format: FirmwareFormat) {
+    func start(romURL: URL, format: FirmwareFormat, settings: RomSettings = RomSettings()) {
         guard !running else { return }
         switch format {
         case .androidX86ISO:
-            guard let arguments = baseArguments(target: Self.x86Target, memory: "1536") else { return }
+            guard let arguments = baseArguments(target: Self.x86Target, memory: "1536", settings: settings) else { return }
             run(
                 arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
                 framework: Self.x86Target.framework,
                 bootMessage: "Booting \(romURL.lastPathComponent)…\n"
             )
         case .recoveryZip:
-            prepareRecoveryZip(romURL)
+            prepareRecoveryZip(romURL, settings: settings)
         default:
             log = "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(format.displayName) support is not wired to the engine yet."
             vncStatus = "ISO and recovery ZIP only"
         }
     }
 
-    private func prepareRecoveryZip(_ romURL: URL) {
+    private func prepareRecoveryZip(_ romURL: URL, settings: RomSettings) {
         log = "Reading \(romURL.lastPathComponent)…\n"
         vncStatus = "Preparing recovery ZIP"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -123,7 +124,7 @@ final class QemuRunner: ObservableObject {
                     }
                 }
                 DispatchQueue.main.async {
-                    self.startRecovery(boot, romURL: romURL)
+                    self.startRecovery(boot, romURL: romURL, settings: settings)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -134,14 +135,14 @@ final class QemuRunner: ObservableObject {
         }
     }
 
-    private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL) {
+    private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL, settings: RomSettings) {
         guard !running else { return }
         guard let target = Self.target(for: boot.architecture) else {
             log = "The kernel architecture \(boot.architecture.displayName) is not available in the shipped QEMU frameworks.\n"
             vncStatus = "Unsupported kernel"
             return
         }
-        guard let arguments = baseArguments(target: target, memory: "1536") else { return }
+        guard let arguments = baseArguments(target: target, memory: "1536", settings: settings) else { return }
         var append = boot.commandLine
         if !append.contains("console=") {
             append += (append.isEmpty ? "" : " ") + "console=\(target.console)"
@@ -166,7 +167,7 @@ final class QemuRunner: ObservableObject {
         vnc.sendPointer(x: x, y: y, buttons: buttons)
     }
 
-    private func baseArguments(target: QemuTarget, memory: String) -> [String]? {
+    private func baseArguments(target: QemuTarget, memory: String, settings: RomSettings) -> [String]? {
         guard let resources = Bundle.main.resourceURL else {
             log = "The app bundle has no resources directory."
             return nil
@@ -183,12 +184,13 @@ final class QemuRunner: ObservableObject {
             _ = freopen(path, "w", stderr)
         }
 
+        let ram = settings.ramMB > 0 ? "\(settings.ramMB)" : memory
         var arguments = [
             target.binary,
             "-machine", target.machine,
             "-accel", "tcg,thread=single,tb-size=128",
-            "-smp", "2",
-            "-m", memory,
+            "-smp", "\(max(1, settings.cpuCores))",
+            "-m", ram,
             "-nodefaults",
             "-vnc", "127.0.0.1:0",
             "-serial", "file:\(serial.path)",
@@ -197,7 +199,11 @@ final class QemuRunner: ObservableObject {
             "-L", bios.path,
         ]
         if target.usesVirtioGPU {
-            arguments += ["-device", "virtio-gpu-pci"]
+            var device = "virtio-gpu-pci"
+            if settings.width > 0, settings.height > 0 {
+                device += ",xres=\(settings.width),yres=\(settings.height)"
+            }
+            arguments += ["-device", device]
         } else {
             arguments += ["-vga", "std"]
         }
@@ -263,6 +269,9 @@ final class QemuRunner: ObservableObject {
         }
         vnc.onStatus = { [weak self] status in
             DispatchQueue.main.async { self?.vncStatus = status }
+        }
+        vnc.onDiagnostic = { [weak self] message in
+            DispatchQueue.main.async { self?.diagnostic = message }
         }
 
         running = true

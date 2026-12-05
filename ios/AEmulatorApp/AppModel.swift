@@ -15,7 +15,9 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
 /// is preloaded, and ROMs only appear after an import from the ROM gallery.
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var library: RomLibrary
+    @Published var library: RomLibrary {
+        didSet { persistLibrary() }
+    }
     @Published var theme: Aetheme
     @Published var renderer: RendererBackend {
         didSet { rendererPref.backend = renderer }
@@ -31,21 +33,31 @@ final class AppModel: ObservableObject {
     private let rendererPref = RendererPreference()
     private let engine: EmulatorEngine
     private let store = RomStore()
+    private let libraryStore: RomLibraryStore
     private let downloader = RomDownloader()
     private var downloadTasks: [Int: Int] = [:]
+    private var didLoadLibrary = false
     let qemu = QemuRunner()
 
     init(
-        library: RomLibrary = RomLibrary(),
+        library: RomLibrary? = nil,
         theme: Aetheme = ThemePresets.sunset,
         renderer: RendererBackend? = nil,
         engine: EmulatorEngine = QemuSystemEngine()
     ) {
-        self.library = library
+        let libraryStore = RomLibraryStore()
+        self.libraryStore = libraryStore
+        self.library = library ?? libraryStore.load() ?? RomLibrary()
         self.theme = theme
         self.renderer = renderer ?? RendererPreference().backend
         self.engine = engine
+        didLoadLibrary = true
         loadCatalog()
+    }
+
+    private func persistLibrary() {
+        guard didLoadLibrary else { return }
+        try? libraryStore.save(library)
     }
 
     var engineAvailability: EngineAvailability { engine.availability }
@@ -68,7 +80,7 @@ final class AppModel: ObservableObject {
         guard let url = romURL(for: rom) else {
             return "The ROM file is missing from the library."
         }
-        qemu.start(romURL: url, format: rom.format)
+        qemu.start(romURL: url, format: rom.format, settings: rom.settings)
         return nil
     }
 
@@ -222,6 +234,13 @@ final class AppModel: ObservableObject {
 
     func addFolder(named name: String) {
         library.addFolder(named: name)
+    }
+
+    func updateRom(_ rom: Rom) {
+        library.updateRom(rom)
+        if activeRom?.id == rom.id {
+            activeRom = rom
+        }
     }
 
     func moveToFolder(_ romID: UUID, folder: UUID?) {
