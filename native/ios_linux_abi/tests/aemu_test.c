@@ -1,4 +1,5 @@
 #include "aemu_ios.h"
+#include "aemu_binder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +79,17 @@ static int run_once(const unsigned char *elf, size_t size, int use_jit, int iter
     return 0;
 }
 
+static int binder_transport_test(void) {
+    AemuBinderPair pair = {-1, -1};
+    if (aemu_binder_pair(&pair) != 0) return 1;
+    const char message[] = "binder-transport";
+    int sent = aemu_binder_send(pair.guest_fd, message, sizeof(message));
+    char received[32] = {0};
+    int got = aemu_binder_receive(pair.daemon_fd, received, sizeof(received));
+    aemu_binder_close(&pair);
+    return sent == (int)sizeof(message) && got == (int)sizeof(message) && strcmp(message, received) == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1] : "hello_arm.elf";
     size_t size = 0;
@@ -106,11 +118,13 @@ int main(int argc, char **argv) {
     failures += run_once(path_elf, path_size, 0, 2, sandbox, "sandbox\n");
     free(path_elf);
 
+    failures += binder_transport_test();
     if (failures) {
-        fprintf(stderr, "%d phase-0 checks failed\n", failures);
+        fprintf(stderr, "%d engine checks failed\n", failures);
         return 1;
     }
     printf("phase-0: JIT and interpreter passed twice\n");
     printf("phase-1: sandboxed openat/read/write passed twice\n");
+    printf("phase-2: binder SOCK_SEQPACKET transport passed\n");
     return 0;
 }
