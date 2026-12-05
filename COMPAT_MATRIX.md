@@ -34,5 +34,11 @@ rows below as support claims.
   SurfaceFlinger, writes the bundle and leaves the source ZIP untouched.
 - `BootSupervisorTests`: panic, display inactive, init loop, success and
   non-success frame classification.
-- Existing `QMP Android-x86 display` workflow: independent QEMU display proof
-  (Android-x86 4.4 UI frame), not an adapter proof.
+- Existing `QMP Android-x86 display` workflow (run `47578991772`): independent
+  QEMU display proof. The artifact is the Android 4.4 setup wizard, not a home
+  screen and not an adapter proof.
+- `AArch64 virtio-gpu profile` job (run `47578991772`, artifact
+  `15956893548`): open Alpine Linux, not Android; proves the aarch64
+  virtio-gpu/input profile and framebuffer capture.
+- `compat-fixture-bundle` artifact `15956844506`: CI-generated adapter bundle
+  from the synthetic OEM ZIP.

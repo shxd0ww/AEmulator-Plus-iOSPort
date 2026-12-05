@@ -132,3 +132,28 @@ radio and camera services while keeping SurfaceFlinger, and writes `boot.json`,
 3. **Dynamic/vendor image conversion.** super.img splitting and
    sparse/erofs/f2fs handling are not implemented; most modern OEM ROMs use
    them.
+
+## CI evidence (2026-12-05)
+
+- iOS build: runs `47578991794` and `47578997838` — both **success**.
+  Unsigned IPA artifact `15957706531` (59,652,196 bytes). The signed job was
+  **skipped** because the signing secrets/variable are not configured; no
+  signed IPA is claimed.
+- QEMU probe: run `47578991772` — **success**; all eight jobs passed,
+  including `AArch64 virtio-gpu profile (Linux, TCG)` and
+  `QMP Android-x86 display (Linux, TCG)`.
+- AArch64 profile screenshot artifact `15956893548`: the guest log shows
+  `virtio_gpu`, `drm`, `virtio_input`, `qemu-xhci` and `usb-tablet`; this is
+  Alpine Linux, **not Android**. It proves the aarch64 machine/device profile
+  and framebuffer path, not a ROM boot.
+- Android-x86 artifact `15957791459`: the captured frame is the Android 4.4
+  **setup wizard**, not the home screen. `sys.boot_completed=1` was not
+  observed, so this is not a home-boot claim.
+- Compat fixture bundle artifact `15956844506`: generated from the synthetic
+  OEM ZIP by `CompatFixtureTool`; `boot.json` selects
+  `android-aarch64-virt` + `gki-5.15`, disables `ril-daemon` and
+  `vendor.camera-provider`, and writes `fstab.aemu`, `init.aemu.rc`,
+  `props.aemu`, `qemu.args`, `data.img`.
+
+The correct summary is: the adapter and profile code are CI-tested; no real
+ROM has been shown booting to home through it.
