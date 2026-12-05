@@ -10,7 +10,7 @@ final class NativeGuestEngine {
         let exitCode: Int32
         let output: String
         let error: String?
-        let image: UIImage? = nil
+        var image: UIImage? = nil
     }
 
     private final class Capture {
@@ -75,12 +75,14 @@ final class NativeGuestEngine {
         var result: Int32 = -1
         pixels.withUnsafeMutableBytes { raw in
             framebuffer.pixels = raw.bindMemory(to: UInt8.self).baseAddress
-            elf.withUnsafeBytes { elfRaw in
-                config.elf = elfRaw.bindMemory(to: UInt8.self).baseAddress
-                config.elf_size = elfRaw.count
-                config.use_jit = 1
-                config.framebuffer = &framebuffer
-                result = aemu_run(&config, nil)
+            withUnsafeMutablePointer(to: &framebuffer) { framebufferPointer in
+                elf.withUnsafeBytes { elfRaw in
+                    config.elf = elfRaw.bindMemory(to: UInt8.self).baseAddress
+                    config.elf_size = elfRaw.count
+                    config.use_jit = 1
+                    config.framebuffer = framebufferPointer
+                    result = aemu_run(&config, nil)
+                }
             }
         }
         let error: String? = result < 0 ? String(cString: aemu_last_error()) : nil
