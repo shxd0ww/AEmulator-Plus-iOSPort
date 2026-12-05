@@ -1,5 +1,6 @@
 import AEmulatorCore
 import SwiftUI
+import UIKit
 
 /// Full-screen guest session. It asks the engine to start the selected ROM,
 /// then renders the real VNC framebuffer and forwards drags as touch.
@@ -10,6 +11,7 @@ struct VmSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var message: String?
     @State private var didStart = false
+    @State private var showingDiagnostics = false
 
     private var statusMessage: String? {
         model.engineAvailability.unavailableReason ?? message
@@ -21,6 +23,18 @@ struct VmSessionView: View {
 
             VStack(spacing: 16) {
                 Spacer(minLength: 12)
+
+                HStack {
+                    Spacer()
+                    Button {
+                        showingDiagnostics = true
+                    } label: {
+                        Label("Diagnostics", systemImage: "stethoscope")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                }
 
                 screen
 
@@ -43,20 +57,31 @@ struct VmSessionView: View {
             }
             .padding(20)
         }
-        .onAppear(perform: startIfNeeded)
-        .onDisappear { model.qemu.stop() }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = rom.settings.keepScreenOn
+            startIfNeeded()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            model.qemu.stop()
+        }
+        .sheet(isPresented: $showingDiagnostics) {
+            DiagnosticsView(runner: model.qemu)
+        }
     }
 
     private var screen: some View {
-        QemuScreen(runner: model.qemu)
-            .aspectRatio(4.0 / 3.0, contentMode: .fit)
-            .background(Color.black)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(.white.opacity(0.15), lineWidth: 1)
-            }
-            .frame(maxHeight: 420)
+        QemuScreen(
+            runner: model.qemu,
+            preferredAspectRatio: rom.settings.aspectRatio.map { CGFloat($0) }
+        )
+        .background(Color.black)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .stroke(.white.opacity(0.15), lineWidth: 1)
+        }
+        .frame(maxHeight: 420)
     }
 
     @ViewBuilder
@@ -74,16 +99,17 @@ struct VmSessionView: View {
             }
             .padding(.horizontal, 12)
         } else if model.qemu.frame == nil {
-            Text(model.qemu.log)
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.6))
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 12)
-        } else if !model.qemu.vncStatus.isEmpty {
-            Text(model.qemu.vncStatus)
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.5))
+            HStack(spacing: 8) {
+                ProgressView()
+                    .tint(.white)
+                Text("Starting the guest…")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+        } else if model.qemu.guestSize.width > 0, model.qemu.guestSize.height > 0 {
+            Text("\(Int(model.qemu.guestSize.width))×\(Int(model.qemu.guestSize.height))")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.45))
         }
     }
 
@@ -96,6 +122,18 @@ struct VmSessionView: View {
 
 private struct QemuScreen: View {
     @ObservedObject var runner: QemuRunner
+    let preferredAspectRatio: CGFloat?
+
+    private var displayAspectRatio: CGFloat {
+        if let preferredAspectRatio, preferredAspectRatio.isFinite, preferredAspectRatio > 0 {
+            return preferredAspectRatio
+        }
+        let guest = runner.guestSize
+        if guest.width > 0, guest.height > 0 {
+            return guest.width / guest.height
+        }
+        return 4.0 / 3.0
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -128,6 +166,7 @@ private struct QemuScreen: View {
                 }
             }
         }
+        .aspectRatio(displayAspectRatio, contentMode: .fit)
     }
 
     private func guestPoint(_ location: CGPoint, in size: CGSize) -> (Int, Int)? {

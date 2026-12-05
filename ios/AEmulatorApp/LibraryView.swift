@@ -11,6 +11,7 @@ struct LibraryView: View {
     @State private var renamingFolder: RomFolder?
     @State private var renameText = ""
     @State private var draggedID: UUID?
+    @State private var editingRom: Rom?
 
     private var rootRoms: [Rom] { model.library.roms(in: nil) }
 
@@ -30,6 +31,10 @@ struct LibraryView: View {
             .overlay(alignment: .bottomTrailing) { galleryButton }
             .sheet(isPresented: $model.isGalleryPresented) {
                 RomGalleryView()
+                    .environmentObject(model)
+            }
+            .sheet(item: $editingRom) { rom in
+                RomEditorView(rom: rom)
                     .environmentObject(model)
             }
             .alert("New folder", isPresented: $showNewFolder) {
@@ -194,6 +199,11 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func contextMenu(for rom: Rom) -> some View {
+        Button {
+            editingRom = rom
+        } label: {
+            Label("Edit ROM", systemImage: "slider.horizontal.3")
+        }
         Button {
             model.launch(rom)
         } label: {

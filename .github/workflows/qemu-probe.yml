@@ -6,10 +6,15 @@ on:
     paths:
       - "ios/QemuProbe/**"
       - "ios/QemuEngine/**"
+      - "ios/AEmulatorCore/**"
       - "scripts/fetch-utm-qemu.sh"
       - "scripts/qemu-boot-smoke.sh"
       - "scripts/qemu-display-smoke.sh"
+      - "scripts/qmp-display-smoke.sh"
+      - "scripts/qmp-android-smoke.sh"
       - "scripts/qemu-android-smoke.sh"
+      - "scripts/recovery-zip-smoke.sh"
+      - "scripts/armv7-recovery-smoke.sh"
       - ".github/workflows/qemu-probe.yml"
 
 permissions:
@@ -43,6 +48,52 @@ jobs:
       - name: Capture the VNC framebuffer
         run: ./scripts/qemu-display-smoke.sh
 
+  qmp-display-smoke:
+    name: QMP screendump display (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+
+      - name: Boot and capture through QMP
+        run: ./scripts/qmp-display-smoke.sh
+
+      - name: Upload QMP screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qmp-screen
+          path: ${{ runner.temp }}/qmp-smoke/screen-final.ppm
+          if-no-files-found: ignore
+
+  qmp-android-smoke:
+    name: QMP Android-x86 display (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+
+      - name: Boot Android-x86 and capture through QMP
+        run: ./scripts/qmp-android-smoke.sh
+
+      - name: Upload QMP Android screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qmp-android-screen
+          path: ${{ runner.temp }}/qmp-android-smoke/screen-final.ppm
+          if-no-files-found: ignore
+
   android-x86-smoke:
     name: Android-x86 ISO boot (macOS, TCG)
     runs-on: macos-latest
@@ -71,6 +122,70 @@ jobs:
           path: |
             ${{ runner.temp }}/android-smoke/screen.png
             ${{ runner.temp }}/android-smoke/menu.png
+          if-no-files-found: ignore
+
+  recovery-zip-smoke:
+    name: Recovery ZIP boot (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+
+      - name: Install QEMU and VNC capture tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 python3-venv
+          python3 -m venv "$RUNNER_TEMP/vnc-venv"
+          "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
+          echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Boot a synthetic recovery ZIP
+        run: ./scripts/recovery-zip-smoke.sh
+
+      - name: Upload recovery screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-zip-screen
+          path: ${{ runner.temp }}/recovery-smoke/screen.png
+          if-no-files-found: ignore
+
+  armv7-recovery-smoke:
+    name: ARMv7 recovery ZIP boot (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+
+      - name: Install QEMU and VNC capture tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm python3-venv
+          python3 -m venv "$RUNNER_TEMP/vnc-venv"
+          "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
+          echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Boot a synthetic ARMv7 recovery ZIP
+        run: ./scripts/armv7-recovery-smoke.sh
+
+      - name: Upload ARMv7 screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-recovery-screen
+          path: ${{ runner.temp }}/armv7-recovery-smoke/screen.png
           if-no-files-found: ignore
 
   build-probe-ipa:
