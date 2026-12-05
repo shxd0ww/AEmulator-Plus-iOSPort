@@ -6,7 +6,7 @@ It has three jobs:
 
 | Job | Runner | When | Output |
 |---|---|---|---|
-| `core-tests` | `ubuntu-latest` | every push/PR | runs the 27 Swift package tests |
+| `core-tests` | `ubuntu-24.04` | every push/PR | runs the 27 Swift package tests |
 | `build-unsigned-ipa` | macOS | every push/PR | `AEmulator-unsigned-ipa` artifact |
 | `build-signed-ipa` | macOS | manual, `SIGN_IOS=true` | `AEmulator-signed-ipa` artifact |
 
