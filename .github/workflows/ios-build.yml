@@ -1,0 +1,62 @@
+name: iOS build
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    name: Core package tests
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test --package-path ios/AEmulatorCore
+
+  app-build:
+    name: App tests + unsigned archive
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: cd ios && xcodegen generate
+
+      - name: Run app tests (simulator, no signing)
+        run: |
+          cd ios
+          xcodebuild test \
+            -project AEmulator.xcodeproj \
+            -scheme AEmulator \
+            -destination 'platform=iOS Simulator,name=iPhone 15' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned device archive
+        run: |
+          cd ios
+          xcodebuild archive \
+            -project AEmulator.xcodeproj \
+            -scheme AEmulator \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -archivePath build/AEmulator.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Upload unsigned archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: AEmulator-unsigned-xcarchive
+          path: ios/build/AEmulator.xcarchive
+          if-no-files-found: error
