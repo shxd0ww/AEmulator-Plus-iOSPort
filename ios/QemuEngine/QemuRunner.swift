@@ -25,6 +25,7 @@ final class QemuRunner: ObservableObject {
         let framework: String
         let machine: String
         let console: String
+        let cpu: String?
         let usesVirtioGPU: Bool
     }
 
@@ -33,6 +34,7 @@ final class QemuRunner: ObservableObject {
         framework: "qemu-x86_64-softmmu",
         machine: "pc",
         console: "ttyS0",
+        cpu: nil,
         usesVirtioGPU: false
     )
 
@@ -41,6 +43,18 @@ final class QemuRunner: ObservableObject {
         framework: "qemu-aarch64-softmmu",
         machine: "virt",
         console: "ttyAMA0",
+        cpu: "max",
+        usesVirtioGPU: true
+    )
+
+    /// AArch64 QEMU also carries the 32-bit ARM CPUs; `virt` boots an
+    /// ARMv7 zImage with `-cpu cortex-a15` (aarch64=off).
+    private static let armTarget = QemuTarget(
+        binary: "qemu-system-aarch64",
+        framework: "qemu-aarch64-softmmu",
+        machine: "virt",
+        console: "ttyAMA0",
+        cpu: "cortex-a15",
         usesVirtioGPU: true
     )
 
@@ -48,7 +62,7 @@ final class QemuRunner: ObservableObject {
         switch architecture {
         case .x86, .x86_64: return x86Target
         case .arm64: return arm64Target
-        case .arm: return nil
+        case .arm: return armTarget
         }
     }
 
@@ -119,7 +133,7 @@ final class QemuRunner: ObservableObject {
     private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL) {
         guard !running else { return }
         guard let target = Self.target(for: boot.architecture) else {
-            log = "This recovery ZIP carries a 32-bit ARM kernel. The shipped iOS QEMU frameworks include x86, x86_64 and ARM64 only, so this ZIP cannot boot here.\n"
+            log = "The kernel architecture \(boot.architecture.displayName) is not available in the shipped QEMU frameworks.\n"
             vncStatus = "Unsupported kernel"
             return
         }
@@ -179,9 +193,12 @@ final class QemuRunner: ObservableObject {
             "-L", bios.path,
         ]
         if target.usesVirtioGPU {
-            arguments += ["-device", "virtio-gpu-pci", "-cpu", "max"]
+            arguments += ["-device", "virtio-gpu-pci"]
         } else {
             arguments += ["-vga", "std"]
+        }
+        if let cpu = target.cpu {
+            arguments += ["-cpu", cpu]
         }
         return arguments
     }
