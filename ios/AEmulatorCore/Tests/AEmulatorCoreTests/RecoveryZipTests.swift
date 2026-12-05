@@ -127,6 +127,44 @@ final class RecoveryZipTests: XCTestCase {
         XCTAssertTrue(parsed.contains { $0.name == "system/build.prop" })
     }
 
+    func testRecoveryRamdiskSkipsSystemInjection() throws {
+        let kernel = makeELF(machine: 62)
+        let ramdisk = makeCpio([("sbin/recovery", Data("recovery".utf8), 0o100755)])
+        let zip = try makeZip([
+            ("boot.img", makeBootImage(kernel: kernel, ramdisk: ramdisk)),
+            ("system/build.prop", Data("ro.x=1\n".utf8)),
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-skip-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let zipURL = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-\(UUID().uuidString).zip")
+        try zip.write(to: zipURL)
+        defer { try? FileManager.default.removeItem(at: zipURL) }
+
+        let boot = try RecoveryZip.prepare(zipURL: zipURL, outputDirectory: directory)
+        XCTAssertEqual(boot.systemFileCount, 1)
+        XCTAssertEqual(try Data(contentsOf: boot.ramdiskURL), ramdisk)
+    }
+
+    func testRecoveryZipReportsProgressPhases() throws {
+        let kernel = makeELF(machine: 62)
+        let zip = try makeZip([
+            ("boot.img", makeBootImage(kernel: kernel, ramdisk: makeCpio([]))),
+            ("system/build.prop", Data("ro.x=1\n".utf8)),
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-progress-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let zipURL = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-\(UUID().uuidString).zip")
+        try zip.write(to: zipURL)
+        defer { try? FileManager.default.removeItem(at: zipURL) }
+
+        var phases: [String] = []
+        _ = try RecoveryZip.prepare(zipURL: zipURL, outputDirectory: directory) { phases.append($0) }
+        XCTAssertTrue(phases.contains("Reading ZIP…"))
+        XCTAssertTrue(phases.contains("Finding the boot image…"))
+        XCTAssertTrue(phases.contains(where: { $0.hasPrefix("Injecting system/") }))
+        XCTAssertTrue(phases.contains("Writing the kernel and ramdisk…"))
+    }
+
     func testRecoveryZipWithoutBootImageFails() throws {
         let zip = try makeZip([("system/build.prop", Data("x".utf8))])
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-none-\(UUID().uuidString)")

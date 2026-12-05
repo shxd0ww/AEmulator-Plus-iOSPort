@@ -117,7 +117,11 @@ final class QemuRunner: ObservableObject {
             do {
                 let directory = FileManager.default.temporaryDirectory
                     .appendingPathComponent("recovery-\(UUID().uuidString)", isDirectory: true)
-                let boot = try RecoveryZip.prepare(zipURL: romURL, outputDirectory: directory)
+                let boot = try RecoveryZip.prepare(zipURL: romURL, outputDirectory: directory) { [weak self] phase in
+                    DispatchQueue.main.async {
+                        self?.log = "\(phase)\n"
+                    }
+                }
                 DispatchQueue.main.async {
                     self.startRecovery(boot, romURL: romURL)
                 }

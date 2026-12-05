@@ -23,8 +23,14 @@ public enum RecoveryZipError: Error, LocalizedError {
 }
 
 public enum RecoveryZip {
-    public static func prepare(zipURL: URL, outputDirectory: URL) throws -> RecoveryZipBoot {
+    public static func prepare(
+        zipURL: URL,
+        outputDirectory: URL,
+        progress: ((String) -> Void)? = nil
+    ) throws -> RecoveryZipBoot {
+        progress?("Reading ZIP…")
         let archive = try ZipArchive(url: zipURL)
+        progress?("Finding the boot image…")
         let candidates = archive.entries.filter { entry in
             guard !entry.isDirectory else { return false }
             let name = entry.name.split(separator: "/").last.map(String.init)?.lowercased() ?? ""
@@ -34,6 +40,7 @@ public enum RecoveryZip {
             throw RecoveryZipError.noBootImage
         }
 
+        progress?("Parsing the boot image…")
         let boot = try AndroidBootImageParser.parse(try archive.data(for: bootEntry))
         guard let architecture = KernelArchitectureDetector.detect(boot.kernel) else {
             throw RecoveryZipError.unknownKernelArchitecture
@@ -42,8 +49,10 @@ public enum RecoveryZip {
         let systemEntries = archive.entries.filter { entry in
             !entry.isDirectory && ZipArchive.normalize(entry.name).hasPrefix("system/")
         }
+        progress?("Injecting system/ (\(systemEntries.count) files)…")
         let ramdisk = try injectSystem(into: boot.ramdisk, entries: systemEntries, archive: archive)
 
+        progress?("Writing the kernel and ramdisk…")
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let kernelURL = outputDirectory.appendingPathComponent("kernel")
         let ramdiskURL = outputDirectory.appendingPathComponent("ramdisk")
@@ -80,8 +89,12 @@ public enum RecoveryZip {
         let magic = raw.ascii(0..<6) ?? ""
         guard magic == "070701" || magic == "070702" else { return ramdisk }
 
+        let cpio = try CpioArchive.parse(raw)
+        if cpio.contains(where: { $0.name == "sbin/recovery" }) {
+            return ramdisk
+        }
         var byName: [String: CpioEntry] = [:]
-        for entry in try CpioArchive.parse(raw) {
+        for entry in cpio {
             byName[entry.name] = entry
         }
 
