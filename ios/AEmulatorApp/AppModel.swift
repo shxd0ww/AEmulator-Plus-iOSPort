@@ -26,12 +26,13 @@ final class AppModel: ObservableObject {
     @Published var isImporting = false
     @Published var importError: String?
     @Published var catalog: [CatalogVariant] = []
-    @Published var isDownloading = false
-    @Published var downloadStatus: String?
+    @Published var downloads: [Int: DownloadProgress] = [:]
 
     private let rendererPref = RendererPreference()
     private let engine: EmulatorEngine
     private let store = RomStore()
+    private let downloader = RomDownloader()
+    private var downloadTasks: [Int: Int] = [:]
 
     init(
         library: RomLibrary = RomLibrary(),
@@ -138,46 +139,70 @@ final class AppModel: ObservableObject {
         catalog = document.grouped()
     }
 
-    /// Downloads a catalog entry into the ROM directory. Web-page links are
-    /// rejected rather than saved as a bogus ROM.
+    /// Downloads a catalog entry into the ROM directory and reports the real
+    /// byte counts as they arrive.
     func download(_ entry: CatalogEntry) {
         guard let url = entry.url else {
             importError = "This catalog entry has no usable download link."
             return
         }
-        guard !isDownloading else { return }
-        isDownloading = true
-        downloadStatus = "Downloading \(entry.name)…"
-        let store = self.store
+        guard downloads[entry.id]?.phase != .downloading else { return }
 
-        Task {
+        downloads[entry.id] = DownloadProgress(
+            phase: .downloading,
+            receivedBytes: 0,
+            totalBytes: entry.fileSizeBytes
+        )
+
+        let taskID = downloader.start(url: url, suggestedName: entry.suggestedFileName) { [weak self] event in
+            Task { @MainActor in
+                self?.handleDownload(event, entry: entry)
+            }
+        }
+        downloadTasks[entry.id] = taskID
+    }
+
+    func cancelDownload(_ entry: CatalogEntry) {
+        guard let taskID = downloadTasks.removeValue(forKey: entry.id) else { return }
+        downloader.cancel(taskID: taskID)
+    }
+
+    private func handleDownload(_ event: RomDownloader.Event, entry: CatalogEntry) {
+        switch event {
+        case .progress(let received, let total):
+            var state = downloads[entry.id] ?? DownloadProgress()
+            state.phase = .downloading
+            state.receivedBytes = received
+            if let total { state.totalBytes = total }
+            downloads[entry.id] = state
+
+        case .finished(let temporary):
+            downloadTasks[entry.id] = nil
             do {
-                let (temporary, response) = try await URLSession.shared.download(from: url)
-                let mime = (response as? HTTPURLResponse)?.mimeType?.lowercased() ?? ""
-                if mime.contains("html") || mime.contains("json") || mime.contains("text") {
-                    try? FileManager.default.removeItem(at: temporary)
-                    await MainActor.run {
-                        self.isDownloading = false
-                        self.downloadStatus = nil
-                        self.importError = "That link is a web page, not a ROM file."
-                    }
-                    return
-                }
-                let name = response.suggestedFilename ?? entry.suggestedFileName
-                let stored = try store.adopt(temporary, preferredName: name)
+                let stored = try store.adopt(temporary, preferredName: entry.suggestedFileName)
                 let format = FirmwareFormat.detect(fileName: stored.lastPathComponent)
                 let rom = Rom(name: entry.name, format: format, fileName: stored.lastPathComponent)
-                await MainActor.run {
-                    self.library.addRom(rom)
-                    self.isDownloading = false
-                    self.downloadStatus = nil
-                }
+                library.addRom(rom)
+                var state = downloads[entry.id] ?? DownloadProgress()
+                state.phase = .completed
+                if let total = state.totalBytes { state.receivedBytes = total }
+                downloads[entry.id] = state
             } catch {
-                await MainActor.run {
-                    self.isDownloading = false
-                    self.downloadStatus = nil
-                    self.importError = error.localizedDescription
-                }
+                downloads[entry.id] = DownloadProgress(
+                    phase: .failed,
+                    message: error.localizedDescription
+                )
+            }
+
+        case .failed(let message):
+            downloadTasks[entry.id] = nil
+            if message == "Cancelled" {
+                downloads[entry.id] = nil
+            } else {
+                var state = downloads[entry.id] ?? DownloadProgress()
+                state.phase = .failed
+                state.message = message
+                downloads[entry.id] = state
             }
         }
     }

@@ -301,3 +301,28 @@ final class RomCatalogTests: XCTestCase {
         XCTAssertEqual(doc.roms[0].variant, "")
     }
 }
+
+final class DownloadProgressTests: XCTestCase {
+    func testFractionAndPercent() {
+        let p = DownloadProgress(receivedBytes: 25, totalBytes: 100)
+        XCTAssertEqual(p.fraction, 0.25)
+        XCTAssertEqual(p.percent, 25)
+    }
+
+    func testFractionNilWithoutUsableTotal() {
+        XCTAssertNil(DownloadProgress(receivedBytes: 10).fraction)
+        XCTAssertNil(DownloadProgress(receivedBytes: 10, totalBytes: 0).fraction)
+        XCTAssertNil(DownloadProgress(receivedBytes: 10, totalBytes: -5).fraction)
+    }
+
+    func testClampsOverrun() {
+        let p = DownloadProgress(receivedBytes: 150, totalBytes: 100)
+        XCTAssertEqual(p.fraction, 1)
+        XCTAssertEqual(p.percent, 100)
+    }
+
+    func testPercentRounds() {
+        XCTAssertEqual(DownloadProgress(receivedBytes: 1, totalBytes: 3).percent, 33)
+        XCTAssertEqual(DownloadProgress(receivedBytes: 2, totalBytes: 3).percent, 67)
+    }
+}
