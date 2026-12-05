@@ -77,6 +77,8 @@ for _ in range(20):
 if client is None:
     sys.exit("VNC did not accept a connection")
 
+client.captureScreen(sys.argv[1])
+
 try:
     client.keyPress("enter")
     time.sleep(1)
@@ -84,7 +86,6 @@ try:
 except Exception as error:
     print("input warning:", error)
 
-client.captureScreen(sys.argv[1])
 client.disconnect()
 PY
 
@@ -143,9 +144,17 @@ print(
     "changed-from-menu", round(changed_ratio, 3),
 )
 
-# A GRUB menu is colorful too, so require the screen to have moved well away
-# from the menu frame as well as containing a real UI.
-sys.exit(0 if nonblack > 5_000 and len(colors) > 24 and changed_ratio > 0.05 else 1)
+# The 4.4 GRUB menu is 640x480; Android switches the VGA mode to 800x600.
+# Require that mode plus a non-trivial UI and a frame that moved away from
+# the menu, so a colorful boot menu cannot pass as Android.
+ok = (
+    screen.size[0] >= 800
+    and screen.size[1] >= 600
+    and nonblack > 5_000
+    and len(colors) > 24
+    and changed_ratio > 0.05
+)
+sys.exit(0 if ok else 1)
 PY
     then
         echo "android boot OK"
