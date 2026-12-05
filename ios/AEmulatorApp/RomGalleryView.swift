@@ -90,6 +90,13 @@ struct RomGalleryView: View {
         }
     }
 
+    private func boot(_ rom: Rom) {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            model.launch(rom)
+        }
+    }
+
     @ViewBuilder
     private var myRoms: some View {
         if model.library.roms.isEmpty {
@@ -99,14 +106,14 @@ struct RomGalleryView: View {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(model.library.roms) { rom in
                         Button {
-                            model.launch(rom)
+                            boot(rom)
                         } label: {
                             GalleryCard(rom: rom)
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button {
-                                model.launch(rom)
+                                boot(rom)
                             } label: {
                                 Label("Boot Image", systemImage: "play.fill")
                             }
