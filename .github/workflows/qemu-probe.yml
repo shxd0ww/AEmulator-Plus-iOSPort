@@ -10,6 +10,7 @@ on:
       - "scripts/fetch-utm-qemu.sh"
       - "scripts/qemu-boot-smoke.sh"
       - "scripts/qemu-display-smoke.sh"
+      - "scripts/qmp-display-smoke.sh"
       - "scripts/qemu-android-smoke.sh"
       - "scripts/recovery-zip-smoke.sh"
       - "scripts/armv7-recovery-smoke.sh"
@@ -45,6 +46,29 @@ jobs:
 
       - name: Capture the VNC framebuffer
         run: ./scripts/qemu-display-smoke.sh
+
+  qmp-display-smoke:
+    name: QMP screendump display (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+
+      - name: Boot and capture through QMP
+        run: ./scripts/qmp-display-smoke.sh
+
+      - name: Upload QMP screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qmp-screen
+          path: ${{ runner.temp }}/qmp-smoke/screen-final.ppm
+          if-no-files-found: ignore
 
   android-x86-smoke:
     name: Android-x86 ISO boot (macOS, TCG)
