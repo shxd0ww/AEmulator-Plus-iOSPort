@@ -32,11 +32,17 @@ COMMON=(
     -DCMAKE_C_FLAGS="-I$BUILD/arm-softmmu -DCONFIG_POSIX=1 -DCONFIG_POSIX_MEMALIGN=1"
 )
 if [ "$TARGET" = "ios" ]; then
+    # QEMU's configure runs a link test before CMake applies its target flags;
+    # a compiler wrapper makes that test use the iPhoneOS SDK and arm64.
+    CC_WRAPPER="$WORK/ios-clang"
+    printf '#!/bin/sh\nexec xcrun --sdk iphoneos clang -target arm64-apple-ios14.0 "$@"\n' > "$CC_WRAPPER"
+    chmod +x "$CC_WRAPPER"
     cmake -S "$UNICORN" -B "$BUILD" -G Xcode \
         -DCMAKE_SYSTEM_NAME=iOS \
         -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
         -DCMAKE_OSX_SYSROOT=iphoneos \
+        -DCMAKE_C_COMPILER="$CC_WRAPPER" \
         -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
         "${COMMON[@]}"
     cmake --build "$BUILD" --config Release
