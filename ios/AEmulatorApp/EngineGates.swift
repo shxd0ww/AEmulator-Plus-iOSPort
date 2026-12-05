@@ -20,7 +20,11 @@ struct RemoteEngine: EmulatorEngine {
 /// AEmulator Plus user-mode engine.
 struct UserModeEngine: EmulatorEngine {
     var availability: EngineAvailability {
-        .unavailable(reason: "The local user-mode engine is not linked. It needs an iOS Darwin host layer, an in-process ARM translator, ELF loading, bionic, binder and HAL bridges before it can run vendor ROMs.")
+        #if targetEnvironment(simulator)
+        .unavailable(reason: "The in-process ARM engine is device-only. Build for an iPhone or iPad to link it.")
+        #else
+        .unavailable(reason: "The in-process ARM engine is linked and has passed ELF, sandboxed file I/O and binder-transport tests. The Android bionic, init, binderd, HAL and firmware pipeline is not connected yet, so it cannot boot a ROM.")
+        #endif
     }
 
     func start(rom: Rom) throws {

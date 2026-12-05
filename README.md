@@ -30,7 +30,9 @@ unit-tested (27 tests):
 `ios/AEmulatorApp` is a SwiftUI shell that exercises those pieces: a library
 with folders and reorder, a theme editor with a live preview and `.aetheme`
 import/export, and a settings screen with the renderer picker. It builds on
-macOS/Xcode; it does **not** boot a guest yet.
+macOS/Xcode. The device build also links the in-process ARM engine
+(`libaemu_ios.a`), but it does **not** boot Android yet; see
+[`docs/ENGINE-STATUS.md`](docs/ENGINE-STATUS.md) for the exact verified scope.
 
 ## Layout
 

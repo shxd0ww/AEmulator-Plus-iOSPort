@@ -1,8 +1,10 @@
 # AEmulator user-mode engine: iOS port notes
 
-Status: **BLOCKED — no success criteria met yet.** This file records the
-source audit, the cross-compile probes, the fallbacks tried, and the exact
-remaining work. Nothing below is marked working unless it was built and run.
+Status: **historical pre-engine audit.** This file records the original
+cross-compile probes and the reasons the upstream Linux binaries cannot be
+loaded directly. For the current verified engine state see
+[`docs/ENGINE-STATUS.md`](docs/ENGINE-STATUS.md). Nothing here should be read
+as a claim that Android boots.
 
 ## 1. Recon
 
