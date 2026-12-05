@@ -22,7 +22,11 @@ if [ ! -d "$SRC" ]; then
     cd "$SRC" || exit 1
     for p in "$UPSTREAM"/qemu-x86/qemu/patches/*.patch; do
         [ -e "$p" ] || continue
-        patch -p1 -N < "$p" >/dev/null || { echo "patch failed: $(basename "$p")" >&2; exit 1; }
+        if ! patch -p1 -N < "$p" >/dev/null 2>&1; then
+            # The probe continues so the host-configure error is still visible;
+            # a failed patch is recorded and is a separate blocker.
+            echo "patch failed (continuing): $(basename "$p")" >&2
+        fi
     done
 fi
 
