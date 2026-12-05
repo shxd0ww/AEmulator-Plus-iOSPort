@@ -23,6 +23,7 @@ fi
 
 # Xcode's SDK already provides __int128_t; Unicorn's fallback typedef clashes on iOS.
 patch -d "$UNICORN" -p1 -N < "$ROOT/native/ios_linux_abi/patches/unicorn-ios-int128.patch" >/dev/null 2>&1 || true
+patch -d "$UNICORN" -p1 -N < "$ROOT/native/ios_linux_abi/patches/unicorn-ios-cmake.patch" >/dev/null 2>&1 || true
 
 COMMON=(
     -DUNICORN_ARCH=arm
