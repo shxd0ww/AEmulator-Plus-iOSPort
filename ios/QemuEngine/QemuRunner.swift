@@ -41,7 +41,7 @@ final class QemuRunner: ObservableObject {
         framework: "qemu-x86_64-softmmu",
         machine: "pc",
         console: "ttyS0",
-        cpu: nil,
+        cpu: "max",
         usesVirtioGPU: false
     )
 
@@ -102,7 +102,7 @@ final class QemuRunner: ObservableObject {
         guard !running else { return }
         switch format {
         case .androidX86ISO:
-            guard let arguments = baseArguments(target: Self.x86Target, memory: "1536", settings: settings) else { return }
+            guard let arguments = baseArguments(target: Self.x86Target, memory: "2048", settings: settings) else { return }
             run(
                 arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
                 framework: Self.x86Target.framework,

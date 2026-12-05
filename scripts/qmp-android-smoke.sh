@@ -29,7 +29,8 @@ qemu-system-x86_64 \
     -machine pc \
     -accel tcg,thread=multi \
     -smp 2 \
-    -m 1536 \
+    -cpu max \
+    -m 2048 \
     -nodefaults \
     -display none \
     -device VGA,id=video0 \
