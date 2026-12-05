@@ -11,6 +11,7 @@ on:
       - "scripts/qemu-boot-smoke.sh"
       - "scripts/qemu-display-smoke.sh"
       - "scripts/qmp-display-smoke.sh"
+      - "scripts/qmp-android-smoke.sh"
       - "scripts/qemu-android-smoke.sh"
       - "scripts/recovery-zip-smoke.sh"
       - "scripts/armv7-recovery-smoke.sh"
@@ -68,6 +69,29 @@ jobs:
         with:
           name: qmp-screen
           path: ${{ runner.temp }}/qmp-smoke/screen-final.ppm
+          if-no-files-found: ignore
+
+  qmp-android-smoke:
+    name: QMP Android-x86 display (Linux, TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+
+      - name: Boot Android-x86 and capture through QMP
+        run: ./scripts/qmp-android-smoke.sh
+
+      - name: Upload QMP Android screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qmp-android-screen
+          path: ${{ runner.temp }}/qmp-android-smoke/screen-final.ppm
           if-no-files-found: ignore
 
   android-x86-smoke:
