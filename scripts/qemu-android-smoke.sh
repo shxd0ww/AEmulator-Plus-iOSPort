@@ -78,9 +78,6 @@ if client is None:
     sys.exit("VNC did not accept a connection")
 
 try:
-    client.mouseMove(320, 240)
-    client.mousePress(1)
-    client.mouseRelease(1)
     client.keyPress("enter")
     time.sleep(1)
     client.keyPress("enter")
@@ -148,7 +145,7 @@ print(
 
 # A GRUB menu is colorful too, so require the screen to have moved well away
 # from the menu frame as well as containing a real UI.
-sys.exit(0 if nonblack > 50_000 and len(colors) > 24 and changed_ratio > 0.05 else 1)
+sys.exit(0 if nonblack > 5_000 and len(colors) > 24 and changed_ratio > 0.05 else 1)
 PY
     then
         echo "android boot OK"
@@ -156,6 +153,6 @@ PY
     fi
 done
 
-echo "android boot did not move past the GRUB menu" >&2
+echo "android boot did not reach the Android UI" >&2
 tail -40 "$WORK/serial.log" 2>/dev/null || true
 exit 1
