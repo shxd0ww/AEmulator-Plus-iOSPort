@@ -8,6 +8,7 @@ on:
       - "scripts/fetch-utm-qemu.sh"
       - "scripts/qemu-boot-smoke.sh"
       - "scripts/qemu-display-smoke.sh"
+      - "scripts/qemu-android-smoke.sh"
       - ".github/workflows/qemu-probe.yml"
 
 permissions:
@@ -40,6 +41,35 @@ jobs:
 
       - name: Capture the VNC framebuffer
         run: ./scripts/qemu-display-smoke.sh
+
+  android-x86-smoke:
+    name: Android-x86 ISO boot (macOS, TCG)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU
+        run: brew install qemu
+
+      - name: Install VNC capture tools
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/vnc-venv"
+          "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
+          echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Boot Android-x86 ISO and capture the screen
+        run: ./scripts/qemu-android-smoke.sh
+
+      - name: Upload screen on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-x86-screen
+          path: ${{ runner.temp }}/android-smoke/screen.png
+          if-no-files-found: ignore
 
   build-probe-ipa:
     name: Build probe IPA (device)
