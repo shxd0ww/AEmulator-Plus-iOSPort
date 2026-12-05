@@ -31,6 +31,15 @@ Darwin host layer; it is not a binary swap.
 5. One real AOSP/LineageOS ROM boots to a framebuffer.
 6. One vendor ROM (TouchWiz/Sense/MIUI) boots.
 
+### Current host-layer pieces
+
+- `GuestELF` parses ELF32 little-endian ARM loadable segments and entry point.
+- `GuestPathResolver` normalizes absolute guest paths under an image root and
+  rejects escape attempts.
+
+These are deliberately independent of QEMU. They are the loader/path primitives
+the in-process runner will call before the QEMU translator is wired in.
+
 Until milestone 5, the full-system engine remains the only local engine and the
 user-mode option stays explicitly unavailable. Do not label a UTM boot as the
 AEmulator engine.
