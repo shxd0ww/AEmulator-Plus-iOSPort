@@ -80,6 +80,8 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var snapshotStatus = ""
     @Published private(set) var snapshotResumed = false
     @Published private(set) var snapshotAvailable = false
+    @Published private(set) var bootDiagnosis: BootDiagnosis?
+    @Published private(set) var powerDiagnosis: GuestPowerDiagnosis?
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -112,6 +114,10 @@ final class QemuRunner: ObservableObject {
     private var snapshotSaveInFlight = false
     private var lastPrepared: PreparedGuest?
     private var lastRomURL: URL?
+    private var lastFormat: FirmwareFormat?
+    private var lastSettings = RomSettings()
+    private var powerStopWorkItem: DispatchWorkItem?
+    private var runGeneration = 0
     private var coldRetryUsed = false
     private var expectedPreloadedClasses = 0
 
@@ -197,6 +203,11 @@ final class QemuRunner: ObservableObject {
     /// Main app entry point: Android-x86 ISO or a CWM/TWRP ZIP with boot.img.
     func start(romURL: URL, format: FirmwareFormat, settings: RomSettings = RomSettings()) {
         guard !running else { return }
+        lastRomURL = romURL
+        lastFormat = format
+        lastSettings = settings
+        bootDiagnosis = nil
+        powerDiagnosis = nil
         switch format {
         case .androidX86ISO:
             bootTimeouts = BootTimeouts()
@@ -286,6 +297,7 @@ final class QemuRunner: ObservableObject {
 
     private func startPrepared(_ prepared: PreparedGuest, romURL: URL) {
         guard !running else { return }
+        runGeneration += 1
         let architecture = prepared.report.kernelArchitecture ?? prepared.report.architecture ?? .arm
         guard let target = Self.target(for: architecture) else {
             log = "ROM unsupported: no QEMU target for \(architecture.displayName)."
@@ -429,6 +441,32 @@ final class QemuRunner: ObservableObject {
         finishStop()
     }
 
+    /// Restart the same imported ROM after a diagnostic stop.
+    func rebootIntoAndroid() {
+        guard let rom = lastRomURL, let format = lastFormat else { return }
+        let settings = lastSettings
+        finishStop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.start(romURL: rom, format: format, settings: settings)
+        }
+    }
+
+    /// Re-import with the permissive diagnostic profile: no `critical` flags,
+    /// no `noexec` mount options, and the edify permission replay enabled.
+    func retryWithPermissiveProfile() {
+        guard let rom = lastRomURL, let format = lastFormat else { return }
+        var settings = lastSettings
+        settings.nonFatalCriticalServices = true
+        finishStop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self else { return }
+            self.lastSettings = settings
+            self.bootDiagnosis = nil
+            self.powerDiagnosis = nil
+            self.prepareGeneric(rom, format: format, settings: settings)
+        }
+    }
+
     /// Manual save button. `automatic` saves do not stop the guest.
     func saveSnapshotNow(automatic: Bool = false) {
         guard running, let plan = snapshotPlan, qmpActive, let qmp else {
@@ -451,7 +489,37 @@ final class QemuRunner: ObservableObject {
         }
     }
 
+    private func handleGuestPower(request: GuestPowerRequest, reason: String) {
+        guard powerDiagnosis == nil else { return }
+        let diagnosis = BootFailureClassifier.classify(serial: serialTail)
+        let power = diagnosis?.power ?? GuestPowerDiagnosis(
+            request: request,
+            reason: reason,
+            lastInitLines: serialTail.split(separator: "\n").suffix(12).map(String.init),
+            explanation: request == .recovery
+                ? "Android init requested recovery. Recovery is not booted as a fallback."
+                : "The guest requested \(request.rawValue). The run was stopped instead of looping."
+        )
+        powerDiagnosis = power
+        bootDiagnosis = diagnosis ?? BootDiagnosis(
+            title: request == .recovery ? "Guest rebooted into recovery" : "Guest requested \(request.rawValue)",
+            detail: power.explanation,
+            power: power
+        )
+        bootStage = .failed
+        displayPhase = .failed
+        displayDetail = power.explanation
+        let work = DispatchWorkItem { [weak self] in
+            self?.finishStop()
+        }
+        powerStopWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
     private func finishStop() {
+        powerStopWorkItem?.cancel()
+        powerStopWorkItem = nil
+        running = false
         qmpFallback?.cancel()
         qmpFallback = nil
         displayWatchdog?.invalidate()
@@ -580,6 +648,7 @@ final class QemuRunner: ObservableObject {
     }
 
     private func run(arguments: [String], framework: String, bootMessage: String) {
+        let generation = runGeneration
         guard let frameworks = Bundle.main.privateFrameworksURL else {
             log = "The app bundle has no Frameworks directory."
             return
@@ -700,6 +769,7 @@ final class QemuRunner: ObservableObject {
                 qemuCleanup()
             }
             DispatchQueue.main.async {
+                guard self.runGeneration == generation else { return }
                 self.running = false
                 self.timer?.invalidate()
                 self.thread = nil
@@ -772,6 +842,21 @@ final class QemuRunner: ObservableObject {
             DispatchQueue.main.async {
                 self?.diagnostic = message
                 self?.appendDisplayDiagnostic(message)
+            }
+        }
+        display.onEvent = { [weak self] event in
+            guard let name = event["event"] as? String else { return }
+            let request: GuestPowerRequest?
+            switch name {
+            case "RESET": request = .reboot
+            case "SHUTDOWN": request = .poweroff
+            case "WATCHDOG": request = .watchdog
+            default: request = nil
+            }
+            if let request {
+                DispatchQueue.main.async {
+                    self?.handleGuestPower(request: request, reason: name)
+                }
             }
         }
         qmp = display
@@ -944,13 +1029,14 @@ final class QemuRunner: ObservableObject {
 
     private func refreshLog() {
         guard let serialURL else { return }
-        let serial = (try? String(contentsOf: serialURL, encoding: .utf8)) ?? ""
+        let rawSerial = (try? String(contentsOf: serialURL, encoding: .utf8)) ?? ""
+        let serial = BootLogDeduplicator.deduplicate(rawSerial)
         let errors = errorURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         serialTail = tail(serial, lines: 50)
         stderrTail = tail(errors, lines: 50)
 
-        if serial != lastSerialText {
-            lastSerialText = serial
+        if rawSerial != lastSerialText {
+            lastSerialText = rawSerial
             lastSerialOutputAt = Date()
         }
 
@@ -987,6 +1073,13 @@ final class QemuRunner: ObservableObject {
             if serial.contains("sys.boot_completed=1") || serial.contains("Boot completed") || serial.contains("init: starting service 'bootanim'") {
                 advanceBootStage(.bootCompleted)
                 displayPhase = .androidUI
+            }
+        }
+
+        if let diagnosis = BootFailureClassifier.classify(serial: serial) {
+            if diagnosis != bootDiagnosis { bootDiagnosis = diagnosis }
+            if let power = diagnosis.power, powerDiagnosis == nil {
+                handleGuestPower(request: power.request, reason: power.reason)
             }
         }
 

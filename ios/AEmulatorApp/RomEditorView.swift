@@ -184,6 +184,11 @@ struct RomEditorView: View {
             Toggle("Save state on stop", isOn: snapshotBinding(\.saveStateOnStop))
             Toggle("Resume from saved state", isOn: snapshotBinding(\.resumeFromSavedState))
             Toggle("Cold boot next launch", isOn: snapshotBinding(\.coldBoot))
+            Toggle("Non-fatal critical services (diagnostics)",
+                   isOn: Binding(
+                    get: { draft.settings.nonFatalCriticalServices ?? true },
+                    set: { draft.settings.nonFatalCriticalServices = $0 }
+                   ))
         } header: {
             Text("Boot state")
         } footer: {

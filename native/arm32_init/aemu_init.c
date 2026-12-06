@@ -310,6 +310,39 @@ static void ensure_dev_aliases(void) {
     (void)chown("/data/data", 1000, 1000);
     mkdir_p("/data/local/tmp", 0771);
     (void)chown("/data/local/tmp", 2000, 2000);
+    mkdir_p("/data/property", 0700);
+    mkdir_p("/data/misc", 0771);
+    mkdir_p("/data/tombstones", 0771);
+}
+
+static void run_evidence_shell(const char *label, const char *command) {
+    pid_t pid = fork();
+    if (pid != 0) {
+        if (pid > 0) (void)waitpid(pid, NULL, 0);
+        return;
+    }
+    int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+    if (fd >= 0) {
+        (void)dup2(fd, STDOUT_FILENO);
+        (void)dup2(fd, STDERR_FILENO);
+        if (fd > STDERR_FILENO) close(fd);
+    }
+    dprintf(STDOUT_FILENO, "aemu-evidence: %s\n", label);
+    execl("/system/bin/sh", "sh", "-c", command, (char *)NULL);
+    dprintf(STDOUT_FILENO, "aemu-evidence: %s: /system/bin/sh unavailable errno=%d\n", label, errno);
+    _exit(127);
+}
+
+static void run_boot_evidence(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    run_evidence_shell("system-bin", "ls -l /system/bin | head -40");
+    run_evidence_shell("critical-binaries",
+                       "ls -l /system/bin/servicemanager /system/bin/installd /system/bin/keystore");
+    run_evidence_shell("mount", "mount");
+    run_evidence_shell("id", "id");
+    run_evidence_shell("proc-mounts", "cat /proc/mounts");
 }
 
 static void log_reader(const char *path) {
@@ -664,6 +697,20 @@ int main(int argc, char **argv) {
         for (;;) sleep(3600);
     }
 
+    // Imported ZIPs may place vendor/product trees inside the system image.
+    // Older Android init looks for them at the guest root, so expose the
+    // standard mount points as symlinks when the tree is present.
+    const char *subpartitions[] = {"vendor", "product", "system_ext", "odm"};
+    for (size_t i = 0; i < sizeof(subpartitions) / sizeof(subpartitions[0]); i++) {
+        char source[64], target[64];
+        snprintf(source, sizeof(source), "/system/%s", subpartitions[i]);
+        snprintf(target, sizeof(target), "/%s", subpartitions[i]);
+        if (access(source, F_OK) == 0) {
+            (void)unlink(target);
+            (void)symlink(source, target);
+        }
+    }
+
     (void)chmod("/dev", 0755);
     (void)symlink("/dev/fb0", "/dev/graphics/fb0");
     (void)symlink("/dev/fb0", "/dev/graphics/fb1");
@@ -739,6 +786,7 @@ int main(int argc, char **argv) {
            "/system/framework/android.policy.jar:/system/framework/services.jar:"
            "/system/framework/core-junit.jar", 1);
     setenv("ANDROID_BOOTLOGO", "1", 1);
+    run_boot_evidence();
     const char *target = android_init ? android_init : probe;
     boot_marker("AEMU: init exec target=%s\n", target);
     klog("aemu-init: stage=exec-userspace target=%s\n", target);

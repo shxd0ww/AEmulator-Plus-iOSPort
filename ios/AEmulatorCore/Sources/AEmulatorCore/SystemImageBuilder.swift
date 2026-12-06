@@ -2,18 +2,28 @@ import Foundation
 
 /// A file or directory that belongs in the guest's `/system` partition.
 public struct SystemImageEntry: Sendable, Equatable {
-    public let path: String
-    public let mode: UInt32
-    public let size: Int
-    public let isDirectory: Bool
-    public let isSymlink: Bool
+    public var path: String
+    public var mode: UInt32
+    public var size: Int
+    public var isDirectory: Bool
+    public var isSymlink: Bool
+    public var uid: UInt32
+    public var gid: UInt32
+    public var symlinkTarget: String?
+    public var inlineData: Data?
 
-    public init(path: String, mode: UInt32, size: Int, isDirectory: Bool, isSymlink: Bool) {
+    public init(path: String, mode: UInt32, size: Int, isDirectory: Bool, isSymlink: Bool,
+                uid: UInt32 = 0, gid: UInt32 = 0,
+                symlinkTarget: String? = nil, inlineData: Data? = nil) {
         self.path = path
         self.mode = mode
         self.size = size
         self.isDirectory = isDirectory
         self.isSymlink = isSymlink
+        self.uid = uid
+        self.gid = gid
+        self.symlinkTarget = symlinkTarget
+        self.inlineData = inlineData
     }
 }
 
@@ -67,6 +77,8 @@ public enum SystemImageBuilder {
         var isSymlink: Bool { entry?.isSymlink ?? false }
         var mode: UInt32 { entry?.mode ?? 0o040755 }
         var size: Int { entry?.size ?? 0 }
+        var uid: UInt32 { entry?.uid ?? 0 }
+        var gid: UInt32 { entry?.gid ?? 0 }
     }
 
     public static func build(
@@ -274,7 +286,9 @@ public enum SystemImageBuilder {
         // all inode numbers are known.
         for node in nodes where !node.isDirectory {
             if node.isSymlink {
-                let target = try read(node.entry!)
+                var targetData = node.entry?.symlinkTarget.map { Data($0.utf8) } ?? node.entry?.inlineData
+                if targetData == nil { targetData = try read(node.entry!) }
+                let target = targetData ?? Data()
                 if target.count > 60 {
                     node.dataBlocks = try allocateBlocks((target.count + blockSize - 1) / blockSize)
                     for (index, block) in node.dataBlocks.enumerated() {
@@ -286,7 +300,9 @@ public enum SystemImageBuilder {
             } else {
                 let count = (node.size + blockSize - 1) / blockSize
                 node.dataBlocks = try allocateBlocks(count)
-                let data = try read(node.entry!)
+                var contents = node.entry?.inlineData
+                if contents == nil { contents = try read(node.entry!) }
+                let data = contents ?? Data()
                 guard data.count >= node.size else { throw SystemImageError.fileReadFailed(node.path) }
                 for (index, block) in node.dataBlocks.enumerated() {
                     let start = index * blockSize
@@ -342,7 +358,13 @@ public enum SystemImageBuilder {
 
         for node in nodes {
             var pointers = [UInt32](repeating: 0, count: 15)
-            if node.isSymlink, let target = try? read(node.entry!), target.count <= 60 {
+            var symlinkTarget: Data?
+            if node.isSymlink, let entry = node.entry {
+                symlinkTarget = entry.symlinkTarget.map { Data($0.utf8) }
+                    ?? entry.inlineData
+                    ?? (try? read(entry))
+            }
+            if node.isSymlink, let target = symlinkTarget, target.count <= 60 {
                 var padded = Data(count: 60)
                 padded.replaceSubrange(0..<target.count, with: target)
                 for index in 0..<15 { pointers[index] = padded.uint32(at: index * 4) }
@@ -354,6 +376,8 @@ public enum SystemImageBuilder {
                 : 1
             let inodeData = makeInode(
                 mode: node.mode,
+                uid: node.uid,
+                gid: node.gid,
                 size: node.isDirectory ? UInt32(node.dataBlocks.count * blockSize) : UInt32(node.size),
                 links: linkCount,
                 blocks: UInt32(node.blocksUsed * (blockSize / 512)),
@@ -479,6 +503,8 @@ public enum SystemImageBuilder {
 
     private static func makeInode(
         mode: UInt32,
+        uid: UInt32,
+        gid: UInt32,
         size: UInt32,
         links: UInt16,
         blocks: UInt32,
@@ -496,14 +522,14 @@ public enum SystemImageBuilder {
             inode[offset + 3] = UInt8((value >> 24) & 0xFF)
         }
         put16(0, UInt16(mode & 0xFFFF))
-        put16(2, 0)
+        put16(2, UInt16(uid & 0xFFFF))
         put32(4, size)
         let now = UInt32(Date().timeIntervalSince1970)
         put32(8, now)
         put32(12, now)
         put32(16, now)
         put32(20, 0)
-        put16(24, 0)
+        put16(24, UInt16(gid & 0xFFFF))
         put16(26, links)
         put32(28, blocks)
         put32(32, 0)

@@ -118,6 +118,9 @@ public enum BootGlueBuilder {
     private struct Archive {
         var names: [String]
         var read: (String) throws -> Data
+        var attributes: (String) -> UInt32
+        var size: (String) -> Int
+        var isDirectory: (String) -> Bool
     }
 
     public static func build(
@@ -126,27 +129,33 @@ public enum BootGlueBuilder {
         outputDirectory: URL,
         kernelURL: URL? = nil,
         initrdURL: URL? = nil,
-        extractRootfs: Bool = true
+        extractRootfs: Bool = true,
+        nonFatalCriticalServices: Bool = false
     ) throws -> BootManifest {
         let archive: Archive
         switch report.format {
         case .recoveryZip:
             let zip = try ZipArchive(url: romURL)
             archive = Archive(
-                names: zip.entries.filter { !$0.isDirectory }.map(\.name),
+                names: zip.entries.map(\.name),
                 read: { name in
                     guard let entry = zip.entry(named: name) else { throw BootGlueError.missingEntry(name) }
-                    return try zip.data(for: entry)
-                }
+                    return entry.isDirectory ? Data() : try zip.data(for: entry)
+                },
+                attributes: { name in zip.entry(named: name)?.externalAttributes ?? 0 },
+                size: { name in zip.entry(named: name)?.uncompressedSize ?? 0 },
+                isDirectory: { name in zip.entry(named: name)?.isDirectory ?? false }
             )
         case .odinTar, .googleFactoryTgz:
             let entries = try TarArchive.parse(try Data(contentsOf: romURL, options: .mappedIfSafe))
             var byName: [String: TarEntry] = [:]
-            for entry in entries where !entry.isDirectory { byName[entry.name] = entry }
+            for entry in entries { byName[entry.name] = entry }
             archive = Archive(names: byName.keys.sorted(), read: { name in
                 guard let entry = byName[name] else { throw BootGlueError.missingEntry(name) }
                 return entry.data
-            })
+            }, attributes: { name in UInt32(byName[name]?.mode ?? 0) << 16 },
+               size: { name in byName[name]?.size ?? 0 },
+               isDirectory: { name in byName[name]?.isDirectory ?? false })
         default:
             throw BootGlueError.unsupported(report.format.displayName)
         }
@@ -178,7 +187,8 @@ public enum BootGlueBuilder {
         let fstab = readFirst(archive: archive, names: report.fstabFiles)
         let initRC = readFirst(archive: archive, names: report.initScripts)
         let (cleanFstab, fstabChanges) = sanitizeFstab(fstab)
-        let (cleanInit, disabled) = pruneServices(initRC)
+        let (cleanInit, disabled) = pruneServices(initRC,
+                                                   nonFatalCriticalServices: nonFatalCriticalServices)
         let props = propertyOverrides(report: report)
         let profile = HardwareProfileStore.select(for: report)
         let kernel = KernelMatrix.select(for: report)
@@ -288,18 +298,56 @@ public enum BootGlueBuilder {
     private static func extractRootfsEntries(from archive: Archive, to root: URL) throws {
         let resolver = GuestPathResolver(root: root.path)
         let fm = FileManager.default
-        for name in archive.names {
-            let normalized = ZipArchive.normalize(name)
-            guard normalized.hasPrefix("system/") || normalized.hasPrefix("vendor/") ||
-                    normalized.hasPrefix("product/") || normalized.hasPrefix("system_ext/") ||
-                    normalized.hasPrefix("odm/") else { continue }
-            guard let target = resolver.hostPath(forGuestPath: "/" + normalized) else {
-                throw BootGlueError.unsafeEntry(name)
+        let script = ["META-INF/com/google/android/updater-script",
+                      "meta-inf/com/google/android/updater-script"]
+            .lazy.compactMap { try? archive.read($0) }
+            .first
+            .map { String(decoding: $0, as: UTF8.self) }
+        let entries = try GenericBootPipeline.systemEntries(
+            names: archive.names,
+            attributes: archive.attributes,
+            size: archive.size,
+            isDirectory: archive.isDirectory,
+            script: script,
+            readArchive: { name in try? archive.read(name) }
+        )
+        for entry in entries {
+            let isSeparatePartition = ["vendor/", "product/", "system_ext/", "odm/"]
+                .contains { entry.path.hasPrefix($0) }
+            let guestPath = isSeparatePartition ? "/" + entry.path : "/system/" + entry.path
+            guard let target = resolver.hostPath(forGuestPath: guestPath) else {
+                throw BootGlueError.unsafeEntry(entry.path)
             }
             let url = URL(fileURLWithPath: target)
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try archive.read(name).write(to: url)
+            if entry.isDirectory {
+                try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            } else if entry.isSymlink {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.removeItem(at: url)
+                try fm.createSymbolicLink(atPath: url.path,
+                                          withDestinationPath: entry.symlinkTarget ?? "/")
+            } else {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let data = entry.inlineData
+                    ?? (try? archive.read(systemArchiveName(for: entry.path, names: archive.names)))
+                    ?? Data()
+                try data.write(to: url)
+            }
+            try? fm.setAttributes([.posixPermissions: NSNumber(value: entry.mode & 0o7777)],
+                                  ofItemAtPath: url.path)
         }
+    }
+
+    private static func systemArchiveName(for path: String, names: [String]) -> String {
+        for name in names {
+            let normalized = ZipArchive.normalize(name)
+            if normalized == path { return name }
+            if normalized.hasPrefix("system/"),
+               String(normalized.dropFirst("system/".count)) == path {
+                return name
+            }
+        }
+        return "system/" + path
     }
 
     private static func directoryHash(_ root: URL) -> String {
@@ -335,12 +383,50 @@ public enum BootGlueBuilder {
                 changes.append("removed fstab line with a disallowed encryption/verity flag")
                 return "# aemu removed a disallowed fstab line"
             }
-            return String(line)
+            return sanitizeMountFlags(String(line), changes: &changes)
         }
         return (lines.joined(separator: "\n"), changes)
     }
 
-    static func pruneServices(_ text: String) -> (String, [DisabledService]) {
+    /// Old ROM fstabs and init scripts sometimes mark data partitions noexec.
+    /// Android needs exec on /system, /data and /cache for app_process, dexopt
+    /// and the shell. Keep the rest of the line intact.
+    static func sanitizeMountFlags(_ line: String, changes: inout [String]) -> String {
+        let lower = line.lowercased()
+        guard lower.contains("noexec") else { return line }
+        let flags = ["noexec"]
+        var result = line
+        for flag in flags {
+            let pattern = "(?i)(^|[,\\s])" + flag + "(?=[,\\s]|$)"
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(result.startIndex..<result.endIndex, in: result)
+                let replaced = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "$1")
+                if replaced != result {
+                    changes.append("removed \(flag) mount flag")
+                    result = replaced
+                }
+            }
+        }
+        return result.replacingOccurrences(of: " ,", with: ",")
+            .replacingOccurrences(of: ",,", with: ",")
+    }
+
+    static func sanitizeInitRC(_ text: String, nonFatalCriticalServices: Bool) -> String {
+        var changes: [String] = []
+        var lines: [String] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let textLine = sanitizeMountFlags(String(line), changes: &changes)
+            let trimmed = textLine.trimmingCharacters(in: .whitespaces)
+            if nonFatalCriticalServices, trimmed == "critical" {
+                changes.append("removed critical service flag")
+                continue
+            }
+            lines.append(textLine)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func pruneServices(_ text: String, nonFatalCriticalServices: Bool = false) -> (String, [DisabledService]) {
         let blocked = ["ril", "radio", "modem", "fingerprint", "camera", "drm", "widevine", "qseecom",
                        "trustzone", "thermal", "charger", "sensors", "vibrator", "lights", "wifi",
                        "hostapd", "p2p_supplicant", "bluetooth", "bt", "nfc"]
@@ -362,7 +448,8 @@ public enum BootGlueBuilder {
             }
             output.append(String(line))
         }
-        return (output.joined(separator: "\n"), disabled)
+        return (sanitizeInitRC(output.joined(separator: "\n"),
+                               nonFatalCriticalServices: nonFatalCriticalServices), disabled)
     }
 
     static func propertyOverrides(report: RomReport) -> String {

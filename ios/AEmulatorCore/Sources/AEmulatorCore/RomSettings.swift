@@ -74,6 +74,11 @@ public struct RomSettings: Codable, Equatable, Sendable {
     public var netDebug: Bool
     public var vpn: Bool
 
+    /// Diagnostic profile: keep a crashing core service alive so init and
+    /// logcat can report the real cause instead of rebooting into recovery.
+    /// Optional so settings saved before this field decode unchanged.
+    public var nonFatalCriticalServices: Bool?
+
     /// Optional so older persisted settings decode unchanged.
     public var snapshot: SnapshotSettings?
 
@@ -100,6 +105,7 @@ public struct RomSettings: Codable, Equatable, Sendable {
         netProxy = true
         netDebug = false
         vpn = true
+        nonFatalCriticalServices = true
         keyboard = false
         mouse = false
         trackball = false

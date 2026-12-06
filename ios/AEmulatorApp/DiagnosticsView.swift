@@ -76,11 +76,43 @@ struct DiagnosticsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(report)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+                VStack(alignment: .leading, spacing: 12) {
+                    if let diagnosis = runner.bootDiagnosis {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(diagnosis.title)
+                                .font(.headline)
+                            Text(diagnosis.detail)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if let permission = diagnosis.permissionFailure {
+                                Text("Affected binary: \(permission.path)")
+                                    .font(.caption.monospaced())
+                                Text(permission.fix)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let power = diagnosis.power {
+                                Text("Last init lines")
+                                    .font(.caption.weight(.semibold))
+                                ForEach(power.lastInitLines, id: \.self) { line in
+                                    Text(line).font(.caption2.monospaced())
+                                }
+                            }
+                            HStack {
+                                Button("Reboot into Android") { runner.rebootIntoAndroid() }
+                                Button("Retry with permissive profile") { runner.retryWithPermissiveProfile() }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding()
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    Text(report)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding()
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {

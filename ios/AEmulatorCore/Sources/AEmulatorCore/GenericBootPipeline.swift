@@ -74,6 +74,7 @@ public enum GenericBootPipeline {
         var read: (String) throws -> Data
         var attributes: (String) -> UInt32
         var size: (String) -> Int
+        var isDirectory: (String) -> Bool
     }
 
     public static func prepare(
@@ -108,7 +109,8 @@ public enum GenericBootPipeline {
             let empty = Userland(entries: [], read: { _ in Data() }, directImage: nil,
                                  vendorInit: nil, ramdiskEntries: [], bootCommandLine: "", hardware: hardware)
             let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: empty, assets: assets,
-                                        hardware: hardware, tuning: tuning)
+                                        hardware: hardware, tuning: tuning,
+                                        nonFatalCriticalServices: settings.nonFatalCriticalServices ?? true)
             let data = try makeDataImage(outputDirectory: outputDirectory)
             return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
                                  kernelURL: kernelURL, systemImageURL: nil, initrdURL: initrd,
@@ -133,7 +135,8 @@ public enum GenericBootPipeline {
             systemImage = image
         }
         let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: userland, assets: assets,
-                                    hardware: hardware, tuning: tuning)
+                                    hardware: hardware, tuning: tuning,
+                                    nonFatalCriticalServices: settings.nonFatalCriticalServices ?? true)
         let data = try makeDataImage(outputDirectory: outputDirectory)
         let cmdline = commandLine(for: profile, hardware: hardware, settings: settings)
         return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
@@ -163,27 +166,29 @@ public enum GenericBootPipeline {
 
     private static func zipArchive(_ url: URL) throws -> Archive {
         let zip = try ZipArchive(url: url)
-        let entries = zip.entries.filter { !$0.isDirectory }
+        let entries = zip.entries
         return Archive(
             names: entries.map(\.name),
             read: { name in
                 guard let entry = zip.entry(named: name) else { throw GenericBootError.noUserland("missing \(name)") }
-                return try zip.data(for: entry)
+                return entry.isDirectory ? Data() : try zip.data(for: entry)
             },
             attributes: { name in zip.entry(named: name)?.externalAttributes ?? 0 },
-            size: { name in zip.entry(named: name)?.uncompressedSize ?? 0 }
+            size: { name in zip.entry(named: name)?.uncompressedSize ?? 0 },
+            isDirectory: { name in zip.entry(named: name)?.isDirectory ?? false }
         )
     }
 
     private static func tarArchive(_ url: URL) throws -> Archive {
         let entries = try TarArchive.parse(try Data(contentsOf: url, options: .mappedIfSafe))
         var byName: [String: TarEntry] = [:]
-        for entry in entries where !entry.isDirectory { byName[entry.name] = entry }
+        for entry in entries { byName[entry.name] = entry }
         return Archive(
             names: byName.keys.sorted(),
             read: { name in byName[name]?.data ?? Data() },
             attributes: { name in UInt32(byName[name]?.mode ?? 0) << 16 },
-            size: { name in byName[name]?.size ?? 0 }
+            size: { name in byName[name]?.size ?? 0 },
+            isDirectory: { name in byName[name]?.isDirectory ?? false }
         )
     }
 
@@ -205,10 +210,17 @@ public enum GenericBootPipeline {
             commandLine = boot.commandLine
             hardware = hardwareName(from: commandLine) ?? hardwareName(fromRamdisk: ramdiskEntries)
         }
-        let entries = try systemEntries(names: archive.names, attributes: archive.attributes, size: archive.size)
+        let script = updaterScript(from: archive)
+        let entries = try systemEntries(names: archive.names, attributes: archive.attributes,
+                                        size: archive.size, isDirectory: archive.isDirectory,
+                                        script: script, readArchive: { try? archive.read($0) })
         if !entries.isEmpty {
             return Userland(entries: entries,
-                            read: { entry in try archive.read(nameForSystemEntry(entry, names: archive.names)) },
+                            read: { entry in
+                                if let inline = entry.inlineData { return inline }
+                                if let target = entry.symlinkTarget { return Data(target.utf8) }
+                                return try archive.read(nameForSystemEntry(entry, names: archive.names))
+                            },
                             directImage: nil, vendorInit: vendorInit, vendorUeventd: vendorUeventd,
                             ramdiskEntries: ramdiskEntries,
                             bootCommandLine: commandLine, hardware: hardware)
@@ -242,10 +254,14 @@ public enum GenericBootPipeline {
         if let carved = FirmwareCarver.carve(data: data, baseName: name) {
             if carved.kind == .zip {
                 let archive = try ZipArchive(data: carved.data)
-                let a = Archive(names: archive.entries.filter { !$0.isDirectory }.map(\.name),
-                                read: { n in try archive.data(for: archive.entry(named: n)!) },
+                let a = Archive(names: archive.entries.map(\.name),
+                                read: { n in
+                                    guard let entry = archive.entry(named: n) else { return Data() }
+                                    return entry.isDirectory ? Data() : try archive.data(for: entry)
+                                },
                                 attributes: { n in archive.entry(named: n)?.externalAttributes ?? 0 },
-                                size: { n in archive.entry(named: n)?.uncompressedSize ?? 0 })
+                                size: { n in archive.entry(named: n)?.uncompressedSize ?? 0 },
+                                isDirectory: { n in archive.entry(named: n)?.isDirectory ?? false })
                 return try extractArchive(a, outputDirectory: outputDirectory, report: report)
             }
             let image = outputDirectory.appendingPathComponent("system.img")
@@ -308,40 +324,63 @@ public enum GenericBootPipeline {
 
     // MARK: System tree
 
-    private static func systemEntries(names: [String], attributes: (String) -> UInt32,
-                                      size: (String) -> Int) throws -> [SystemImageEntry] {
+    private static func updaterScript(from archive: Archive) -> String? {
+        let candidates = [
+            "META-INF/com/google/android/updater-script",
+            "meta-inf/com/google/android/updater-script",
+            "updater-script",
+        ]
+        for candidate in candidates {
+            if let data = try? archive.read(candidate), !data.isEmpty {
+                return String(decoding: data, as: UTF8.self)
+            }
+        }
+        return nil
+    }
+
+    static func systemEntries(names: [String], attributes: (String) -> UInt32,
+                              size: (String) -> Int,
+                              isDirectory: (String) -> Bool,
+                              script: String?,
+                              readArchive: @escaping (String) -> Data?) throws -> [SystemImageEntry] {
         var result: [SystemImageEntry] = []
         for raw in names {
             let normalized = ZipArchive.normalize(raw)
             guard let stripped = systemRelativePath(normalized), !stripped.isEmpty else { continue }
             let unix = (attributes(raw) >> 16) & 0xFFFF
-            let isSymlink = (unix & 0xF000) == 0xA000
-            var permissions = unix & 0o7777
-            // Recovery ZIPs record 0644 for system/bin files and rely on
-            // updater-script set_perm calls that the generic boot does not run.
-            if isExecutableSystemPath(stripped) {
-                permissions |= 0o111
-            } else if permissions == 0 {
-                permissions = 0o644
-            }
-            let mode = isSymlink ? (unix | 0o777) : (0x8000 | permissions)
-            result.append(SystemImageEntry(path: stripped, mode: mode, size: size(raw),
-                                           isDirectory: false, isSymlink: isSymlink))
+            let directory = isDirectory(raw) || (unix & 0xF000) == 0x4000 || normalized.hasSuffix("/")
+            let symlink = (unix & 0xF000) == 0xA000
+            let type: UInt32 = directory ? 0o040000 : (symlink ? 0o120000 : 0o100000)
+            let target = symlink ? readArchive(raw).map { String(decoding: $0, as: UTF8.self) } : nil
+            result.append(SystemImageEntry(path: stripped, mode: type | (unix & 0o7777),
+                                           size: directory ? 0 : (target?.utf8.count ?? size(raw)),
+                                           isDirectory: directory, isSymlink: symlink,
+                                           symlinkTarget: target))
+        }
+        // Remove duplicate paths introduced by ./system/... and system/...
+        var byPath: [String: SystemImageEntry] = [:]
+        for entry in result { byPath[entry.path] = entry }
+        result = byPath.values.sorted { $0.path < $1.path }
+
+        func readEntry(_ entry: SystemImageEntry) throws -> Data {
+            if entry.isDirectory { return Data() }
+            if let inline = entry.inlineData { return inline }
+            if let target = entry.symlinkTarget { return Data(target.utf8) }
+            return readArchive(nameForSystemEntry(entry, names: names)) ?? Data()
+        }
+        AndroidFilesystemPolicy.applyDefaults(to: &result, read: readEntry)
+        let applied = EdifyApplier.apply(script: script, entries: &result, archiveNames: names,
+                                         readArchive: readArchive, isDirectory: isDirectory)
+        if applied.scriptFound {
+            result = result.sorted { $0.path < $1.path }
         }
         return result
     }
 
-    private static func isExecutableSystemPath(_ path: String) -> Bool {
-        let parts = path.split(separator: "/")
-        guard let first = parts.first else { return false }
-        if ["bin", "xbin", "sbin", "usr"].contains(String(first)) { return true }
-        if parts.count > 1, parts[0] == "etc", parts[1] == "init.d" { return true }
-        return false
-    }
-
     private static func systemRelativePath(_ name: String) -> String? {
-        for prefix in ["system/", "vendor/", "product/", "system_ext/", "odm/"] {
-            if name.hasPrefix(prefix) { return String(name.dropFirst(prefix.count)) }
+        if name.hasPrefix("system/") { return String(name.dropFirst("system/".count)) }
+        for prefix in ["vendor/", "product/", "system_ext/", "odm/"] {
+            if name.hasPrefix(prefix) { return name }
         }
         return nil
     }
@@ -374,12 +413,24 @@ public enum GenericBootPipeline {
     }
 
     private static func makeInitrd(outputDirectory: URL, userland: Userland, assets: BootRamdiskAssets,
-                                   hardware: String, tuning: BootTuning) throws -> URL {
+                                   hardware: String, tuning: BootTuning,
+                                   nonFatalCriticalServices: Bool) throws -> URL {
         var extra = userland.ramdiskEntries.filter { entry in
             let name = entry.name
             return (name.hasPrefix("init.") && name.hasSuffix(".rc"))
                 || (name.hasPrefix("ueventd.") && name.hasSuffix(".rc"))
         }
+        if nonFatalCriticalServices || extra.contains(where: { String(decoding: $0.data, as: UTF8.self).lowercased().contains("noexec") }) {
+            for index in extra.indices {
+                guard extra[index].name.hasPrefix("init.") else { continue }
+                let text = String(decoding: extra[index].data, as: UTF8.self)
+                let clean = BootGlueBuilder.sanitizeInitRC(text, nonFatalCriticalServices: nonFatalCriticalServices)
+                extra[index] = CpioEntry(name: extra[index].name, mode: extra[index].mode,
+                                         data: Data(clean.utf8))
+            }
+        }
+        let initRC = BootGlueBuilder.sanitizeInitRC(assets.initRC,
+                                                    nonFatalCriticalServices: nonFatalCriticalServices)
         // iOS has no Android pmem/ION framebuffer allocator. Vendor gralloc
         // modules (msm7x30, etc.) fail with "couldn't open pmem" and crash
         // SurfaceFlinger, so always use the generic gralloc.default module.
@@ -396,7 +447,15 @@ public enum GenericBootPipeline {
         if let ueventd = userland.vendorUeventd {
             extra.append(CpioEntry(name: "sbin/ueventd", mode: 0o100750, data: ueventd))
         }
-        let data = GenericBootRamdisk.build(vendorInit: userland.vendorInit, assets: assets, extraEntries: extra)
+        let sanitizedAssets = BootRamdiskAssets(
+            initBinary: assets.initBinary,
+            initRC: initRC,
+            ueventdRC: assets.ueventdRC,
+            defaultProp: assets.defaultProp,
+            goldfishRC: assets.goldfishRC
+        )
+        let data = GenericBootRamdisk.build(vendorInit: userland.vendorInit,
+                                            assets: sanitizedAssets, extraEntries: extra)
         let url = outputDirectory.appendingPathComponent("initramfs.cpio")
         try data.write(to: url)
         return url

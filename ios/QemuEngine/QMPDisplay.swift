@@ -12,6 +12,7 @@ final class QMPDisplay {
     var onFrame: ((CGImage, CGSize) -> Void)?
     var onFrameReport: ((DisplayFrameReport) -> Void)?
     var onDiagnostic: ((String) -> Void)?
+    var onEvent: (([String: Any]) -> Void)?
 
     private let port: UInt16
     private let directory: URL
@@ -263,6 +264,10 @@ final class QMPDisplay {
                   let object = try? JSONSerialization.jsonObject(with: response),
                   let json = object as? [String: Any] else {
                 return nil
+            }
+            if json["event"] != nil {
+                onEvent?(json)
+                continue
             }
             if json["return"] != nil || json["error"] != nil {
                 return json

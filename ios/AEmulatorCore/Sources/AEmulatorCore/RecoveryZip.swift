@@ -57,27 +57,33 @@ public enum RecoveryZip {
 
         let systemEntries = archive.entries.filter { entry in
             let path = ZipArchive.normalize(entry.name)
-            return !entry.isDirectory && path.hasPrefix("system/")
+            return path.hasPrefix("system/")
         }
-        let entries = systemEntries.map { entry -> SystemImageEntry in
-            let path = String(ZipArchive.normalize(entry.name).dropFirst("system/".count))
-            let unix = (entry.externalAttributes >> 16) & 0xFFFF
-            let isSymlink = (unix & 0xF000) == 0xA000
-            return SystemImageEntry(
-                path: path,
-                mode: modeFor(entry, path: path),
-                size: entry.uncompressedSize,
-                isDirectory: false,
-                isSymlink: isSymlink
-            )
-        }
+        let scriptData = archive.entries
+            .first(where: { ZipArchive.normalize($0.name).lowercased() == "meta-inf/com/google/android/updater-script" })
+            .flatMap { try? archive.data(for: $0) }
+        let script = scriptData.map { String(decoding: $0, as: UTF8.self) }
+        let entries = try GenericBootPipeline.systemEntries(
+            names: archive.entries.map(\.name),
+            attributes: { name in archive.entry(named: name)?.externalAttributes ?? 0 },
+            size: { name in archive.entry(named: name)?.uncompressedSize ?? 0 },
+            isDirectory: { name in archive.entry(named: name)?.isDirectory ?? false },
+            script: script,
+            readArchive: { name in
+                guard let entry = archive.entry(named: name), !entry.isDirectory else { return Data() }
+                return try? archive.data(for: entry)
+            }
+        )
         progress?("Converting system/ (\(systemEntries.count) files) to ext4…")
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let systemImageURL = outputDirectory.appendingPathComponent("system.img")
         try SystemImageBuilder.build(
             entries: entries,
             read: { entry in
-                guard let zipEntry = archive.entry(named: "system/" + entry.path) else {
+                if let inline = entry.inlineData { return inline }
+                if let target = entry.symlinkTarget { return Data(target.utf8) }
+                let names = ["system/" + entry.path, entry.path]
+                guard let zipEntry = names.compactMap({ archive.entry(named: $0) }).first else {
                     throw RecoveryZipError.noBootImage
                 }
                 return try archive.data(for: zipEntry)
@@ -111,23 +117,4 @@ public enum RecoveryZip {
         return lhs.name.count < rhs.name.count
     }
 
-    private static func modeFor(_ entry: ZipEntry, path: String) -> UInt32 {
-        let unix = (entry.externalAttributes >> 16) & 0xFFFF
-        let type = unix & 0xF000
-        let permissions = unix & 0x0FFF
-        if type == 0xA000 {
-            return type | (permissions == 0 ? 0o777 : permissions)
-        }
-        let components = path.split(separator: "/").map(String.init)
-        let executable = components.first.map { ["bin", "xbin", "sbin"].contains($0) } ?? false
-            || path.hasSuffix(".sh")
-            || path.contains("etc/init.d/")
-        if executable {
-            return 0x8000 | 0o755
-        }
-        if type == 0x8000, permissions != 0 {
-            return type | permissions
-        }
-        return 0x8000 | 0o644
-    }
 }
