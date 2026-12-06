@@ -244,12 +244,12 @@ final class QemuRunner: ObservableObject {
     private func loadBootAssets() -> BootRamdiskAssets? {
         let boot = Bundle.main.resourceURL?.appendingPathComponent("boot", isDirectory: true)
         guard let boot,
-              let init = Bundle.main.url(forResource: "aemu-init", withExtension: nil),
+              let initURL = Bundle.main.url(forResource: "aemu-init", withExtension: nil),
               let initRC = try? String(contentsOf: boot.appendingPathComponent("init.rc"), encoding: .utf8),
               let ueventdRC = try? String(contentsOf: boot.appendingPathComponent("ueventd.rc"), encoding: .utf8),
               let defaultProp = try? String(contentsOf: boot.appendingPathComponent("default.prop"), encoding: .utf8),
               let goldfishRC = try? String(contentsOf: boot.appendingPathComponent("init.goldfish.rc"), encoding: .utf8),
-              let initBinary = try? Data(contentsOf: init) else {
+              let initBinary = try? Data(contentsOf: initURL) else {
             return nil
         }
         return BootRamdiskAssets(
