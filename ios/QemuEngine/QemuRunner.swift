@@ -452,27 +452,29 @@ final class QemuRunner: ObservableObject {
     }
 
     private func checkDisplayWatchdog() {
-        guard running else { return }
+        guard running, frame == nil else { return }
         let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
-        guard frame == nil else { return }
+        let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
+                                  encoding: .utf8)) ?? ""
+        let lastLine = serial.split(separator: "\n").last.map(String.init) ?? ""
+
+        // TCG on iOS can take several minutes to reach Android's first
+        // framebuffer. Keep waiting while the serial console is moving; an
+        // early "failed" state made a healthy boot look broken.
         if elapsed == 10 {
             displayPhase = .waitingForGraphics
-            displayDetail = "No guest scanout yet (T+10s); QMP is enumerating graphic devices and heads."
-            appendDisplayDiagnostic("watchdog T+10s: no valid frame")
+            displayDetail = "Waiting for the guest to initialize a scanout (T+10s). QMP is enumerating display devices."
+            appendDisplayDiagnostic("watchdog T+10s: no valid frame yet")
         } else if elapsed == 30 {
-            let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
-                                      encoding: .utf8)) ?? ""
-            if serial.contains("Linux version") {
-                displayPhase = .failed
-                displayDetail = "Kernel booted but QEMU exposed no active scanout (failure class A)."
-                appendDisplayDiagnostic("watchdog T+30s: kernel booted, frame still placeholder/blank")
-            } else {
-                displayDetail = "No guest output yet (T+30s); waiting for the kernel/BIOS."
-            }
-        } else if elapsed >= 60, displayPhase != .failed {
+            displayPhase = .waitingForGraphics
+            displayDetail = serial.contains("Linux version")
+                ? "Kernel is running; waiting for the first guest framebuffer (T+30s)."
+                : "Waiting for BIOS/kernel output (T+30s)."
+            appendDisplayDiagnostic("watchdog T+30s: \(lastLine.isEmpty ? "no serial output" : lastLine)")
+        } else if elapsed >= 300, displayPhase != .failed {
             displayPhase = .failed
-            displayDetail = "No valid guest framebuffer after T+60s; capture diagnostics are attached."
-            appendDisplayDiagnostic("watchdog T+60s: no valid frame")
+            displayDetail = "No guest framebuffer after 5 minutes. Open Diagnostics and share serial.log/qemu-stderr.log."
+            appendDisplayDiagnostic("watchdog T+300s: no valid frame")
         }
     }
 

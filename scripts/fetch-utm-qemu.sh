@@ -113,6 +113,16 @@ for name in ordered:
     print(f"  {name}")
 PY
 
+# UTM's vgabios.bin leaves the VGA scanout inactive in this QEMU build: the
+# guest reaches Linux on the serial console while VNC/QMP still see QEMU's
+# "Display output is not active." placeholder. Use the tracked SeaBIOS ROMs.
+for asset in bios.bin vgabios.bin; do
+    if [ -f "$ROOT/third_party/seabios/$asset" ]; then
+        cp "$ROOT/third_party/seabios/$asset" "$DEST/Resources/qemu/$asset"
+    fi
+done
+rm -f "$DEST/Resources/qemu/vgabios-stdvga.bin"
+
 if [ ! -f "$DEST/Resources/vmlinuz" ]; then
     echo "Downloading the probe kernel…"
     curl -L --fail --retry 3 --max-time 300 -o "$DEST/Resources/vmlinuz" "$KERNEL_BASE/vmlinuz-virt"
