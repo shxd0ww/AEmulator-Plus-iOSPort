@@ -47,7 +47,7 @@ def cpio(entries):
         out += data
         out += b"\0" * ((-len(out)) % 4)
         inode += 1
-    out += b"070701" + b"0" * 104 + b"TRAILER!!!\0"
+    out += b"070701" + b"0" * 88 + b"0000000B" + b"0" * 8 + b"TRAILER!!!\0"
     out += b"\0" * ((-len(out)) % 4)
     return bytes(out)
 
