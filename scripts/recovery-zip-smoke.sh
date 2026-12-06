@@ -11,7 +11,7 @@ mkdir -p "$WORK"
 
 WORK_ROOT="$WORK" AEMU_CACHE="$WORK/cache" bash "$ROOT/scripts/imported-display-proof.sh"
 
-FRAME="$(find "$WORK/imported/probe" -name 't030-*.png' | sort | tail -1)"
+FRAME="$(find "$WORK/imported-arm32/probe" -name 't030-*.png' | sort | tail -1)"
 test -s "$FRAME"
 cp "$FRAME" "$WORK/screen.png"
 echo "Recovery ZIP display OK: $(basename "$FRAME")"
