@@ -9,6 +9,11 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
+#include <sys/ptrace.h>
+#include <sys/wait.h>
+#include <asm/ptrace.h>
+#include <dirent.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -118,9 +123,11 @@ static void make_misc_node(const char *name, mode_t mode) {
     }
     unsigned major_no = 0, minor_no = 0;
     if (fscanf(f, "%u:%u", &major_no, &minor_no) == 2) {
-        (void)mknod(dev, S_IFCHR | mode, makedev(major_no, minor_no));
+        int rc = mknod(dev, S_IFCHR | mode, makedev(major_no, minor_no));
+        int err = errno;
         (void)chmod(dev, mode);
-        klog("aemu-init: misc node %s=%u:%u\n", name, major_no, minor_no);
+        klog("aemu-init: misc node %s=%u:%u mknod=%d errno=%d exists=%d\n",
+             name, major_no, minor_no, rc, err, access(dev, F_OK) == 0);
     }
     fclose(f);
 }
@@ -223,7 +230,48 @@ static void mount_persistent(const char *dev, const char *mnt) {
         boot_marker("AEMU: mount %s -> %s failed errno=%d\n", dev, mnt, errno);
 }
 
+static void check_binder(void) {
+    int fd = open("/dev/binder", O_RDWR | O_CLOEXEC);
+    klog("aemu-binder: open fd=%d errno=%d\n", fd, errno);
+    if (fd < 0) return;
+    void *p = mmap(NULL, 128 * 1024, PROT_READ, MAP_PRIVATE, fd, 0);
+    klog("aemu-binder: mmap=%p errno=%d\n", p, errno);
+    int version = 0;
+    int rc = ioctl(fd, _IOWR('b', 9, int), &version);
+    klog("aemu-binder: version ioctl=%d errno=%d version=%d\n", rc, errno, version);
+    close(fd);
+}
+
+static void ensure_binder_nodes(void) {
+    if (access("/dev/ashmem", F_OK) != 0)
+        (void)mknod("/dev/ashmem", S_IFCHR | 0666, makedev(10, 61));
+    (void)chmod("/dev/ashmem", 0666);
+    if (access("/dev/binder", F_OK) != 0)
+        (void)mknod("/dev/binder", S_IFCHR | 0666, makedev(10, 60));
+    if (access("/dev/hwbinder", F_OK) != 0)
+        (void)mknod("/dev/hwbinder", S_IFCHR | 0666, makedev(10, 59));
+    if (access("/dev/vndbinder", F_OK) != 0)
+        (void)mknod("/dev/vndbinder", S_IFCHR | 0666, makedev(10, 58));
+    (void)chmod("/dev/binder", 0666);
+    (void)chmod("/dev/hwbinder", 0666);
+    (void)chmod("/dev/vndbinder", 0666);
+}
+
 static void ensure_dev_aliases(void) {
+    ensure_binder_nodes();
+    if (access("/dev/console", F_OK) != 0)
+        (void)mknod("/dev/console", S_IFCHR | 0600, makedev(5, 1));
+    if (access("/dev/null", F_OK) != 0)
+        (void)mknod("/dev/null", S_IFCHR | 0666, makedev(1, 3));
+    if (access("/dev/urandom", F_OK) != 0)
+        (void)mknod("/dev/urandom", S_IFCHR | 0666, makedev(1, 9));
+    if (access("/dev/random", F_OK) != 0)
+        (void)mknod("/dev/random", S_IFCHR | 0666, makedev(1, 8));
+    if (access("/dev/zero", F_OK) != 0)
+        (void)mknod("/dev/zero", S_IFCHR | 0666, makedev(1, 5));
+    (void)chmod("/dev/urandom", 0666);
+    (void)chmod("/dev/random", 0666);
+    (void)chmod("/dev/zero", 0666);
     mkdir_p("/data", 0755);
     mkdir_p("/cache", 0755);
     mount_persistent("/dev/vdb", "/data");
@@ -320,6 +368,166 @@ static int boot_completed(void) {
     return got > 0 && value[0] == '1';
 }
 
+static void run_sm_probe(void) {
+    static int done;
+    if (done || read_uptime() < 20) return;
+    done = 1;
+    pid_t p = fork();
+    if (p == 0) {
+        int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+        execl("/system/bin/servicemanager", "servicemanager", (char *)NULL);
+        _exit(127);
+    }
+    if (p > 0) {
+        sleep(3);
+        kill(p, SIGKILL);
+        int st = 0;
+        (void)waitpid(p, &st, 0);
+        klog("aemu-smprobe: done status=0x%x\n", st);
+    }
+}
+
+static void run_service_list(void) {
+    static int last;
+    int now = read_uptime();
+    if (now - last < 10) return;
+    last = now;
+    pid_t p = fork();
+    if (p == 0) {
+        int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+        execl("/system/bin/service", "service", "list", (char *)NULL);
+        _exit(127);
+    }
+    if (p > 0) {
+        int st = 0;
+        (void)waitpid(p, &st, 0);
+        klog("aemu-service: list rc=%d\n", WEXITSTATUS(st));
+        p = fork();
+        if (p == 0) {
+            int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+            if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+            execl("/system/bin/service", "service", "check", "SurfaceFlinger", (char *)NULL);
+            _exit(127);
+        }
+        if (p > 0) { (void)waitpid(p, &st, 0); klog("aemu-service: check rc=%d\n", WEXITSTATUS(st)); }
+    }
+}
+
+static void sample_thread_regs(const char *name) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[128], comm[128] = {0};
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) { char *nl = strchr(comm, '\n'); if (nl) *nl = 0; }
+        fclose(f);
+        if (strcmp(comm, name) != 0) continue;
+        char tdir[128];
+        snprintf(tdir, sizeof(tdir), "/proc/%s/task", de->d_name);
+        DIR *td = opendir(tdir);
+        if (!td) continue;
+        struct dirent *te;
+        while ((te = readdir(td)) != NULL) {
+            if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
+            char tcomm[64] = {0};
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { if (fgets(tcomm, sizeof(tcomm), f)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(f); }
+            if (strcmp(tcomm, "SurfaceFlinger") != 0) continue;
+            pid_t tid = (pid_t)atoi(te->d_name);
+            if (ptrace(PTRACE_ATTACH, tid, NULL, NULL) != 0) {
+                klog("aemu-ptrace: attach tid=%d errno=%d\n", tid, errno);
+                continue;
+            }
+            int status = 0;
+            (void)waitpid(tid, &status, __WALL);
+            struct pt_regs regs;
+            memset(&regs, 0, sizeof(regs));
+            if (ptrace(PTRACE_GETREGS, tid, NULL, &regs) == 0) {
+                klog("aemu-ptrace: tid=%d pc=0x%08lx lr=0x%08lx sp=0x%08lx r0=0x%08lx r1=0x%08lx r2=0x%08lx r3=0x%08lx r7=0x%08lx\n",
+                     tid, (unsigned long)regs.ARM_pc, (unsigned long)regs.ARM_lr,
+                     (unsigned long)regs.ARM_sp, (unsigned long)regs.ARM_r0, (unsigned long)regs.ARM_r1,
+                     (unsigned long)regs.ARM_r2, (unsigned long)regs.ARM_r3, (unsigned long)regs.ARM_r7);
+                for (int i = 0; i < 12; i++) {
+                    errno = 0;
+                    long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(regs.ARM_sp + i * 4), NULL);
+                    if (errno == 0) klog("aemu-stackword: tid=%d [sp+%d]=0x%08lx\n", tid, i * 4, (unsigned long)word);
+                }
+            } else {
+                klog("aemu-ptrace: getregs tid=%d errno=%d\n", tid, errno);
+            }
+            (void)ptrace(PTRACE_DETACH, tid, NULL, NULL);
+        }
+        closedir(td);
+    }
+    closedir(dir);
+}
+
+static void log_proc_state(const char *name) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[128], comm[128] = {0};
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) {
+            char *nl = strchr(comm, '\n'); if (nl) *nl = 0;
+        }
+        fclose(f);
+        if (strcmp(comm, name) != 0) continue;
+        char wchan[128] = {0};
+        snprintf(path, sizeof(path), "/proc/%s/wchan", de->d_name);
+        f = fopen(path, "r");
+        if (f) { if (fgets(wchan, sizeof(wchan), f)) { char *nl = strchr(wchan, '\n'); if (nl) *nl = 0; } fclose(f); }
+        klog("aemu-proc: %s pid=%s wchan=%s\n", name, de->d_name, wchan);
+        char tdir[128];
+        snprintf(tdir, sizeof(tdir), "/proc/%s/task", de->d_name);
+        DIR *td = opendir(tdir);
+        if (td) {
+            struct dirent *te;
+            while ((te = readdir(td)) != NULL) {
+                if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
+                char tpath[160], tcomm[64] = {0}, twchan[128] = {0};
+                snprintf(tpath, sizeof(tpath), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
+                FILE *tf = fopen(tpath, "r");
+                if (tf) { if (fgets(tcomm, sizeof(tcomm), tf)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(tf); }
+                snprintf(tpath, sizeof(tpath), "/proc/%s/task/%s/wchan", de->d_name, te->d_name);
+                tf = fopen(tpath, "r");
+                if (tf) { if (fgets(twchan, sizeof(twchan), tf)) { char *nl = strchr(twchan, '\n'); if (nl) *nl = 0; } fclose(tf); }
+                klog("aemu-thread: %s tid=%s comm=%s wchan=%s\n", name, te->d_name, tcomm, twchan);
+            }
+            closedir(td);
+        }
+        snprintf(path, sizeof(path), "/proc/%s/maps", de->d_name);
+        f = fopen(path, "r");
+        if (f) {
+            char line[256];
+            while (fgets(line, sizeof(line), f)) {
+                if (strstr(line, "libEGL") || strstr(line, "libGLES") || strstr(line, "gralloc") || strstr(line, "libbinder") || strstr(line, "libc.so"))
+                    klog("aemu-map: %s", line);
+            }
+            fclose(f);
+        }
+        snprintf(path, sizeof(path), "/proc/%s/stack", de->d_name);
+        f = fopen(path, "r");
+        if (f) {
+            char line[160];
+            while (fgets(line, sizeof(line), f)) klog("aemu-stack: %s", line);
+            fclose(f);
+        }
+    }
+    closedir(dir);
+}
+
 static void heartbeat_loop(void) {
     int logcat_started = 0;
     int dmesg_started = 0;
@@ -327,8 +535,8 @@ static void heartbeat_loop(void) {
     int boot_announced = 0;
     for (;;) {
         ensure_dev_aliases();
-        if (!display_restarted && read_uptime() >= 3 && access("/dev/graphics/fb0", F_OK) == 0) {
-            char *args[] = {"toolbox", "setprop", "aemu.display.ready", "1", NULL};
+        if (!display_restarted && read_uptime() >= 15 && access("/dev/graphics/fb0", F_OK) == 0) {
+            char *args[] = {"toolbox", "setprop", "aemu.display.ready2", "1", NULL};
             spawn_to_console("/system/bin/toolbox", args);
             display_restarted = 1;
             boot_marker("AEMU: requested surfaceflinger start\n");
@@ -338,6 +546,11 @@ static void heartbeat_loop(void) {
             boot_announced = 1;
         }
         raise_printk();
+        log_proc_state("surfaceflinger");
+        sample_thread_regs("system_server");
+        log_proc_state("system_server");
+        run_sm_probe();
+        if (read_uptime() >= 40) run_service_list();
         int zygote = process_zygote();
         int servicemanager = process_named("servicemanager");
         int surfaceflinger = process_named("surfaceflinger");
@@ -350,7 +563,7 @@ static void heartbeat_loop(void) {
             const char *paths[] = {"/system/bin/logcat", "/bin/logcat", "/sbin/logcat"};
             for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
                 if (access(paths[i], X_OK) != 0) continue;
-                char *args[] = {(char *)paths[i], "-v", "brief", NULL};
+                char *args[] = {(char *)paths[i], "-v", "threadtime", NULL};
                 spawn_to_console(paths[i], args);
                 logcat_started = 1;
                 break;
@@ -459,6 +672,7 @@ int main(int argc, char **argv) {
     mkdir_p("/dev/log", 0777);
     (void)chmod("/dev/kmsg", 0666);
     ensure_dev_aliases();
+    check_binder();
     start_log_readers();
     make_misc_node("ashmem", 0666);
     make_misc_node("binder", 0666);
@@ -468,8 +682,9 @@ int main(int argc, char **argv) {
     (void)symlink("/dev/fb0", "/dev/graphics/fb0");
     (void)symlink("/dev/fb0", "/dev/graphics/fb1");
     if (access("/dev/binder", F_OK) != 0) {
-        (void)mknod("/dev/binder", S_IFCHR | 0666, makedev(10, 59));
-        klog("aemu-init: binder fallback 10:59\n");
+        int rc = mknod("/dev/binder", S_IFCHR | 0666, makedev(10, 60));
+        klog("aemu-init: binder fallback 10:60 rc=%d errno=%d exists=%d\n",
+             rc, errno, access("/dev/binder", F_OK) == 0);
     }
 
     if (access("/dev/fb0", F_OK) == 0) {

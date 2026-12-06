@@ -128,7 +128,13 @@ def main() -> int:
                 ppm = work / f"frame-{frame_index}.ppm"
                 frame_index += 1
                 ppm.unlink(missing_ok=True)
-                response = qmp.command("screendump", {"filename": str(ppm)})
+                response = None
+                for head in (0, 1, 2):
+                    response = qmp.command("screendump", {"filename": str(ppm), "device": "video0", "head": head})
+                    if response.get("error") is None and ppm.exists():
+                        break
+                if response is None or response.get("error") is not None:
+                    response = qmp.command("screendump", {"filename": str(ppm)})
                 if response.get("error") is not None:
                     frames.append({"at": round(elapsed, 3), "error": response.get("error")})
                 if response.get("error") is None and ppm.exists():
@@ -144,11 +150,13 @@ def main() -> int:
                         frames.append(entry)
                         if first_frame is None and report["verdict"] == "valid":
                             first_frame = round(elapsed, 3)
+                            phases["first_frame"] = first_frame
                     finally:
                         ppm.unlink(missing_ok=True)
 
-            save_ready = (boot_completed is not None or first_frame is not None
-                          or args.savevm_after in phases)
+            save_ready = (args.savevm_after in phases
+                          or (args.savevm_after == "first_frame" and first_frame is not None)
+                          or (args.savevm_after == "boot_completed" and boot_completed is not None))
             if args.savevm and save_ready:
                 result = qmp.command("human-monitor-command",
                                      {"command-line": "savevm aemu-booted"})

@@ -529,6 +529,7 @@ final class QemuRunner: ObservableObject {
             "-m", ram,
             "-rtc", "clock=host",
             "-nodefaults",
+            "-vga", "none",
             "-display", "none",
             "-vnc", "127.0.0.1:\(vncDisplay)",
             "-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off",

@@ -18,6 +18,12 @@ def patch(relative, old, new):
         return
     text = path.read_text()
     if old in text:
+        if "static struct fb_ops virtio_gpufb_ops = {" in old and "virtio_gpu_fb_write" in text:
+            return
+        if "info->screen_base = obj->vmap" in new and "info->screen_base = obj->vmap" in text:
+            return
+        if ".fb_write = virtio_gpu_fb_write" in new and ".fb_write = virtio_gpu_fb_write" in text:
+            return
         path.write_text(text.replace(old, new, 1))
 
 
@@ -42,4 +48,113 @@ patch(
 \tinfo->fix.smem_len = info->screen_size;
 \tdrm_fb_helper_fill_fix(info, fb->pitches[0], fb->format->depth);
 """,
+)
+
+
+# fb_sys_write() writes through screen_base, while the generic fbdev dirty
+# path copies from screen_buffer. Point both at the shadow so pwrite() and
+# mmap() updates reach the real virtio-gpu resource.
+patch(
+    "drivers/gpu/drm/drm_fb_helper.c",
+    "\t\tfbi->screen_buffer = shadow;\n",
+    "\t\tfbi->screen_buffer = shadow;\n\t\tfbi->screen_base = (char __iomem *)shadow;\n",
+)
+
+
+# The old virtio-gpu fbdev only flushes on fillrect/imageblit. Android gralloc
+# writes through /dev/fb0 and then flips; flush the full scanout on write and
+# pan so those frames reach the host.
+patch(
+    "drivers/gpu/drm/virtio/virtgpu_fb.c",
+    "static struct fb_ops virtio_gpufb_ops = {\n",
+    """static ssize_t virtio_gpu_fb_write(struct fb_info *info, const char __user *buf,
+                                  size_t count, loff_t *ppos)
+{
+    struct virtio_gpu_fbdev *vfbdev = info->par;
+    ssize_t ret = fb_sys_write(info, buf, count, ppos);
+    if (ret > 0) {
+        virtio_gpu_dirty_update(&vfbdev->vgfb, false, 0, 0,
+                                info->var.xres, info->var.yres);
+    }
+    return ret;
+}
+
+static int virtio_gpu_fb_pan_display(struct fb_var_screeninfo *var,
+                                     struct fb_info *info)
+{
+    struct virtio_gpu_fbdev *vfbdev = info->par;
+    int ret = drm_fb_helper_pan_display(var, info);
+    if (!ret) {
+        virtio_gpu_dirty_update(&vfbdev->vgfb, true, 0, 0,
+                                info->var.xres, info->var.yres);
+        schedule_delayed_work(&vfbdev->work, VIRTIO_GPU_FBCON_POLL_PERIOD);
+    }
+    return ret;
+}
+
+static struct fb_ops virtio_gpufb_ops = {
+""",
+)
+patch(
+    "drivers/gpu/drm/virtio/virtgpu_fb.c",
+    "\t.fb_imageblit = virtio_gpu_3d_imageblit,\n",
+    "\t.fb_imageblit = virtio_gpu_3d_imageblit,\n\t.fb_write = virtio_gpu_fb_write,\n\t.fb_pan_display = virtio_gpu_fb_pan_display,\n",
+)
+patch(
+    "drivers/gpu/drm/virtio/virtgpu_fb.c",
+    "\tinfo->screen_buffer = obj->vmap;\n",
+    "\tinfo->screen_buffer = obj->vmap;\n\tinfo->screen_base = obj->vmap;\n",
+)
+
+# The 4.19 virtio-gpu driver returns -ENODEV from gem_prime_mmap, so old
+# gralloc's mmap(fb0) fails. Map the object's backing pages directly.
+patch(
+    "drivers/gpu/drm/virtio/virtgpu_prime.c",
+    """int virtgpu_gem_prime_mmap(struct drm_gem_object *obj,
+\t\t       struct vm_area_struct *area)
+{
+\treturn -ENODEV;
+}""",
+    """int virtgpu_gem_prime_mmap(struct drm_gem_object *obj,
+\t\t       struct vm_area_struct *vma)
+{
+\tstruct virtio_gpu_object *bo = gem_to_virtio_gpu_obj(obj);
+\tstruct scatterlist *sg;
+\tunsigned long offset, addr, size;
+\tint i;
+
+\tif (!bo->pages)
+\t\treturn -ENODEV;
+
+\toffset = vma->vm_pgoff << PAGE_SHIFT;
+\tsize = vma->vm_end - vma->vm_start;
+\tif (offset + size > obj->size)
+\t\treturn -EINVAL;
+
+\taddr = vma->vm_start;
+\tfor_each_sg(bo->pages->sgl, sg, bo->pages->nents, i) {
+\t\tunsigned long len = sg->length;
+\t\tunsigned long pfn;
+
+\t\tif (offset >= len) {
+\t\t\toffset -= len;
+\t\t\tcontinue;
+\t\t}
+
+\t\tlen -= offset;
+\t\tif (len > size)
+\t\t\tlen = size;
+\t\tpfn = page_to_pfn(sg_page(sg)) + (offset >> PAGE_SHIFT);
+\t\tif (remap_pfn_range(vma, addr, pfn, len, vma->vm_page_prot))
+\t\t\treturn -EAGAIN;
+
+\t\taddr += len;
+\t\tsize -= len;
+\t\toffset = 0;
+\t\tif (!size)
+\t\t\tbreak;
+\t}
+
+\treturn size ? -EINVAL : 0;
+}""",
 )

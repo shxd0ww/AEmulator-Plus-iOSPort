@@ -317,8 +317,12 @@ public enum GenericBootPipeline {
             let unix = (attributes(raw) >> 16) & 0xFFFF
             let isSymlink = (unix & 0xF000) == 0xA000
             var permissions = unix & 0o7777
-            if permissions == 0 {
-                permissions = isExecutableSystemPath(stripped) ? 0o755 : 0o644
+            // Recovery ZIPs record 0644 for system/bin files and rely on
+            // updater-script set_perm calls that the generic boot does not run.
+            if isExecutableSystemPath(stripped) {
+                permissions |= 0o111
+            } else if permissions == 0 {
+                permissions = 0o644
             }
             let mode = isSymlink ? (unix | 0o777) : (0x8000 | permissions)
             result.append(SystemImageEntry(path: stripped, mode: mode, size: size(raw),

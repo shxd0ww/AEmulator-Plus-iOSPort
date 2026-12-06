@@ -49,6 +49,7 @@ else
     rm -f "$DATA_IMAGE"
     CMDLINE="console=tty0 console=ttyAMA0 earlycon=pl011,0x9000000 ignore_loglevel loglevel=8 printk.devkmsg=on root=/dev/vda rw init=/init androidboot.hardware=ranchu"
 fi
+CMDLINE="$CMDLINE user_debug=31"
 test -n "$SYSTEM_IMAGE" && test -s "$SYSTEM_IMAGE"
 test -n "$INITRAMFS" && test -s "$INITRAMFS"
 test -n "$DATA_IMAGE"
@@ -64,8 +65,8 @@ qemu-img info "$SNAP" | tee "$WORK/qcow2-info.txt"
 COMMON=(
     qemu-system-aarch64
     -machine virt,highmem=off -cpu cortex-a15
-    -accel tcg,thread=multi,tb-size=128 -smp 2 -m 1024
-    -rtc clock=host -nodefaults -display none -vnc 127.0.0.1:1 -monitor none -no-reboot
+    -accel tcg,thread=multi,tb-size=128 -smp 1 -m 1024
+    -rtc clock=host -nodefaults -vga none -display none -vnc 127.0.0.1:1 -monitor none -no-reboot
     -device virtio-gpu-pci,id=video0 -device qemu-xhci -device usb-tablet
     -drive "file=$SYSTEM_IMAGE,if=none,id=system,format=raw,readonly=on"
     -device virtio-blk-pci,drive=system
@@ -77,7 +78,7 @@ COMMON=(
 rm -rf "$WORK/first" "$WORK/resume"
 mkdir -p "$WORK/first" "$WORK/resume"
 SAVE_AFTER="launcher"
-if [ "$FIXTURE" = "synthetic-cwm" ]; then SAVE_AFTER="init"; fi
+if [ "$FIXTURE" = "synthetic-cwm" ]; then SAVE_AFTER="first_frame"; fi
 python3 "$ROOT/scripts/fastboot_probe.py" \
     --work "$WORK/first" --qmp-port 4791 --serial "$WORK/first/serial.log" \
     --timeout "${AEMU_BENCH_TIMEOUT:-120}" --savevm --savevm-after "$SAVE_AFTER" -- "${COMMON[@]}"
@@ -111,6 +112,10 @@ summary = {
 print(json.dumps(summary, indent=2))
 if not first["snapshot_saved"] or resume["error"] is not None:
     raise SystemExit("benchmark did not save and resume a snapshot")
+if first["first_valid_frame_seconds"] is None:
+    raise SystemExit("benchmark saw no valid guest frame before snapshot")
+if resume["first_valid_frame_seconds"] is None:
+    raise SystemExit("snapshot resume produced no valid guest frame")
 PY
 
 test -s "$WORK/summary.json"

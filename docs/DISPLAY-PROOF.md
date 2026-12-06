@@ -40,11 +40,17 @@ literal QEMU framebuffer captures. The PNG and SHA-256 for every file are in
 | Alpine aarch64 UEFI + ramfb + ISO | **valid**, 800×600, guest login | `valid-aarch64-uefi-ramfb-login-800x600.png` |
 | Android-x86 4.4-r5 ISO, VGA | **valid**, 800×600, Android setup wizard | `android-x86-4.4-r5-setup-800x600.png` |
 | Imported CWM/TWRP ZIP through `RecoveryZip.prepare` | **valid**, 640×480 | `valid-imported-recovery-zip-640x480.png`; `imported-recovery-provenance.json` |
+| ARM32 virtio-gpu fixture after fbdev write/pan flush | **valid**, 1280×800, first frame ≈2.3 s | `scripts/fastboot-ci.sh` summary |
 | 20 fresh aarch64 cold boots | **20/20 valid** | `cold-boots-20x-summary.json` |
 
 The Android capture is the **setup wizard** ("Welcome", language list,
 "Emergency call"), not a home screen. It proves the display path reaches a real
 Android UI. It does **not** prove a phone-brand ROM reaches its own home screen.
+
+The virtio-gpu fbdev path needed a kernel flush: it previously updated the
+host only on fillrect/imageblit, so direct `/dev/fb0` writes and Android
+gralloc frames stayed black. `scripts/patch-arm32-fbdev.py` now gives
+`fb_write` and `fb_pan_display` full-scanout dirty callbacks.
 
 ## Acceptance status
 

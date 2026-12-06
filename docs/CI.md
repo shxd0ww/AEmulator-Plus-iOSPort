@@ -86,6 +86,12 @@ uploaded as `fast-profile-snapshot`.
 Without a real ROM the job uses the repository's synthetic CWM fixture. That
 fixture proves the QEMU arguments, ext2 `/data`, initramfs, frame capture and
 snapshot path. It is not evidence that a phone-brand ROM reached its launcher.
+The kernel fbdev patches also route `fb_write()` and `FBIOPAN_DISPLAY` through
+the virtio-gpu dirty callback; without that the host frame stayed black even
+though `/dev/fb0` accepted writes. The synthetic fixture now reaches its first
+valid 1280x800 frame in about 2.3 s and resumes from the snapshot in about
+0.25 s. The job fails if either the cold boot or the resume produces no valid
+frame.
 Set the repository variable `CM7_ROM_URL` to a CWM/TWRP ZIP to benchmark a
 real ROM instead. Only a captured launcher frame together with
 `sys.boot_completed=1` is treated as a home-screen result.

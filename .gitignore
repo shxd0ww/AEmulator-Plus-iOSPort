@@ -34,3 +34,7 @@ framebuffer.png
 
 # Local build artifacts
 artifacts/
+
+# Python bytecode
+__pycache__/
+*.pyc

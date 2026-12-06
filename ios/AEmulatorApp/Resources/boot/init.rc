@@ -23,7 +23,7 @@ on boot
     class_start core
     class_start default
 
-on property:aemu.display.ready=1
+on property:aemu.display.ready2=1
     start surfaceflinger
     start zygote
     start bootanim
@@ -34,7 +34,6 @@ service ueventd /sbin/ueventd
 service servicemanager /system/bin/servicemanager
     user system
     critical
-    onrestart restart zygote
 
 service vold /system/bin/vold
     socket vold stream 0660 root mount
