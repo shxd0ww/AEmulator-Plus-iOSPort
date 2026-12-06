@@ -4,8 +4,9 @@ name: iOS build
 #   1. build-unsigned-ipa  - always runs. Builds the app and packages an
 #      UNSIGNED .ipa. AltStore / SideStore / Sideloadly sign it on install,
 #      so no Apple Developer account is needed for this job.
-#   2. build-signed-ipa    - manual only, gated on the repository variable
-#      SIGN_IOS=true, and needs the signing secrets listed in docs/CI.md.
+#   2. build-signed-ipa    - manual only, gated on the SIGN_IOS repository
+#      variable or the sign=true dispatch input, and needs the signing
+#      secrets listed in docs/CI.md.
 #
 # The core Swift package is tested on Linux (free, reliable). The iOS app is
 # built on a macOS runner. If macOS jobs are cancelled instantly, the account
@@ -46,6 +47,11 @@ on:
       - "docs/CI.md"
       - ".github/workflows/ios-build.yml"
   workflow_dispatch:
+    inputs:
+      sign:
+        description: "Build the signed IPA (requires the signing secrets in docs/CI.md)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -306,7 +312,7 @@ jobs:
   build-signed-ipa:
     name: Build signed IPA (manual, needs secrets)
     needs: arm32-virt-kernel
-    if: github.event_name == 'workflow_dispatch' && vars.SIGN_IOS == 'true'
+    if: github.event_name == 'workflow_dispatch' && (vars.SIGN_IOS == 'true' || inputs.sign)
     runs-on: ${{ vars.MACOS_RUNNER_LABEL || 'macos-latest' }}
     timeout-minutes: 45
     steps:

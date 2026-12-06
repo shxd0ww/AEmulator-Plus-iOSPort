@@ -52,7 +52,8 @@ base64 -w0 certificate.p12                  # Linux, copy the output
 base64 -i profile.mobileprovision | pbcopy  # macOS
 ```
 
-Then run the workflow from the **Actions** tab → **iOS build** → **Run workflow**.
+Then run the workflow from the **Actions** tab → **iOS build** → **Run workflow**
+and set `sign` to `true` (or set the `SIGN_IOS` repository variable to `true`).
 The signed `.ipa` appears as the `AEmulator-signed-ipa` artifact.
 
 ## 3. macOS runner troubleshooting
