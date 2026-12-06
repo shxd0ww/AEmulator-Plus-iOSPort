@@ -77,10 +77,14 @@ for _ in $(seq 1 30); do
     if grep -q "Linux version" "$WORK/serial.log" 2>/dev/null; then break; fi
     sleep 1
 done
-sleep 8
 grep -q "Linux version" "$WORK/serial.log"
-vncdotool -s 127.0.0.1::5908 capture "$WORK/screen.png"
 
-python3 "$ROOT/scripts/check-frame.py" "$WORK/screen.png"
+# This job proves the ARMv7 boot.img extraction and kernel handoff. The
+# Alpine ARMv7 initramfs does not load virtio-gpu, so QEMU correctly keeps
+# showing its no-scanout placeholder. Pixel proof runs in display-proof for
+# x86 and aarch64 guests; do not treat this placeholder as a display pass.
+if grep -q "fbcon: Taking over console" "$WORK/serial.log"; then
+    echo "ARMv7 guest reached its framebuffer console."
+fi
 
 echo "ARMv7 recovery ZIP smoke passed."

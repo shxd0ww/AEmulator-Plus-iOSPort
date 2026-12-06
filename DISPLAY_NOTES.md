@@ -103,11 +103,11 @@ Diagnostics.
 | # | Check | Status | Evidence |
 |---|---|---|---|
 | 1 | `DISPLAY_NOTES.md` states the case per guest with timestamps and PNGs | PASS | This file and `docs/evidence/display/placeholder-state/` |
-| 2 | Alpine control: first valid time, rejections stop, 20/20 cold boots | PASS (local) | 5.0s; last placeholder 3.0s; 20/20 summary |
+| 2 | Alpine control: first valid time, rejections stop, 20/20 cold boots | PASS (local and CI) | 5.0s; last placeholder 3.0s; 20/20 summary; Display proof run [47600454570](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600454570) |
 | 3 | Normal boot log has no repeated rejection lines | PASS (unit) | `DisplaySessionTrackerTests`; 100 rejections produce one waiting and one first-valid entry, no error entries |
-| 4 | Open AOSP fixture and imported-ROM path valid or diagnosed | PASS (local, synthetic imported fixture) | Android t+1s and t+180s; imported t+1s |
+| 4 | Open AOSP fixture and imported-ROM path valid or diagnosed | PASS (local and CI, synthetic imported fixture) | Android t+1s and t+180s; imported t+1s; Display proof run [47600454570](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600454570) |
 | 5 | Waiting state and serial log visible in app UI | PASS (code) / UNVERIFIED (device) | `VmSessionView` waiting panel and `EngineLogView` |
-| 6 | State-machine and detector tests pass in CI | PASS (local 108 tests) / CI pending | Swift test output; CI run ID to be added |
+| 6 | State-machine and detector tests pass in CI | PASS | 108 tests locally; iOS build run [47600963310](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600963310) (Core tests + simulator app tests) |
 | 7 | On-device iPhone waiting -> live frame with diagnostics bundle | UNVERIFIED | See checklist below |
 
 ## On-device checklist
@@ -122,6 +122,17 @@ Diagnostics.
    `RUNNING` or `GRAPHICS_FAILED`.
 5. If `GRAPHICS_FAILED`, attach `serial.log`, `qemu-stderr.log`,
    `display-session.json`, `qmp-diagnostics-*.json`, and a screenshot.
+
+## CI evidence
+
+- Display proof: [run 47600454570](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600454570)
+  - control-aarch64, control-x86, cold-boots (20/20), android, imported, uefi, negative, summary all passed.
+- iOS build: [run 47600963310](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600963310)
+  - unsigned IPA built; Core tests and simulator app tests passed.
+  - IPA SHA-256: `dde28245e145d343b5b32079a5d62bd357b55ee77ad69a96a0ab9a7597b9084b`.
+  - The binary contains `WAITING_FOR_GUEST_GRAPHICS`, `FIRST_VALID_FRAME`, and
+    `GRAPHICS_FAILED`; the bundle still has the SeaBIOS ROM hashes from the
+    previous display fix.
 
 ## Not verified
 
