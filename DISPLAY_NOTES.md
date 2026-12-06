@@ -125,6 +125,13 @@ Diagnostics.
 
 ## CI evidence
 
+Final branch head `45212f9`:
+- iOS build: [run 47601803007](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47601803007) passed.
+- Display proof: [run 47601803010](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47601803010) passed.
+- QEMU probe: [run 47601799117](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47601799117) passed.
+
+The state-machine code was introduced in `1a0198d` and compiled in `e155d89`:
+
 - Display proof: [run 47600454570](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600454570)
   - control-aarch64, control-x86, cold-boots (20/20), android, imported, uefi, negative, summary all passed.
 - iOS build: [run 47600963310](https://github.com/shxd0ww/AEmulator-Plus-iOSPort/actions/runs/47600963310)
