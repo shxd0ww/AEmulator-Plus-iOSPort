@@ -93,7 +93,7 @@ jobs:
       - name: Install ARM cross compiler and cpio
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-linux-gnueabihf cpio gzip curl
+          sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross cpio gzip curl
       - name: Build kernel and Alpine probe
         run: ./scripts/build-arm32-virt-kernel.sh
       - name: Upload ARM32 boot bundle
