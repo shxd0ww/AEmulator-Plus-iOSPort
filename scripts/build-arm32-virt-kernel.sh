@@ -4,21 +4,26 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SOURCE="${ARM32_KERNEL_SOURCE:-$ROOT/build/linux-arm32-5.10}"
+SOURCE="${ARM32_KERNEL_SOURCE:-$ROOT/build/linux-arm32-4.19}"
 RESOURCES="$ROOT/ios/QemuProbe/Resources"
 CROSS="${CROSS_COMPILE:-arm-linux-gnueabihf-}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 2)}"
 
 if [ ! -d "$SOURCE/.git" ]; then
     mkdir -p "$(dirname "$SOURCE")"
-    git clone --depth 1 -b android12-5.10-lts \
-        https://android.googlesource.com/kernel/common "$SOURCE"
+    git clone --depth 1 -b linux-4.19.y \
+        https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git "$SOURCE"
 fi
 
 mkdir -p "$RESOURCES"
 cd "$SOURCE"
 make ARCH=arm CROSS_COMPILE="$CROSS" multi_v7_defconfig
-./scripts/kconfig/merge_config.sh -m .config "$ROOT/compat/kernel-configs/arm32-5.10.config"
+# 32-bit Android userland expects the 32-bit binder ABI; the upstream tree
+# only defines it when the build system passes it explicitly.
+if [ -f drivers/android/Makefile ] && ! grep -q BINDER_IPC_32BIT drivers/android/Makefile; then
+    printf 'ifeq ($(CONFIG_64BIT),)\nccflags-y += -DBINDER_IPC_32BIT\nendif\n' >> drivers/android/Makefile
+fi
+./scripts/kconfig/merge_config.sh -m .config "$ROOT/compat/kernel-configs/arm32-4.19.config"
 ./scripts/config --disable HIGHMEM
 make ARCH=arm CROSS_COMPILE="$CROSS" olddefconfig
 make ARCH=arm CROSS_COMPILE="$CROSS" -j"$JOBS" zImage

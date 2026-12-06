@@ -25,7 +25,8 @@ public struct BootRamdiskAssets: Sendable {
 }
 
 public enum GenericBootRamdisk {
-    public static func build(vendorInit: Data, assets: BootRamdiskAssets) -> Data {
+    public static func build(vendorInit: Data?, assets: BootRamdiskAssets,
+                             extraEntries: [CpioEntry] = []) -> Data {
         var entries: [CpioEntry] = [
             CpioEntry(name: ".", mode: 0o040755, data: Data()),
             CpioEntry(name: "dev", mode: 0o040755, data: Data()),
@@ -37,13 +38,22 @@ public enum GenericBootRamdisk {
             CpioEntry(name: "sbin", mode: 0o040755, data: Data()),
             CpioEntry(name: "mnt", mode: 0o040755, data: Data()),
             CpioEntry(name: "init", mode: 0o100755, data: assets.initBinary),
-            CpioEntry(name: "init-android", mode: 0o100750, data: vendorInit),
-            CpioEntry(name: "sbin/ueventd", mode: 0o120777, data: Data("/init-android".utf8)),
+            CpioEntry(name: "sbin/ueventd", mode: 0o120777, data: Data((vendorInit == nil ? "/init" : "/init-android").utf8)),
             CpioEntry(name: "init.rc", mode: 0o100644, data: Data(assets.initRC.utf8)),
             CpioEntry(name: "ueventd.rc", mode: 0o100644, data: Data(assets.ueventdRC.utf8)),
             CpioEntry(name: "default.prop", mode: 0o100644, data: Data(assets.defaultProp.utf8)),
             CpioEntry(name: "init.goldfish.rc", mode: 0o100644, data: Data(assets.goldfishRC.utf8)),
         ]
+        if let vendorInit {
+            entries.append(CpioEntry(name: "init-android", mode: 0o100750, data: vendorInit))
+        }
+        for entry in extraEntries where entry.name != "init" && entry.name != "init.rc" {
+            if let index = entries.firstIndex(where: { $0.name == entry.name }) {
+                entries[index] = entry
+            } else {
+                entries.append(entry)
+            }
+        }
         entries.sort { $0.name < $1.name }
         return CpioArchive.write(entries)
     }

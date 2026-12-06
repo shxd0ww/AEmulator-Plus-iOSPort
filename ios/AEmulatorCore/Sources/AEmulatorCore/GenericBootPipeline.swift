@@ -1,0 +1,421 @@
+import Foundation
+
+/// A ROM after the generic importer has converted its userland to a raw disk
+/// image and assembled a replacement initramfs. Nothing here executes the
+/// ROM's vendor kernel; it is only parsed for architecture and hardware names.
+public struct PreparedGuest: Sendable {
+    public var format: FirmwareFormat
+    public var report: RomReport
+    public var profile: HardwareProfile
+    public var kernel: KernelSelection
+    public var kernelURL: URL?
+    public var systemImageURL: URL?
+    public var initrdURL: URL
+    public var dataImageURL: URL
+    public var cmdline: String
+    public var hardware: String
+    public var notes: [String]
+    public var isDirectISO: Bool
+    public var settings: RomSettings
+
+    public init(format: FirmwareFormat, report: RomReport, profile: HardwareProfile,
+                kernel: KernelSelection, kernelURL: URL?, systemImageURL: URL?,
+                initrdURL: URL, dataImageURL: URL, cmdline: String, hardware: String,
+                notes: [String], isDirectISO: Bool, settings: RomSettings) {
+        self.format = format
+        self.report = report
+        self.profile = profile
+        self.kernel = kernel
+        self.kernelURL = kernelURL
+        self.systemImageURL = systemImageURL
+        self.initrdURL = initrdURL
+        self.dataImageURL = dataImageURL
+        self.cmdline = cmdline
+        self.hardware = hardware
+        self.notes = notes
+        self.isDirectISO = isDirectISO
+        self.settings = settings
+    }
+}
+
+public enum GenericBootError: Error, LocalizedError {
+    case unsupported(String)
+    case noUserland(String)
+    case missingKernel(String)
+    case conversion(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupported(let reason): return "ROM unsupported: \(reason)"
+        case .noUserland(let reason): return "ROM unsupported: no system userland found (\(reason))."
+        case .missingKernel(let family): return "Kernel \(family) is not bundled in this build."
+        case .conversion(let reason): return "ROM conversion failed: \(reason)"
+        }
+    }
+}
+
+/// One generic pipeline for every firmware container. Containers are reduced
+/// to either a direct bootable ISO, a raw system image, or a system tree that
+/// is packed into an ext2 image. Vendor kernels are never passed to QEMU.
+public enum GenericBootPipeline {
+    private struct Userland {
+        var entries: [SystemImageEntry]
+        var read: (SystemImageEntry) throws -> Data
+        var directImage: URL?
+        var vendorInit: Data?
+        var ramdiskEntries: [CpioEntry]
+        var bootCommandLine: String
+        var hardware: String?
+    }
+
+    private struct Archive {
+        var names: [String]
+        var read: (String) throws -> Data
+        var attributes: (String) -> UInt32
+        var size: (String) -> Int
+    }
+
+    public static func prepare(
+        romURL: URL,
+        outputDirectory: URL,
+        kernelURL: URL?,
+        assets: BootRamdiskAssets,
+        settings: RomSettings = RomSettings()
+    ) throws -> PreparedGuest {
+        let fm = FileManager.default
+        try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let report = try RomInspector.inspect(url: romURL)
+        let profile = HardwareProfileStore.select(for: report)
+        let kernel = KernelMatrix.select(for: report)
+        var notes = report.findings
+        if let kernelURL {
+            notes.append("Bundled replacement kernel: \(kernelURL.lastPathComponent) (\(kernel.family)).")
+        } else if !kernel.isAvailable {
+            notes.append("Kernel family \(kernel.family) is \(kernel.status); this build has no matching bundled kernel.")
+        }
+        let hardware = detectHardware(report: report, romURL: romURL)
+
+        if report.format == .androidX86ISO {
+            let empty = Userland(entries: [], read: { _ in Data() }, directImage: nil,
+                                 vendorInit: nil, ramdiskEntries: [], bootCommandLine: "", hardware: hardware)
+            let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: empty, assets: assets, hardware: hardware)
+            let data = try makeDataImage(outputDirectory: outputDirectory)
+            return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
+                                 kernelURL: kernelURL, systemImageURL: nil, initrdURL: initrd,
+                                 dataImageURL: data, cmdline: x86CommandLine(hardware: hardware),
+                                 hardware: hardware, notes: notes, isDirectISO: true, settings: settings)
+        }
+
+        let userland = try extractUserland(romURL: romURL, report: report, outputDirectory: outputDirectory)
+        let systemImage: URL
+        if let direct = userland.directImage {
+            systemImage = direct
+        } else {
+            guard !userland.entries.isEmpty else { throw GenericBootError.noUserland(report.format.displayName) }
+            let image = outputDirectory.appendingPathComponent("system.img")
+            do {
+                try SystemImageBuilder.build(entries: userland.entries, read: userland.read, to: image)
+            } catch {
+                throw GenericBootError.conversion(error.localizedDescription)
+            }
+            notes.append("Packed \(userland.entries.count) userland files into \(image.lastPathComponent).")
+            systemImage = image
+        }
+        let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: userland, assets: assets, hardware: hardware)
+        let data = try makeDataImage(outputDirectory: outputDirectory)
+        let cmdline = commandLine(for: profile, hardware: hardware, settings: settings)
+        return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
+                             kernelURL: kernelURL, systemImageURL: systemImage, initrdURL: initrd,
+                             dataImageURL: data, cmdline: cmdline, hardware: hardware,
+                             notes: notes, isDirectISO: false, settings: settings)
+    }
+
+    // MARK: Container extraction
+
+    private static func extractUserland(romURL: URL, report: RomReport, outputDirectory: URL) throws -> Userland {
+        switch report.format {
+        case .recoveryZip:
+            return try extractArchive(try zipArchive(romURL), outputDirectory: outputDirectory, report: report)
+        case .odinTar, .googleFactoryTgz:
+            return try extractArchive(try tarArchive(romURL), outputDirectory: outputDirectory, report: report)
+        case .systemImage, .sparseImage, .rawNand, .edlImage, .motorolaSbf, .htcNbh,
+             .htcRuuexe, .spreadtrumPac, .otaNewDatBr:
+            return try extractImageContainer(romURL: romURL, report: report, outputDirectory: outputDirectory)
+        case .androidX86ISO:
+            return Userland(entries: [], read: { _ in Data() }, directImage: nil, vendorInit: nil,
+                            ramdiskEntries: [], bootCommandLine: "", hardware: nil)
+        case .unknown:
+            throw GenericBootError.unsupported("the file type was not recognised")
+        }
+    }
+
+    private static func zipArchive(_ url: URL) throws -> Archive {
+        let zip = try ZipArchive(url: url)
+        let entries = zip.entries.filter { !$0.isDirectory }
+        return Archive(
+            names: entries.map(\.name),
+            read: { name in
+                guard let entry = zip.entry(named: name) else { throw GenericBootError.noUserland("missing \(name)") }
+                return try zip.data(for: entry)
+            },
+            attributes: { name in zip.entry(named: name)?.externalAttributes ?? 0 },
+            size: { name in zip.entry(named: name)?.uncompressedSize ?? 0 }
+        )
+    }
+
+    private static func tarArchive(_ url: URL) throws -> Archive {
+        let entries = try TarArchive.parse(try Data(contentsOf: url, options: .mappedIfSafe))
+        var byName: [String: TarEntry] = [:]
+        for entry in entries where !entry.isDirectory { byName[entry.name] = entry }
+        return Archive(
+            names: byName.keys.sorted(),
+            read: { name in byName[name]?.data ?? Data() },
+            attributes: { name in UInt32(byName[name]?.mode ?? 0) << 16 },
+            size: { name in byName[name]?.size ?? 0 }
+        )
+    }
+
+    private static func extractArchive(_ archive: Archive, outputDirectory: URL, report: RomReport) throws -> Userland {
+        let bootName = archive.names
+            .filter { ["boot.img", "recovery.img", "boot_signed.img"].contains(($0 as NSString).lastPathComponent.lowercased()) }
+            .sorted { $0.count < $1.count }.first
+        var vendorInit: Data?
+        var ramdiskEntries: [CpioEntry] = []
+        var commandLine = ""
+        var hardware: String?
+        if let bootName, let data = try? archive.read(bootName), let boot = try? AndroidBootImageParser.parse(data) {
+            vendorInit = try? GenericBootRamdisk.vendorInit(inRamdisk: boot.ramdisk)
+            ramdiskEntries = (try? CpioArchive.parse(boot.ramdisk)) ?? []
+            commandLine = boot.commandLine
+            hardware = hardwareName(from: commandLine) ?? hardwareName(fromRamdisk: ramdiskEntries)
+        }
+        let entries = try systemEntries(names: archive.names, attributes: archive.attributes, size: archive.size)
+        if !entries.isEmpty {
+            return Userland(entries: entries,
+                            read: { entry in try archive.read(nameForSystemEntry(entry, names: archive.names)) },
+                            directImage: nil, vendorInit: vendorInit, ramdiskEntries: ramdiskEntries,
+                            bootCommandLine: commandLine, hardware: hardware)
+        }
+        if let imageName = archive.names.first(where: { isSystemImageName($0) }),
+           let data = try? archive.read(imageName) {
+            let image = outputDirectory.appendingPathComponent("system.img")
+            try writeImage(data, to: image, baseName: imageName)
+            return Userland(entries: [], read: { _ in Data() }, directImage: image,
+                            vendorInit: vendorInit, ramdiskEntries: ramdiskEntries,
+                            bootCommandLine: commandLine, hardware: hardware)
+        }
+        throw GenericBootError.noUserland(report.format.displayName)
+    }
+
+    private static func extractImageContainer(romURL: URL, report: RomReport, outputDirectory: URL) throws -> Userland {
+        let data = try Data(contentsOf: romURL, options: .mappedIfSafe)
+        let name = romURL.lastPathComponent
+        if report.format == .otaNewDatBr {
+            return try extractOTA(romURL: romURL, outputDirectory: outputDirectory)
+        }
+        if FirmwareFormat.isSparse(Array(data.prefix(4))) || isExt(data) || isSuper(data) {
+            let image = outputDirectory.appendingPathComponent("system.img")
+            try writeImage(data, to: image, baseName: name)
+            return Userland(entries: [], read: { _ in Data() }, directImage: image, vendorInit: nil,
+                            ramdiskEntries: [], bootCommandLine: "", hardware: nil)
+        }
+        // RUU/PAC/NBH/SBF/EDL/NAND files are containers. Carve the first
+        // embedded ext4, sparse, or ZIP payload. This is deliberately generic:
+        // no vendor-specific offsets or device names are used.
+        if let carved = FirmwareCarver.carve(data: data, baseName: name) {
+            if carved.kind == .zip {
+                let archive = try ZipArchive(data: carved.data)
+                let a = Archive(names: archive.entries.filter { !$0.isDirectory }.map(\.name),
+                                read: { n in try archive.data(for: archive.entry(named: n)!) },
+                                attributes: { n in archive.entry(named: n)?.externalAttributes ?? 0 },
+                                size: { n in archive.entry(named: n)?.uncompressedSize ?? 0 })
+                return try extractArchive(a, outputDirectory: outputDirectory, report: report)
+            }
+            let image = outputDirectory.appendingPathComponent("system.img")
+            try writeImage(carved.data, to: image, baseName: name)
+            return Userland(entries: [], read: { _ in Data() }, directImage: image, vendorInit: nil,
+                            ramdiskEntries: [], bootCommandLine: "", hardware: nil)
+        }
+        throw GenericBootError.unsupported("\(name) has no recognised system image inside it")
+    }
+
+    private static func extractOTA(romURL: URL, outputDirectory: URL) throws -> Userland {
+        let directory = romURL.deletingLastPathComponent()
+        let dat = romURL.lastPathComponent.hasSuffix(".br")
+            ? directory.appendingPathComponent(romURL.lastPathComponent.replacingOccurrences(of: ".br", with: ""))
+            : romURL
+        guard FileManager.default.fileExists(atPath: dat.path) else {
+            throw GenericBootError.unsupported("brotli system.new.dat.br needs a decompressed system.new.dat; no Brotli decoder is bundled in this build")
+        }
+        let transfer = directory.appendingPathComponent("system.transfer.list")
+        guard FileManager.default.fileExists(atPath: transfer.path) else {
+            throw GenericBootError.unsupported("system.transfer.list is missing beside \(dat.lastPathComponent)")
+        }
+        let image = outputDirectory.appendingPathComponent("system.img")
+        try ImagePipeline.convertSystemNewDat(datURL: dat, transferURL: transfer, to: image)
+        return Userland(entries: [], read: { _ in Data() }, directImage: image, vendorInit: nil,
+                        ramdiskEntries: [], bootCommandLine: "", hardware: nil)
+    }
+
+    // MARK: Image conversion
+
+    private static func writeImage(_ data: Data, to destination: URL, baseName: String) throws {
+        if FirmwareFormat.isSparse(Array(data.prefix(4))) {
+            let raw = try SparseImage.expand(data)
+            try raw.write(to: destination)
+            return
+        }
+        if isSuper(data) {
+            let superURL = destination.deletingLastPathComponent().appendingPathComponent("super.img")
+            try data.write(to: superURL)
+            let parts = try SuperImage.split(fileAt: superURL, to: destination.deletingLastPathComponent())
+            if let system = parts.first(where: { $0.lastPathComponent == "system.img" }) {
+                if destination.path != system.path {
+                    try? FileManager.default.removeItem(at: destination)
+                    try FileManager.default.copyItem(at: system, to: destination)
+                }
+                return
+            }
+            throw GenericBootError.unsupported("super.img has no logical system partition")
+        }
+        try data.write(to: destination)
+    }
+
+    private static func isExt(_ data: Data) -> Bool {
+        data.count > 1082 && data[1080] == 0x53 && data[1081] == 0xEF
+    }
+
+    private static func isSuper(_ data: Data) -> Bool {
+        data.count > 4 && data.le32(0) == 0x616C_4467
+    }
+
+    // MARK: System tree
+
+    private static func systemEntries(names: [String], attributes: (String) -> UInt32,
+                                      size: (String) -> Int) throws -> [SystemImageEntry] {
+        var result: [SystemImageEntry] = []
+        for raw in names {
+            let normalized = ZipArchive.normalize(raw)
+            guard let stripped = systemRelativePath(normalized), !stripped.isEmpty else { continue }
+            let unix = (attributes(raw) >> 16) & 0xFFFF
+            let isSymlink = (unix & 0xF000) == 0xA000
+            var permissions = unix & 0o7777
+            if permissions == 0 {
+                permissions = isExecutableSystemPath(stripped) ? 0o755 : 0o644
+            }
+            let mode = isSymlink ? (unix | 0o777) : (0x8000 | permissions)
+            result.append(SystemImageEntry(path: stripped, mode: mode, size: size(raw),
+                                           isDirectory: false, isSymlink: isSymlink))
+        }
+        return result
+    }
+
+    private static func isExecutableSystemPath(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard let first = parts.first else { return false }
+        if ["bin", "xbin", "sbin", "usr"].contains(String(first)) { return true }
+        if parts.count > 1, parts[0] == "etc", parts[1] == "init.d" { return true }
+        return false
+    }
+
+    private static func systemRelativePath(_ name: String) -> String? {
+        for prefix in ["system/", "vendor/", "product/", "system_ext/", "odm/"] {
+            if name.hasPrefix(prefix) { return String(name.dropFirst(prefix.count)) }
+        }
+        return nil
+    }
+
+    private static func nameForSystemEntry(_ entry: SystemImageEntry, names: [String]) -> String {
+        for raw in names {
+            if systemRelativePath(ZipArchive.normalize(raw)) == entry.path { return raw }
+        }
+        return entry.path
+    }
+
+    private static func isSystemImageName(_ name: String) -> Bool {
+        let base = (name as NSString).lastPathComponent.lowercased()
+        return ["system.img", "system_a.img", "system_b.img", "super.img"].contains(base)
+    }
+
+    // MARK: Initramfs and cmdline
+
+    private static func makeInitrd(outputDirectory: URL, userland: Userland, assets: BootRamdiskAssets, hardware: String) throws -> URL {
+        var extra = userland.ramdiskEntries.filter { entry in
+            let name = entry.name
+            return (name.hasPrefix("init.") && name.hasSuffix(".rc"))
+                || (name.hasPrefix("ueventd.") && name.hasSuffix(".rc"))
+                || name == "default.prop"
+        }
+        if !extra.contains(where: { $0.name == "default.prop" }) {
+            var prop = assets.defaultProp
+            prop = prop.replacingOccurrences(of: "ro.hardware=goldfish", with: "ro.hardware=\(hardware)")
+            prop = prop.replacingOccurrences(of: "ro.board.platform=goldfish", with: "ro.board.platform=\(hardware)")
+            extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(prop.utf8)))
+        }
+        let data = GenericBootRamdisk.build(vendorInit: userland.vendorInit, assets: assets, extraEntries: extra)
+        let url = outputDirectory.appendingPathComponent("initramfs.cpio")
+        try data.write(to: url)
+        return url
+    }
+
+    private static func makeDataImage(outputDirectory: URL) throws -> URL {
+        let url = outputDirectory.appendingPathComponent("data.img")
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            _ = fm.createFile(atPath: url.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: 64 * 1024 * 1024)
+            try handle.close()
+        }
+        return url
+    }
+
+    private static func commandLine(for profile: HardwareProfile, hardware: String, settings: RomSettings) -> String {
+        let console = profile.consoleDevice
+        let early = profile.architecture == .x86 || profile.architecture == .x86_64
+            ? "earlycon=uart8250,io,0x3f8" : "earlycon=pl011,0x9000000"
+        let video = settings.width > 0 && settings.height > 0
+            ? "video=\(settings.width)x\(settings.height)" : "video=1280x800"
+        return [
+            "console=tty0", "console=\(console)", early, "keep_bootcon",
+            "root=/dev/vda", "rw", "init=/init",
+            "androidboot.hardware=\(hardware)", "androidboot.selinux=permissive",
+            video, "fbcon=nodefer", "panic=-1"
+        ].joined(separator: " ")
+    }
+
+    private static func x86CommandLine(hardware: String) -> String {
+        "console=tty0 console=ttyS0 earlycon=uart8250,io,0x3f8 root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive video=1280x800"
+    }
+
+    private static func detectHardware(report: RomReport, romURL: URL) -> String {
+        if let hardware = report.properties["ro.hardware"], !hardware.isEmpty { return hardware }
+        if let board = report.properties["ro.board.platform"], !board.isEmpty { return board }
+        if let product = report.properties["ro.product.device"], !product.isEmpty { return product }
+        if report.format == .recoveryZip {
+            if let zip = try? ZipArchive(url: romURL),
+               let boot = zip.entries.first(where: { $0.name.lowercased().hasSuffix("boot.img") }),
+               let data = try? zip.data(for: boot),
+               let image = try? AndroidBootImageParser.parse(data),
+               let hardware = hardwareName(from: image.commandLine) {
+                return hardware
+            }
+        }
+        return "generic"
+    }
+
+    private static func hardwareName(from commandLine: String) -> String? {
+        for token in commandLine.split(separator: " ") where token.hasPrefix("androidboot.hardware=") {
+            return String(token.dropFirst("androidboot.hardware=".count))
+        }
+        return nil
+    }
+
+    private static func hardwareName(fromRamdisk entries: [CpioEntry]) -> String? {
+        guard let prop = entries.first(where: { $0.name == "default.prop" }) else { return nil }
+        for line in String(decoding: prop.data, as: UTF8.self).split(separator: "\n") where line.hasPrefix("ro.hardware=") {
+            return String(line.dropFirst("ro.hardware=".count))
+        }
+        return nil
+    }
+}

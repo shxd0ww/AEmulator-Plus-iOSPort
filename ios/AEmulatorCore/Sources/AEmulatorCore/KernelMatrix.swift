@@ -38,7 +38,7 @@ public enum KernelMatrix {
     }
 
     public static func select(for report: RomReport) -> KernelSelection {
-        let architecture = report.architecture ?? .arm64
+        let architecture = report.architecture ?? report.kernelArchitecture ?? .arm
         let sdk = report.sdk ?? defaultSDK(for: architecture)
         let candidates = load().filter { $0.architecture == architecture }
         let exact = candidates.first { sdk >= $0.sdkMin && sdk <= $0.sdkMax }
@@ -68,9 +68,9 @@ public enum KernelMatrix {
     }
 
     public static let builtIn: [KernelEntry] = [
-        KernelEntry(id: "android-3.4-arm32", architecture: .arm, sdkMin: 14, sdkMax: 19, config: "compat/kernel-configs/arm32-3.4.config", status: "build-on-demand"),
+        KernelEntry(id: "android-3.4-arm32", architecture: .arm, sdkMin: 1, sdkMax: 8, config: "compat/kernel-configs/arm32-3.4.config", status: "build-on-demand"),
+        KernelEntry(id: "android-4.19-arm32", architecture: .arm, sdkMin: 9, sdkMax: 28, config: "compat/kernel-configs/arm32-4.19.config", status: "bundled"),
         KernelEntry(id: "android-4.4-arm32", architecture: .arm, sdkMin: 20, sdkMax: 25, config: "compat/kernel-configs/arm32-4.4.config", status: "build-on-demand"),
-        KernelEntry(id: "android-4.19-arm32", architecture: .arm, sdkMin: 26, sdkMax: 28, config: "compat/kernel-configs/arm32-4.19.config", status: "build-on-demand"),
         KernelEntry(id: "gki-4.19", architecture: .arm64, sdkMin: 29, sdkMax: 30, config: "compat/kernel-configs/arm64-4.19.config", status: "build-on-demand"),
         KernelEntry(id: "gki-5.10", architecture: .arm64, sdkMin: 31, sdkMax: 33, config: "compat/kernel-configs/arm64-5.10.config", status: "build-on-demand"),
         KernelEntry(id: "gki-5.15", architecture: .arm64, sdkMin: 34, sdkMax: 99, config: "compat/kernel-configs/arm64-5.15.config", status: "build-on-demand"),

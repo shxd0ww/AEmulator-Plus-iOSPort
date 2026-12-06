@@ -21,6 +21,8 @@ enum BootStage: String, CaseIterable {
     case kernelUserspace = "KERNEL_REACHED_USERSPACE"
     case framebuffer = "FB0_OR_DRM_SCANOUT"
     case firstFrame = "FIRST_VALID_FRAME"
+    case initStarted = "ANDROID_INIT_STARTED"
+    case bootCompleted = "ANDROID_BOOT_COMPLETED"
     case failed = "FAILED"
 
     var rank: Int {
@@ -31,7 +33,9 @@ enum BootStage: String, CaseIterable {
         case .kernelUserspace: return 3
         case .framebuffer: return 4
         case .firstFrame: return 5
-        case .failed: return 6
+        case .initStarted: return 6
+        case .bootCompleted: return 7
+        case .failed: return 8
         }
     }
 }
@@ -166,78 +170,94 @@ final class QemuRunner: ObservableObject {
                 framework: Self.x86Target.framework,
                 bootMessage: "Booting \(romURL.lastPathComponent)…\n"
             )
-        case .recoveryZip:
-            prepareRecoveryZip(romURL, settings: settings)
         default:
-            log = "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(format.displayName) support is not wired to the engine yet."
-            vncStatus = "ISO and recovery ZIP only"
+            prepareGeneric(romURL, format: format, settings: settings)
         }
     }
 
-    private func prepareRecoveryZip(_ romURL: URL, settings: RomSettings) {
-        log = "Reading \(romURL.lastPathComponent)…\n"
-        vncStatus = "Preparing recovery ZIP"
+    /// Every non-ISO format goes through the same importer: the container is
+    /// unwrapped, its system userland is packed as a raw disk, and a generic
+    /// initramfs is built. The vendor kernel is never executed.
+    private func prepareGeneric(_ romURL: URL, format: FirmwareFormat, settings: RomSettings) {
+        guard let assets = loadBootAssets() else {
+            log = "The generic boot ramdisk assets are missing from the app bundle."
+            vncStatus = "Generic kernel bundle incomplete"
+            return
+        }
+        log = "Importing \(format.displayName): \(romURL.lastPathComponent)…\n"
+        vncStatus = "Preparing \(format.displayName)"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
                 let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("recovery-\(UUID().uuidString)", isDirectory: true)
-                let boot = try RecoveryZip.prepare(zipURL: romURL, outputDirectory: directory) { [weak self] phase in
-                    DispatchQueue.main.async {
-                        self?.log = "\(phase)\n"
-                    }
-                }
+                    .appendingPathComponent("generic-\(UUID().uuidString)", isDirectory: true)
+                let report = try RomInspector.inspect(url: romURL)
+                let kernelURL = self.bundledKernel(for: report)
+                let prepared = try GenericBootPipeline.prepare(
+                    romURL: romURL,
+                    outputDirectory: directory,
+                    kernelURL: kernelURL,
+                    assets: assets,
+                    settings: settings
+                )
                 DispatchQueue.main.async {
-                    self.startRecovery(boot, romURL: romURL, settings: settings)
+                    self.startPrepared(prepared, romURL: romURL)
                 }
             } catch {
                 DispatchQueue.main.async {
-                    self.log = "Recovery ZIP: \(error.localizedDescription)\n"
-                    self.vncStatus = "Cannot boot ZIP"
+                    self.log = "ROM unsupported: \(error.localizedDescription)\n"
+                    self.vncStatus = "Cannot boot \(format.displayName)"
+                    self.bootStage = .failed
                 }
             }
         }
     }
 
-    private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL, settings: RomSettings) {
+    private func bundledKernel(for report: RomReport) -> URL? {
+        switch report.kernelArchitecture ?? report.architecture ?? .arm {
+        case .arm:
+            return Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil)
+        case .arm64:
+            return Bundle.main.url(forResource: "vmlinuz-arm64", withExtension: nil)
+        case .x86, .x86_64:
+            return Bundle.main.url(forResource: "vmlinuz-x86", withExtension: nil)
+        }
+    }
+
+    private func startPrepared(_ prepared: PreparedGuest, romURL: URL) {
         guard !running else { return }
-        guard boot.architecture == .arm else {
-            log = "ROM unsupported: the generic ARM32 virt kernel is the only replacement kernel bundled. This boot image uses \(boot.architecture.displayName); the vendor SoC kernel is deliberately not booted.\n"
-            vncStatus = "Unsupported architecture (generic ARM32 kernel required)"
+        let architecture = prepared.report.kernelArchitecture ?? prepared.report.architecture ?? .arm
+        guard let target = Self.target(for: architecture) else {
+            log = "ROM unsupported: no QEMU target for \(architecture.displayName)."
+            vncStatus = "Unsupported architecture"
             return
         }
-        guard let kernel = Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil),
-              let assets = loadBootAssets() else {
-            log = "The generic ARM32 kernel or boot ramdisk assets are missing from the app bundle."
-            vncStatus = "Generic kernel bundle incomplete"
-            return
-        }
-        let initrd = GenericBootRamdisk.build(vendorInit: boot.vendorInit, assets: assets)
-        let initrdURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("aemu-initramfs-\(UUID().uuidString).cpio")
-        do {
-            try initrd.write(to: initrdURL)
-        } catch {
-            log = "Could not write the generic boot ramdisk: \(error.localizedDescription)"
+        guard let kernel = prepared.kernelURL else {
+            log = "ROM unsupported: no bundled replacement kernel for \(prepared.kernel.family)."
+            vncStatus = "Kernel \(prepared.kernel.family) is not bundled"
             return
         }
         displayTimeoutSeconds = 300
         firstSerialTimeoutSeconds = 60
-        currentIsX86 = false
+        currentIsX86 = architecture == .x86 || architecture == .x86_64
+        let memory = prepared.profile.architecture == .arm64 ? "1024" : "512"
         guard let arguments = baseArguments(
-            target: Self.armTarget,
-            memory: "512",
-            settings: settings,
-            systemImage: boot.systemImageURL
+            target: target,
+            memory: memory,
+            settings: prepared.settings,
+            systemImage: prepared.systemImageURL,
+            dataImage: prepared.dataImageURL,
+            cpuCores: prepared.profile.cpuCores
         ) else { return }
+        let notes = prepared.notes.joined(separator: "\n")
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
-                "-initrd", initrdURL.path,
-                "-append", "console=ttyAMA0 earlycon=pl011,0x9000000 root=/dev/vda rw init=/init androidboot.hardware=ranchu",
+                "-initrd", prepared.initrdURL.path,
+                "-append", prepared.cmdline,
             ],
-            framework: Self.armTarget.framework,
-            bootMessage: "Booting \(romURL.lastPathComponent) with the generic ARM32 virt kernel and its own system/ (\(boot.systemFileCount) files)…\n"
+            framework: target.framework,
+            bootMessage: "Booting \(romURL.lastPathComponent) through the generic \(prepared.kernel.family) pipeline.\n\(notes)\n"
         )
     }
 
@@ -292,7 +312,9 @@ final class QemuRunner: ObservableObject {
         target: QemuTarget,
         memory: String,
         settings: RomSettings,
-        systemImage: URL? = nil
+        systemImage: URL? = nil,
+        dataImage: URL? = nil,
+        cpuCores: Int? = nil
     ) -> [String]? {
         guard let resources = Bundle.main.resourceURL else {
             log = "The app bundle has no resources directory."
@@ -320,7 +342,7 @@ final class QemuRunner: ObservableObject {
             target.binary,
             "-machine", target.machine,
             "-accel", "tcg,thread=single,tb-size=128",
-            "-smp", "\(max(1, settings.cpuCores))",
+            "-smp", "\(max(1, cpuCores ?? settings.cpuCores))",
             "-m", ram,
             "-nodefaults",
             "-display", "none",
@@ -348,6 +370,12 @@ final class QemuRunner: ObservableObject {
             arguments += [
                 "-drive", "file=\(systemImage.path),if=none,id=system,format=raw",
                 "-device", "virtio-blk-pci,drive=system",
+            ]
+        }
+        if let dataImage {
+            arguments += [
+                "-drive", "file=\(dataImage.path),if=none,id=data,format=raw",
+                "-device", "virtio-blk-pci,drive=data",
             ]
         }
         if let cpu = target.cpu {
@@ -655,6 +683,13 @@ final class QemuRunner: ObservableObject {
             }
             if serial.contains("aemu-init: stage=fb0-present") || serial.contains("fb0:") || serial.contains("virtio_gpu") {
                 advanceBootStage(.framebuffer)
+            }
+            if serial.contains("aemu-init: stage=exec-userspace") || serial.contains("init: init first stage started") || serial.contains("init: starting service") {
+                advanceBootStage(.initStarted)
+            }
+            if serial.contains("sys.boot_completed=1") || serial.contains("Boot completed") || serial.contains("init: starting service 'bootanim'") {
+                advanceBootStage(.bootCompleted)
+                displayPhase = .androidUI
             }
         }
 
