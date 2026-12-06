@@ -5,6 +5,7 @@ import Foundation
 /// profile timeout expires without any valid frame.
 public enum DisplaySessionPhase: String, Codable, Equatable, Sendable {
     case waitingForGuestGraphics = "WAITING_FOR_GUEST_GRAPHICS"
+    case kernelConsoleVisible = "KERNEL_CONSOLE_VISIBLE"
     case firstValidFrame = "FIRST_VALID_FRAME"
     case running = "RUNNING"
     case graphicsFailed = "GRAPHICS_FAILED"
@@ -31,6 +32,7 @@ public struct DisplaySessionSnapshot: Codable, Equatable, Sendable {
     public var firstRejectionAt: Date?
     public var lastRejectionAt: Date?
     public var firstValidFrameAt: Date?
+    public var kernelConsoleSeenAt: Date?
     public var rejectionCount: Int
     public var validFrameCount: Int
     public var lastVerdict: DisplayFrameVerdict?
@@ -56,6 +58,7 @@ public struct DisplaySessionSnapshot: Codable, Equatable, Sendable {
 public final class DisplaySessionTracker {
     public private(set) var snapshot: DisplaySessionSnapshot
     private var waitingLogged = false
+    private var kernelConsoleLogged = false
     private var firstValidLogged = false
     private var failureLogged = false
 
@@ -85,6 +88,23 @@ public final class DisplaySessionTracker {
         snapshot.lastWidth = report.width
         snapshot.lastHeight = report.height
 
+        if report.verdict == .kernelConsole {
+            if snapshot.kernelConsoleSeenAt == nil { snapshot.kernelConsoleSeenAt = date }
+            if snapshot.firstValidFrameAt == nil {
+                snapshot.phase = .kernelConsoleVisible
+            }
+            guard !kernelConsoleLogged else { return nil }
+            kernelConsoleLogged = true
+            let elapsed = max(0, date.timeIntervalSince(snapshot.startedAt))
+            return DisplaySessionLogEntry(
+                level: .info,
+                message: String(
+                    format: "KERNEL_CONSOLE_VISIBLE: T+%.1fs via %@; fbcon text is not an Android frame.",
+                    elapsed, source
+                )
+            )
+        }
+
         if report.isUsable {
             snapshot.validFrameCount += 1
             if snapshot.firstValidFrameAt == nil {
@@ -109,7 +129,13 @@ public final class DisplaySessionTracker {
         if snapshot.firstRejectionAt == nil { snapshot.firstRejectionAt = date }
         snapshot.lastRejectionAt = date
         if snapshot.phase != .graphicsFailed {
-            snapshot.phase = snapshot.firstValidFrameAt == nil ? .waitingForGuestGraphics : .running
+            if snapshot.firstValidFrameAt != nil {
+                snapshot.phase = .running
+            } else if snapshot.kernelConsoleSeenAt != nil {
+                snapshot.phase = .kernelConsoleVisible
+            } else {
+                snapshot.phase = .waitingForGuestGraphics
+            }
         }
         return nil
     }

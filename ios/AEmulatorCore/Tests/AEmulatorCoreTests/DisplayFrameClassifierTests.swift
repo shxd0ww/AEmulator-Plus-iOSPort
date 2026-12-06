@@ -50,16 +50,23 @@ final class DisplayFrameClassifierTests: XCTestCase {
         XCTAssertFalse(report.isUsable)
     }
 
-    func testKernelConsoleIsAccepted() {
+    func testKernelConsoleIsNotAnAndroidFrame() {
         let pixels = frame { x, y, colour in
             if y >= 20 && y < 220 && x >= 20 && x < 600 && y % 16 < 9 {
                 colour = (220, 220, 220)
             }
         }
         let report = DisplayFrameClassifier.classify(rgba: pixels, width: 640, height: 480)
-        XCTAssertEqual(report.verdict, .valid)
-        XCTAssertTrue(report.isUsable)
+        XCTAssertEqual(report.verdict, .kernelConsole)
+        XCTAssertFalse(report.isUsable)
         XCTAssertGreaterThan(report.textRows, 24)
+        XCTAssertTrue(report.reason.contains("not an Android UI frame"))
+    }
+
+    func testKernelConsoleIsDistinctFromQemuPlaceholder() {
+        let report = DisplayFrameClassifier.classify(rgba: placeholder(), width: 640, height: 480)
+        XCTAssertEqual(report.verdict, .placeholder)
+        XCTAssertNotEqual(report.verdict, .kernelConsole)
     }
 
     func testBootAnimationIsAccepted() {

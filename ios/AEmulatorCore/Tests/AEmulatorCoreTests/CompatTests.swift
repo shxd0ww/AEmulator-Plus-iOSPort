@@ -95,6 +95,10 @@ final class CompatInspectorTests: XCTestCase {
         XCTAssertFalse(manifest.disabledServices.contains { $0.name == "surfaceflinger" })
         XCTAssertTrue(manifest.appliedPatches.contains { $0.contains("disallowed") })
         XCTAssertTrue(manifest.cmdline.contains("androidboot.selinux=permissive"))
+        XCTAssertTrue(manifest.cmdline.contains("ignore_loglevel"))
+        XCTAssertTrue(manifest.cmdline.contains("printk.devkmsg=on"))
+        XCTAssertFalse(manifest.cmdline.contains("quiet"))
+        XCTAssertEqual(manifest.cmdline.split(separator: " ").last, "console=ttyAMA0")
         XCTAssertTrue(manifest.qemuArguments.contains("-kernel"))
         XCTAssertTrue(manifest.qemuArguments.contains("-virtfs"))
         XCTAssertEqual(manifest.profile.id, "android-aarch64-virt")
@@ -142,6 +146,65 @@ final class BootSupervisorTests: XCTestCase {
     func testFrameWithoutBootCompletionIsNotHome() {
         let result = BootLogClassifier.classify(serial: "", bootCompleted: false, frameVisible: true)
         XCTAssertNotEqual(result.tier, .bootsToHome)
+    }
+
+    func testHeartbeatParserReadsServiceState() {
+        let text = "AEMU: alive uptime=42 procs=17 zygote=up servicemanager=up surfaceflinger=down"
+        let heartbeat = BootMarkerParser.latestHeartbeat(in: text)
+        XCTAssertEqual(heartbeat?.uptimeSeconds, 42)
+        XCTAssertEqual(heartbeat?.processCount, 17)
+        XCTAssertTrue(heartbeat?.zygoteUp == true)
+        XCTAssertTrue(heartbeat?.servicemanagerUp == true)
+        XCTAssertFalse(heartbeat?.surfaceflingerUp == true)
+    }
+
+    func testNoSerialAndNoHeartbeatIsKernelUserspaceHang() {
+        let start = Date(timeIntervalSince1970: 10_000)
+        let liveness = BootLiveness(firstSerialAt: start, lastSerialAt: start,
+                                    userspaceReached: false, initExec: false)
+        let result = BootHangDetector.classify(liveness: liveness,
+                                               now: start.addingTimeInterval(61),
+                                               timeouts: BootTimeouts(hangSeconds: 60))
+        XCTAssertEqual(result?.failure, .kernelUserspaceHang)
+        XCTAssertTrue(result?.explanation.contains("Kernel stopped printing") == true)
+    }
+
+    func testHeartbeatButNoServicesIsInitRunningServicesFailed() {
+        let start = Date(timeIntervalSince1970: 20_000)
+        let heartbeat = BootHeartbeat(uptimeSeconds: 200, processCount: 4,
+                                      zygoteUp: false, servicemanagerUp: false,
+                                      surfaceflingerUp: false)
+        let liveness = BootLiveness(firstSerialAt: start, lastSerialAt: start,
+                                    userspaceReached: true, initExec: true,
+                                    heartbeat: heartbeat, lastHeartbeatAt: start.addingTimeInterval(296))
+        let result = BootHangDetector.classify(liveness: liveness,
+                                               now: start.addingTimeInterval(301),
+                                               timeouts: BootTimeouts(servicesSeconds: 300))
+        XCTAssertEqual(result?.failure, .initRunningServicesFailed)
+    }
+
+    func testHeartbeatWithServicesButNoSurfaceFlingerIsWaitingForSurfaceFlinger() {
+        let start = Date(timeIntervalSince1970: 30_000)
+        let heartbeat = BootHeartbeat(uptimeSeconds: 600, processCount: 12,
+                                      zygoteUp: true, servicemanagerUp: true,
+                                      surfaceflingerUp: false)
+        let liveness = BootLiveness(firstSerialAt: start, lastSerialAt: start,
+                                    userspaceReached: true, initExec: true,
+                                    heartbeat: heartbeat, lastHeartbeatAt: start.addingTimeInterval(596))
+        let result = BootHangDetector.classify(liveness: liveness,
+                                               now: start.addingTimeInterval(601),
+                                               timeouts: BootTimeouts(graphicsSeconds: 600))
+        XCTAssertEqual(result?.failure, .waitingForSurfaceFlinger)
+    }
+
+    func testSlowEmulationHintIsAddedWithoutJIT() {
+        let start = Date(timeIntervalSince1970: 40_000)
+        let liveness = BootLiveness(firstSerialAt: start, lastSerialAt: start)
+        let result = BootHangDetector.classify(liveness: liveness,
+                                               now: start.addingTimeInterval(61),
+                                               jitAvailable: false)
+        XCTAssertEqual(result?.failure, .kernelUserspaceHang)
+        XCTAssertTrue(result?.hint?.contains("without JIT") == true)
     }
 
     func testCompatProfileRoundTrips() throws {

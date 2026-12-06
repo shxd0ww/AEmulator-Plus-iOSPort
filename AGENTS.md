@@ -75,3 +75,24 @@ ROM reaching its own home screen remains unverified.
   proven. A Novara 2.3 ROM reaches `aemu-init: stage=exec-android-init` and
   starts its services, but vendor services SIGSEGV on 5.10; home screen is not
   yet verified.
+
+## ARM32 SurfaceFlinger / gralloc on iOS (Dec 2026)
+
+- iOS has no Android pmem allocator. `gralloc.msm7x30` fails with
+  `couldn't open pmem`, `FramebufferNativeWindow` gets a null buffer, and
+  SurfaceFlinger SIGSEGVs before it registers its binder service. The boot
+  pipeline now always installs the generic `gralloc.default` module by keeping
+  `ro.hardware=goldfish` in the generated `default.prop` and dropping the ROM's
+  own `default.prop` (it would select the vendor module again).
+- Old Android init mounts tmpfs over `/dev` after the first-stage init has
+  created `/dev/log/*` FIFOs. Start SurfaceFlinger, zygote and bootanim from a
+  property trigger (`aemu.display.ready=1`) set by `aemu-init` after the tmpfs
+  mount, otherwise zygote opens the old log FIFO and blocks when it fills.
+- `aemu-init` must create `/data` and `/cache` mount points *before* calling
+  `mount(2)`; otherwise the persistent ext4 images silently fail to mount and
+  Dalvik re-verifies every framework class on every boot.
+- `/data/dalvik-cache` is symlinked to `/cache/dalvik-cache` to reuse the
+  dexopt cache created by the ROM installer.
+- Under QEMU TCG, clearing the framebuffer through mmap is extremely slow
+  (~14 KB/s at 1280x800). This is a host-emulation artifact, not a guest bug;
+  use a smaller `video=` size for CI proof runs.

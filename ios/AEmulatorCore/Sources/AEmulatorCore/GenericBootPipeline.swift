@@ -344,14 +344,13 @@ public enum GenericBootPipeline {
             let name = entry.name
             return (name.hasPrefix("init.") && name.hasSuffix(".rc"))
                 || (name.hasPrefix("ueventd.") && name.hasSuffix(".rc"))
-                || name == "default.prop"
         }
-        if !extra.contains(where: { $0.name == "default.prop" }) {
-            var prop = assets.defaultProp
-            prop = prop.replacingOccurrences(of: "ro.hardware=goldfish", with: "ro.hardware=\(hardware)")
-            prop = prop.replacingOccurrences(of: "ro.board.platform=goldfish", with: "ro.board.platform=\(hardware)")
-            extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(prop.utf8)))
-        }
+        // iOS has no Android pmem/ION framebuffer allocator. Vendor gralloc
+        // modules (msm7x30, etc.) fail with "couldn't open pmem" and crash
+        // SurfaceFlinger, so always use the generic gralloc.default module.
+        // Keep the ROM's own default.prop out of the way; it would override
+        // this property and select the vendor module again.
+        extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(assets.defaultProp.utf8)))
         let data = GenericBootRamdisk.build(vendorInit: userland.vendorInit, assets: assets, extraEntries: extra)
         let url = outputDirectory.appendingPathComponent("initramfs.cpio")
         try data.write(to: url)
@@ -376,16 +375,22 @@ public enum GenericBootPipeline {
             ? "earlycon=uart8250,io,0x3f8" : "earlycon=pl011,0x9000000"
         let video = settings.width > 0 && settings.height > 0
             ? "video=\(settings.width)x\(settings.height)" : "video=1280x800"
+        // The serial console is deliberately last: Linux makes the last
+        // console= the /dev/console target, so init and our heartbeat keep
+        // writing to the captured UART after Android takes over.
         return [
-            "console=tty0", "console=\(console)", early, "keep_bootcon",
+            "console=tty0", early, "keep_bootcon",
+            "ignore_loglevel", "loglevel=8", "printk.devkmsg=on",
             "root=/dev/vda", "rw", "init=/init",
             "androidboot.hardware=\(hardware)", "androidboot.selinux=permissive",
-            video, "fbcon=nodefer", "panic=-1"
+            "androidboot.console=\(console)", "androidboot.logcat=*:V",
+            "androidboot.init_log_level=debug",
+            video, "fbcon=nodefer", "panic=-1", "console=\(console)"
         ].joined(separator: " ")
     }
 
     private static func x86CommandLine(hardware: String) -> String {
-        "console=tty0 console=ttyS0 earlycon=uart8250,io,0x3f8 root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive video=1280x800"
+        "console=tty0 earlycon=uart8250,io,0x3f8 ignore_loglevel loglevel=8 printk.devkmsg=on root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.logcat=*:V androidboot.init_log_level=debug video=1280x800 console=ttyS0"
     }
 
     private static func detectHardware(report: RomReport, romURL: URL) -> String {

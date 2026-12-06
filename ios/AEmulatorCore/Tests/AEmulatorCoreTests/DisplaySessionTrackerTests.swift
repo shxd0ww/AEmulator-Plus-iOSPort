@@ -40,6 +40,27 @@ final class DisplaySessionTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.snapshot.validFrameCount, 2)
     }
 
+    func testKernelConsoleGetsItsOwnPhaseAndIsNotFirstValidFrame() {
+        let start = Date(timeIntervalSince1970: 1_500)
+        let tracker = DisplaySessionTracker(startedAt: start)
+        _ = tracker.begin(at: start)
+        let entry = tracker.record(report(.kernelConsole), source: "VNC",
+                                   at: start.addingTimeInterval(12))
+        XCTAssertEqual(entry?.message.contains("KERNEL_CONSOLE_VISIBLE"), true)
+        XCTAssertEqual(tracker.snapshot.phase, .kernelConsoleVisible)
+        XCTAssertNil(tracker.snapshot.firstValidFrameAt)
+        XCTAssertEqual(tracker.snapshot.validFrameCount, 0)
+        XCTAssertEqual(tracker.snapshot.kernelConsoleSeenAt, start.addingTimeInterval(12))
+
+        _ = tracker.record(report(.placeholder), source: "VNC", at: start.addingTimeInterval(13))
+        XCTAssertEqual(tracker.snapshot.phase, .kernelConsoleVisible)
+
+        let valid = tracker.record(report(.valid), source: "VNC", at: start.addingTimeInterval(40))
+        XCTAssertEqual(valid?.message.contains("FIRST_VALID_FRAME"), true)
+        XCTAssertEqual(tracker.snapshot.phase, .firstValidFrame)
+        XCTAssertEqual(tracker.snapshot.validFrameCount, 1)
+    }
+
     func testPlaceholderAfterFirstValidDoesNotRegressToWaiting() {
         let start = Date(timeIntervalSince1970: 2_000)
         let tracker = DisplaySessionTracker(startedAt: start)

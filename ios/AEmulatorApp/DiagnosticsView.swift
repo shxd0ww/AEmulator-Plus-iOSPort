@@ -12,7 +12,11 @@ struct DiagnosticsView: View {
     private var report: String {
         var text = """
         Boot stage: \(runner.bootStage.rawValue)
-        first serial byte: \(runner.firstSerialAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none (60s timeout)")
+        first serial byte: \(runner.firstSerialAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none (\(Int(runner.firstSerialTimeoutSeconds))s timeout)")
+        last serial output: \(runner.lastSerialOutputAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none")
+        userspace reached: \(runner.userspaceReachedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "no")
+        heartbeat: \(runner.heartbeat.map { "uptime=\($0.uptimeSeconds)s procs=\($0.processCount) zygote=\($0.zygoteUp ? "up" : "down") servicemanager=\($0.servicemanagerUp ? "up" : "down") surfaceflinger=\($0.surfaceflingerUp ? "up" : "down")" } ?? "none")
+        boot timeouts: firstSerial=\(Int(runner.bootTimeouts.firstSerialSeconds))s userspace=\(Int(runner.bootTimeouts.userspaceSeconds))s services=\(Int(runner.bootTimeouts.servicesSeconds))s graphics=\(Int(runner.bootTimeouts.graphicsSeconds))s hang=\(Int(runner.bootTimeouts.hangSeconds))s
         QEMU state
         running: \(runner.running)
         guest size: \(Int(runner.guestSize.width))×\(Int(runner.guestSize.height))
@@ -43,6 +47,10 @@ struct DiagnosticsView: View {
         Guest log
         \(runner.log)
         """
+        if let hang = runner.hangDiagnosis {
+            text += "\n\nBoot diagnosis\n\(hang.failure.title): \(hang.explanation)\nEvidence: \(hang.evidence.joined(separator: " | "))"
+            if let hint = hang.hint { text += "\nHint: \(hint)" }
+        }
         if let failure = runner.displayFailure {
             text += "\n\nGraphics failure\n\(failure.reason.rawValue): \(failure.explanation)\nFallback: \(failure.fallback)"
         }

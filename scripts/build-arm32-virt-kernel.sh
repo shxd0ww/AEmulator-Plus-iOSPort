@@ -24,6 +24,7 @@ if [ -f drivers/android/Makefile ] && ! grep -q BINDER_IPC_32BIT drivers/android
     printf 'ifeq ($(CONFIG_64BIT),)\nccflags-y += -DBINDER_IPC_32BIT\nendif\n' >> drivers/android/Makefile
 fi
 ./scripts/kconfig/merge_config.sh -m .config "$ROOT/compat/kernel-configs/arm32-4.19.config"
+python3 "$ROOT/scripts/patch-arm32-fbdev.py" "$SOURCE"
 ./scripts/config --disable HIGHMEM
 make ARCH=arm CROSS_COMPILE="$CROSS" olddefconfig
 make ARCH=arm CROSS_COMPILE="$CROSS" -j"$JOBS" zImage

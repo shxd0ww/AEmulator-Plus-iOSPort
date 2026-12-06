@@ -6,6 +6,7 @@ import Foundation
 public enum DisplayFrameVerdict: String, Codable, Equatable, Sendable {
     case valid
     case placeholder
+    case kernelConsole
     case blank
     case uniform
     case invalidDimensions
@@ -122,6 +123,18 @@ public enum DisplayFrameClassifier {
         if centredSingleLine {
             return report(.placeholder, width, height, nonDark, colors.count, variance, textRows, bounds,
                           "single centred 2-colour text line matches QEMU's no-scanout placeholder")
+        }
+
+        // fbcon prints many short glyph rows in one or two colours over a dark
+        // background. That is a real scanout, but it is not an Android frame:
+        // SurfaceFlinger has not drawn yet. Keep it out of FIRST_VALID_FRAME.
+        let textConsole = colors.count <= 4
+            && textRows >= 16
+            && nonDark < pixelCount / 2
+            && variance < 0.25
+        if textConsole {
+            return report(.kernelConsole, width, height, nonDark, colors.count, variance, textRows, bounds,
+                          "frame is a kernel/fbcon text console, not an Android UI frame")
         }
 
         return report(.valid, width, height, nonDark, colors.count, variance, textRows, bounds,

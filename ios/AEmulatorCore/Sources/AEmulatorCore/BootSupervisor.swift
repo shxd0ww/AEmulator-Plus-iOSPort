@@ -7,6 +7,9 @@ public enum BootFailureClass: String, Codable, CaseIterable, Sendable {
     case zygoteRestart
     case systemServerDeath
     case surfaceFlingerDeath
+    case kernelUserspaceHang
+    case initRunningServicesFailed
+    case waitingForSurfaceFlinger
     case bootAnimationStuck
     case noFramebuffer
     case displayInactive
@@ -23,6 +26,9 @@ public enum BootFailureClass: String, Codable, CaseIterable, Sendable {
         case .zygoteRestart: return "zygote restart"
         case .systemServerDeath: return "system_server death"
         case .surfaceFlingerDeath: return "SurfaceFlinger death"
+        case .kernelUserspaceHang: return "kernel/userspace hang"
+        case .initRunningServicesFailed: return "init running, services failed"
+        case .waitingForSurfaceFlinger: return "waiting for SurfaceFlinger"
         case .bootAnimationStuck: return "boot animation stuck"
         case .noFramebuffer: return "no framebuffer"
         case .displayInactive: return "display inactive"
@@ -180,6 +186,24 @@ public enum BootPlaybook {
                 AdapterFix(id: "ramfb", action: "Switch the display device from virtio-gpu to ramfb.", reason: "SurfaceFlinger cannot open the virtio-gpu gralloc path.", rank: 1),
                 AdapterFix(id: "swiftshader", action: "Use the software GL path.", reason: "No host GL bridge is attached in this boot.", rank: 2),
             ]
+        case .kernelUserspaceHang:
+            return [
+                AdapterFix(id: "serial", action: "Keep the UART console last and capture the last 50 serial lines.", reason: "No heartbeat and no kernel output means userspace never ran.", rank: 1),
+                AdapterFix(id: "kernel-fallback", action: "Try the nearest bundled kernel family.", reason: "The kernel may have stopped before exec'ing init.", rank: 2),
+                AdapterFix(id: "cpu-max", action: "Use cpu=max on virt.", reason: "A CPU feature mismatch can stop userspace at its first instruction.", rank: 3),
+            ]
+        case .initRunningServicesFailed:
+            return [
+                AdapterFix(id: "permissive", action: "Keep SELinux permissive and collect denials.", reason: "The virtual hardware is not in the ROM's policy.", rank: 1),
+                AdapterFix(id: "jit-off", action: "Set dalvik.vm.execution-mode=int:fast.", reason: "A missing JIT capability can kill zygote before servicemanager.", rank: 2),
+                AdapterFix(id: "prune-services", action: "Disable the service that keeps failing.", reason: "An OEM service waits for absent hardware.", rank: 3),
+            ]
+        case .waitingForSurfaceFlinger:
+            return [
+                AdapterFix(id: "software-render", action: "Force debug.sf.hw=0 and the software GL path.", reason: "The ROM's gralloc/HWC is Qualcomm-specific.", rank: 1),
+                AdapterFix(id: "display-fallback", action: "Try the profile's fallback display device.", reason: "The guest did not initialize the selected scanout.", rank: 2),
+                AdapterFix(id: "ramfb", action: "Switch to ramfb with UEFI firmware.", reason: "SurfaceFlinger cannot open the virtio-gpu gralloc path.", rank: 3),
+            ]
         case .bootAnimationStuck, .noFramebuffer, .displayInactive:
             return [
                 AdapterFix(id: "display-fallback", action: "Try the profile's fallback display device.", reason: "The guest did not initialize the selected display.", rank: 1),
@@ -207,6 +231,145 @@ public enum BootPlaybook {
                 AdapterFix(id: "display-fallback", action: "Try ramfb.", reason: "Display is the first visible gate.", rank: 2),
             ]
         }
+    }
+}
+
+/// A heartbeat line emitted by the generic init glue:
+/// `AEMU: alive uptime=12 procs=9 zygote=up servicemanager=up surfaceflinger=down`.
+public struct BootHeartbeat: Codable, Equatable, Sendable {
+    public var uptimeSeconds: Int
+    public var processCount: Int
+    public var zygoteUp: Bool
+    public var servicemanagerUp: Bool
+    public var surfaceflingerUp: Bool
+
+    public init(uptimeSeconds: Int = 0, processCount: Int = 0,
+                zygoteUp: Bool = false, servicemanagerUp: Bool = false,
+                surfaceflingerUp: Bool = false) {
+        self.uptimeSeconds = uptimeSeconds
+        self.processCount = processCount
+        self.zygoteUp = zygoteUp
+        self.servicemanagerUp = servicemanagerUp
+        self.surfaceflingerUp = surfaceflingerUp
+    }
+
+    public var servicesUp: Bool { zygoteUp || servicemanagerUp || surfaceflingerUp }
+}
+
+public enum BootMarkerParser {
+    public static func latestHeartbeat(in text: String) -> BootHeartbeat? {
+        for line in text.split(separator: "\n").reversed() where line.contains("AEMU: alive") {
+            var uptime = 0
+            var procs = 0
+            var zygote = false
+            var serviceManager = false
+            var surfaceFlinger = false
+            for token in line.split(separator: " ") {
+                let parts = token.split(separator: "=", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                switch parts[0] {
+                case "uptime": uptime = Int(parts[1]) ?? uptime
+                case "procs": procs = Int(parts[1]) ?? procs
+                case "zygote": zygote = parts[1] == "up"
+                case "servicemanager": serviceManager = parts[1] == "up"
+                case "surfaceflinger": surfaceFlinger = parts[1] == "up"
+                default: break
+                }
+            }
+            return BootHeartbeat(uptimeSeconds: uptime, processCount: procs,
+                                 zygoteUp: zygote, servicemanagerUp: serviceManager,
+                                 surfaceflingerUp: surfaceFlinger)
+        }
+        return nil
+    }
+
+    public static func hasUserspaceReached(_ text: String) -> Bool {
+        text.contains("AEMU: userspace reached")
+    }
+
+    public static func hasInitExec(_ text: String) -> Bool {
+        text.contains("AEMU: init exec")
+    }
+}
+
+public struct BootLiveness: Codable, Equatable, Sendable {
+    public var firstSerialAt: Date?
+    public var lastSerialAt: Date?
+    public var userspaceReached: Bool
+    public var initExec: Bool
+    public var heartbeat: BootHeartbeat?
+    public var lastHeartbeatAt: Date?
+
+    public init(firstSerialAt: Date? = nil, lastSerialAt: Date? = nil,
+                userspaceReached: Bool = false, initExec: Bool = false,
+                heartbeat: BootHeartbeat? = nil, lastHeartbeatAt: Date? = nil) {
+        self.firstSerialAt = firstSerialAt
+        self.lastSerialAt = lastSerialAt
+        self.userspaceReached = userspaceReached
+        self.initExec = initExec
+        self.heartbeat = heartbeat
+        self.lastHeartbeatAt = lastHeartbeatAt
+    }
+}
+
+public struct BootHangDiagnosis: Codable, Equatable, Sendable {
+    public var failure: BootFailureClass
+    public var explanation: String
+    public var evidence: [String]
+    public var hint: String?
+
+    public init(failure: BootFailureClass, explanation: String, evidence: [String], hint: String? = nil) {
+        self.failure = failure
+        self.explanation = explanation
+        self.evidence = evidence
+        self.hint = hint
+    }
+}
+
+public enum BootHangDetector {
+    public static func classify(liveness: BootLiveness, now: Date = Date(),
+                                timeouts: BootTimeouts = BootTimeouts(),
+                                jitAvailable: Bool = true) -> BootHangDiagnosis? {
+        guard let lastSerial = liveness.lastSerialAt else { return nil }
+        let serialAge = max(0, now.timeIntervalSince(lastSerial))
+        let heartbeatAge = liveness.lastHeartbeatAt.map { max(0, now.timeIntervalSince($0)) }
+        let heartbeatAlive = heartbeatAge.map { $0 <= timeouts.heartbeatSeconds } ?? false
+        let slowHint = jitAvailable ? nil : "Emulation without JIT is slow; a phone-ROM boot can take 10+ minutes."
+
+        if !liveness.userspaceReached,
+           let firstSerial = liveness.firstSerialAt,
+           now.timeIntervalSince(firstSerial) >= timeouts.userspaceSeconds {
+            return BootHangDiagnosis(
+                failure: .kernelUserspaceHang,
+                explanation: "Kernel serial output started but userspace never reached AEMU: userspace reached.",
+                evidence: ["first serial byte at \(firstSerial)", "no userspace marker after \(Int(timeouts.userspaceSeconds))s"],
+                hint: slowHint)
+        }
+
+        if !heartbeatAlive && serialAge >= timeouts.hangSeconds {
+            return BootHangDiagnosis(
+                failure: .kernelUserspaceHang,
+                explanation: "Kernel stopped printing and no AEMU heartbeat arrived for \(Int(serialAge))s.",
+                evidence: ["last serial output \(Int(serialAge))s ago", "heartbeat age: \(heartbeatAge.map { String(Int($0)) + "s" } ?? "never")"],
+                hint: slowHint)
+        }
+
+        guard heartbeatAlive, let heartbeat = liveness.heartbeat else { return nil }
+        if !heartbeat.servicesUp, serialAge >= timeouts.servicesSeconds {
+            return BootHangDiagnosis(
+                failure: .initRunningServicesFailed,
+                explanation: "AEMU heartbeat is alive but zygote, servicemanager and SurfaceFlinger are all down.",
+                evidence: ["heartbeat: procs=\(heartbeat.processCount) zygote=\(heartbeat.zygoteUp ? "up" : "down") servicemanager=\(heartbeat.servicemanagerUp ? "up" : "down") surfaceflinger=\(heartbeat.surfaceflingerUp ? "up" : "down")"],
+                hint: slowHint)
+        }
+        if heartbeat.servicesUp && !heartbeat.surfaceflingerUp && serialAge >= timeouts.graphicsSeconds {
+            return BootHangDiagnosis(
+                failure: .waitingForSurfaceFlinger,
+                explanation: "Services are alive but SurfaceFlinger is not up, so no Android frame can appear.",
+                evidence: ["heartbeat: zygote=\(heartbeat.zygoteUp ? "up" : "down") servicemanager=\(heartbeat.servicemanagerUp ? "up" : "down") surfaceflinger=down"],
+                hint: slowHint)
+        }
+        return nil
     }
 }
 

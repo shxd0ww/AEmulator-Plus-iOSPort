@@ -67,6 +67,14 @@ final class HardwareProfileValidationTests: XCTestCase {
         XCTAssertTrue(args.contains("-qmp"))
     }
 
+    func testProfilesCarryPerRomBootTimeouts() throws {
+        let arm32 = try XCTUnwrap(HardwareProfileStore.load().first { $0.id == "android-arm32-virt" })
+        XCTAssertEqual(arm32.resolvedBootTimeouts.firstSerialSeconds, 120)
+        XCTAssertEqual(arm32.resolvedBootTimeouts.graphicsSeconds, 600)
+        let arm64 = try XCTUnwrap(HardwareProfileStore.load().first { $0.id == "android-aarch64-virt" })
+        XCTAssertEqual(arm64.resolvedBootTimeouts.firstSerialSeconds, 90)
+    }
+
     func testInvalidProfileThrowsBeforeBooting() {
         let profile = armProfile(display: "ramfb")
         XCTAssertThrowsError(try profile.validatedQemuArguments(

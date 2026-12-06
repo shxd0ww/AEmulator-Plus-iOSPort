@@ -189,17 +189,21 @@ public enum BootGlueBuilder {
         let disabledData = try JSONEncoder.pretty.encode(disabled)
         try disabledData.write(to: outputDirectory.appendingPathComponent("disabled-services.json"))
 
-        var cmdline = boot.commandLine
-            .split(separator: " ")
-            .filter { !$0.hasPrefix("androidboot.selinux=") }
-            .joined(separator: " ")
-        cmdline += (cmdline.isEmpty ? "" : " ") + "androidboot.selinux=permissive"
+        let serialConsole = profile.consoleDevice
+        var tokens = boot.commandLine.split(separator: " ").map(String.init)
+        tokens = tokens.filter { token in
+            token != "quiet" && !token.hasPrefix("console=") && !token.hasPrefix("androidboot.console=")
+        }
+        var cmdline = tokens.joined(separator: " ")
+        cmdline += (cmdline.isEmpty ? "" : " ")
+            + "ignore_loglevel loglevel=8 printk.devkmsg=on"
+            + " androidboot.selinux=permissive androidboot.console=\(serialConsole)"
+            + " androidboot.logcat=*:V androidboot.init_log_level=debug"
         if !cmdline.contains("console=tty0") {
-            cmdline += (cmdline.isEmpty ? "" : " ") + "console=tty0"
+            cmdline += " console=tty0"
         }
-        if !cmdline.contains("console=ttyAMA0") {
-            cmdline += (cmdline.isEmpty ? "" : " ") + "console=ttyAMA0"
-        }
+        // Last console wins for /dev/console; keep the UART last.
+        cmdline += " console=\(serialConsole)"
         let serial = outputDirectory.appendingPathComponent("serial.log")
         var drives: [QemuDrive] = []
         let data = outputDirectory.appendingPathComponent("data.img")
@@ -366,8 +370,15 @@ public enum BootGlueBuilder {
             "ro.hardware=aemu",
             "ro.boot.hardware=aemu",
             "ro.kernel.qemu=1",
-            "ro.hardware.egl=swiftshader",
+            "ro.kernel.qemu.gles=0",
+            "ro.hardware.egl=android",
+            "debug.sf.hw=0",
             "debug.hwui.renderer=skiagl",
+            "persist.sys.ui.hw=false",
+            "dalvik.vm.execution-mode=int:fast",
+            "dalvik.vm.heapsize=32m",
+            "dalvik.vm.heapstartsize=5m",
+            "dalvik.vm.heapgrowthlimit=24m",
             "persist.sys.usb.config=mtp",
         ]
         if report.ramMBForLowMemory { lines.append("ro.config.low_ram=true") }

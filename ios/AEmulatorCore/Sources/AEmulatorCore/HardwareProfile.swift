@@ -12,6 +12,47 @@ public struct QemuDrive: Codable, Equatable, Sendable {
     }
 }
 
+/// Per-profile boot deadlines. Phone ROMs are much slower than AOSP under
+/// TCG, so these are data rather than one global timeout.
+public struct BootTimeouts: Codable, Equatable, Sendable {
+    public var firstSerialSeconds: TimeInterval
+    public var userspaceSeconds: TimeInterval
+    public var servicesSeconds: TimeInterval
+    public var graphicsSeconds: TimeInterval
+    public var hangSeconds: TimeInterval
+    public var heartbeatSeconds: TimeInterval
+
+    public init(firstSerialSeconds: TimeInterval = 90,
+                userspaceSeconds: TimeInterval = 120,
+                servicesSeconds: TimeInterval = 180,
+                graphicsSeconds: TimeInterval = 300,
+                hangSeconds: TimeInterval = 60,
+                heartbeatSeconds: TimeInterval = 15) {
+        self.firstSerialSeconds = firstSerialSeconds
+        self.userspaceSeconds = userspaceSeconds
+        self.servicesSeconds = servicesSeconds
+        self.graphicsSeconds = graphicsSeconds
+        self.hangSeconds = hangSeconds
+        self.heartbeatSeconds = heartbeatSeconds
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case firstSerialSeconds, userspaceSeconds, servicesSeconds
+        case graphicsSeconds, hangSeconds, heartbeatSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = BootTimeouts()
+        firstSerialSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .firstSerialSeconds) ?? defaults.firstSerialSeconds
+        userspaceSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .userspaceSeconds) ?? defaults.userspaceSeconds
+        servicesSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .servicesSeconds) ?? defaults.servicesSeconds
+        graphicsSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .graphicsSeconds) ?? defaults.graphicsSeconds
+        hangSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .hangSeconds) ?? defaults.hangSeconds
+        heartbeatSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .heartbeatSeconds) ?? defaults.heartbeatSeconds
+    }
+}
+
 public enum FirmwareMode: String, Codable, CaseIterable, Sendable {
     /// Direct kernel boot: QEMU supplies no firmware, so ramfb cannot be set up.
     case none
@@ -50,6 +91,9 @@ public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
     public var accel: String
     public var kernelFamily: String
     public var notes: String
+    public var bootTimeouts: BootTimeouts? = nil
+
+    public var resolvedBootTimeouts: BootTimeouts { bootTimeouts ?? BootTimeouts() }
 
     public var qemuBinary: String {
         switch architecture {

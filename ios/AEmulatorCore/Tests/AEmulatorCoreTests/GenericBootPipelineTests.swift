@@ -19,6 +19,7 @@ final class GenericBootPipelineTests: XCTestCase {
         try makeZip(at: zip, entries: [
             ("system/bin/init", Data("#!/system/bin/sh\n".utf8), 0o100755),
             ("system/build.prop", Data("ro.product.cpu.abi=armeabi-v7a\nro.hardware=thunderg\n".utf8), 0o100644),
+            ("default.prop", Data("ro.hardware=msm7x30\nro.board.platform=msm7x30\n".utf8), 0o100644),
         ])
         let prepared = try GenericBootPipeline.prepare(
             romURL: zip, outputDirectory: directory.appendingPathComponent("out"),
@@ -26,13 +27,18 @@ final class GenericBootPipelineTests: XCTestCase {
         )
         XCTAssertEqual(prepared.format, .recoveryZip)
         XCTAssertEqual(prepared.hardware, "thunderg")
+        XCTAssertTrue(prepared.cmdline.contains("ignore_loglevel"))
+        XCTAssertTrue(prepared.cmdline.contains("loglevel=8"))
+        XCTAssertTrue(prepared.cmdline.contains("printk.devkmsg=on"))
+        XCTAssertFalse(prepared.cmdline.contains("quiet"))
+        XCTAssertEqual(prepared.cmdline.split(separator: " ").last, "console=ttyAMA0")
         let image = try XCTUnwrap(prepared.systemImageURL)
         let data = try Data(contentsOf: image)
         XCTAssertEqual(data[1080], 0x53)
         XCTAssertEqual(data[1081], 0xEF)
         let initrd = try Data(contentsOf: prepared.initrdURL)
         XCTAssertTrue(String(decoding: initrd, as: UTF8.self).contains("default.prop"))
-        XCTAssertTrue(String(decoding: initrd, as: UTF8.self).contains("ro.hardware=thunderg"))
+        XCTAssertTrue(String(decoding: initrd, as: UTF8.self).contains("ro.hardware=goldfish"))
     }
 
     func testSparseImageIsExpandedBeforeBoot() throws {

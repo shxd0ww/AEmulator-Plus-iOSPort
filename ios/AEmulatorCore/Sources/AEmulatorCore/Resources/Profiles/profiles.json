@@ -26,7 +26,15 @@
       "accel": "tcg,thread=multi,tb-size=256",
       "kernelFamily": "gki-5.15",
       "notes": "Default for arm64 Android 12+. Direct kernel boot, no vendor bootloader.",
-      "firmware": "none"
+      "firmware": "none",
+      "bootTimeouts": {
+        "firstSerialSeconds": 90,
+        "userspaceSeconds": 180,
+        "servicesSeconds": 240,
+        "graphicsSeconds": 480,
+        "hangSeconds": 90,
+        "heartbeatSeconds": 15
+      }
     },
     {
       "id": "android-aarch64-uefi-ramfb",
@@ -53,7 +61,15 @@
       ],
       "accel": "tcg,thread=multi,tb-size=256",
       "kernelFamily": "gki-5.15",
-      "notes": "Only for UEFI firmware; ramfb is never configured by direct kernel boot."
+      "notes": "Only for UEFI firmware; ramfb is never configured by direct kernel boot.",
+      "bootTimeouts": {
+        "firstSerialSeconds": 90,
+        "userspaceSeconds": 180,
+        "servicesSeconds": 240,
+        "graphicsSeconds": 480,
+        "hangSeconds": 90,
+        "heartbeatSeconds": 15
+      }
     },
     {
       "id": "android-arm32-virt",
@@ -80,7 +96,15 @@
       "accel": "tcg,thread=multi,tb-size=128",
       "kernelFamily": "android-4.19-arm32",
       "notes": "Legacy 32-bit ROMs. Device trees may need a board-specific profile.",
-      "firmware": "none"
+      "firmware": "none",
+      "bootTimeouts": {
+        "firstSerialSeconds": 120,
+        "userspaceSeconds": 240,
+        "servicesSeconds": 300,
+        "graphicsSeconds": 600,
+        "hangSeconds": 120,
+        "heartbeatSeconds": 20
+      }
     },
     {
       "id": "android-x86_64-pc",
@@ -103,7 +127,15 @@
       "accel": "tcg,thread=multi,tb-size=128",
       "kernelFamily": "android-x86-4.19",
       "notes": "Android-x86/BlissOS/Phoenix. VGA is the compatible console.",
-      "firmware": "none"
+      "firmware": "none",
+      "bootTimeouts": {
+        "firstSerialSeconds": 60,
+        "userspaceSeconds": 120,
+        "servicesSeconds": 180,
+        "graphicsSeconds": 300,
+        "hangSeconds": 60,
+        "heartbeatSeconds": 15
+      }
     }
   ]
 }

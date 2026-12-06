@@ -20,6 +20,10 @@ enum BootStage: String, CaseIterable {
     case firstSerialByte = "FIRST_SERIAL_BYTE"
     case kernelUserspace = "KERNEL_REACHED_USERSPACE"
     case framebuffer = "FB0_OR_DRM_SCANOUT"
+    case userspaceReached = "AEMU_USERSPACE_REACHED"
+    case initExec = "AEMU_INIT_EXEC"
+    case heartbeat = "AEMU_HEARTBEAT"
+    case kernelConsole = "KERNEL_CONSOLE_VISIBLE"
     case firstFrame = "FIRST_VALID_FRAME"
     case initStarted = "ANDROID_INIT_STARTED"
     case bootCompleted = "ANDROID_BOOT_COMPLETED"
@@ -32,10 +36,14 @@ enum BootStage: String, CaseIterable {
         case .firstSerialByte: return 2
         case .kernelUserspace: return 3
         case .framebuffer: return 4
-        case .firstFrame: return 5
-        case .initStarted: return 6
-        case .bootCompleted: return 7
-        case .failed: return 8
+        case .userspaceReached: return 5
+        case .initExec: return 6
+        case .heartbeat: return 7
+        case .kernelConsole: return 8
+        case .firstFrame: return 9
+        case .initStarted: return 10
+        case .bootCompleted: return 11
+        case .failed: return 12
         }
     }
 }
@@ -61,7 +69,12 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var serialTail = ""
     @Published private(set) var stderrTail = ""
     @Published private(set) var firstSerialAt: Date?
-    @Published private(set) var firstSerialTimeoutSeconds: TimeInterval = 60
+    @Published private(set) var lastSerialOutputAt: Date?
+    @Published private(set) var userspaceReachedAt: Date?
+    @Published private(set) var heartbeat: BootHeartbeat?
+    @Published private(set) var hangDiagnosis: BootHangDiagnosis?
+    @Published private(set) var firstSerialTimeoutSeconds: TimeInterval = 90
+    @Published private(set) var bootTimeouts = BootTimeouts()
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -81,6 +94,10 @@ final class QemuRunner: ObservableObject {
     private var displayTimeoutSeconds: TimeInterval = 300
     private var currentIsX86 = true
     private var serialFailureReported = false
+    private var reportedHangFailure: BootFailureClass?
+    private var lastHeartbeatAt: Date?
+    private var lastSerialText = ""
+    private var initExecSeen = false
     private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
 
@@ -137,8 +154,9 @@ final class QemuRunner: ObservableObject {
 
     func startProbe() {
         guard !running else { return }
-        displayTimeoutSeconds = 120
-        firstSerialTimeoutSeconds = 60
+        bootTimeouts = BootTimeouts()
+        displayTimeoutSeconds = bootTimeouts.graphicsSeconds
+        firstSerialTimeoutSeconds = bootTimeouts.firstSerialSeconds
         currentIsX86 = false
         guard let kernel = Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil),
               let initrd = Bundle.main.url(forResource: "initramfs-alpine-arm32", withExtension: nil) else {
@@ -162,7 +180,9 @@ final class QemuRunner: ObservableObject {
         guard !running else { return }
         switch format {
         case .androidX86ISO:
-            displayTimeoutSeconds = 300
+            bootTimeouts = BootTimeouts()
+            displayTimeoutSeconds = bootTimeouts.graphicsSeconds
+            firstSerialTimeoutSeconds = bootTimeouts.firstSerialSeconds
             currentIsX86 = true
             guard let arguments = baseArguments(target: Self.x86Target, memory: "2048", settings: settings) else { return }
             run(
@@ -237,8 +257,9 @@ final class QemuRunner: ObservableObject {
             vncStatus = "Kernel \(prepared.kernel.family) is not bundled"
             return
         }
-        displayTimeoutSeconds = 300
-        firstSerialTimeoutSeconds = 60
+        bootTimeouts = prepared.profile.resolvedBootTimeouts
+        displayTimeoutSeconds = bootTimeouts.graphicsSeconds
+        firstSerialTimeoutSeconds = bootTimeouts.firstSerialSeconds
         currentIsX86 = architecture == .x86 || architecture == .x86_64
         let memory = prepared.profile.architecture == .arm64 ? "1024" : "512"
         guard let arguments = baseArguments(
@@ -296,8 +317,16 @@ final class QemuRunner: ObservableObject {
         lastValidFrameAt = nil
         bootStage = .idle
         firstSerialAt = nil
+        lastSerialOutputAt = nil
+        userspaceReachedAt = nil
+        heartbeat = nil
+        hangDiagnosis = nil
         serialTail = ""
         stderrTail = ""
+        reportedHangFailure = nil
+        lastHeartbeatAt = nil
+        lastSerialText = ""
+        initExecSeen = false
     }
 
     func sendPointer(x: Int, y: Int, buttons: UInt8) {
@@ -468,9 +497,17 @@ final class QemuRunner: ObservableObject {
         lastValidFrameAt = nil
         bootStage = .qemuStarted
         firstSerialAt = nil
+        lastSerialOutputAt = nil
+        userspaceReachedAt = nil
+        heartbeat = nil
+        hangDiagnosis = nil
         serialTail = ""
         stderrTail = ""
         serialFailureReported = false
+        reportedHangFailure = nil
+        lastHeartbeatAt = nil
+        lastSerialText = ""
+        initExecSeen = false
         if let entry = displaySession.begin() {
             appendDisplayDiagnostic(entry.message)
         }
@@ -578,6 +615,11 @@ final class QemuRunner: ObservableObject {
 
     private func recordFrameReport(_ report: DisplayFrameReport, source: String) {
         guard running else { return }
+        if report.verdict == .kernelConsole {
+            displayPhase = .kernelConsole
+            displayDetail = "Kernel text console is visible; waiting for Android SurfaceFlinger."
+            advanceBootStage(.kernelConsole)
+        }
         if let entry = displaySession.record(report, source: source) {
             appendDisplayDiagnostic(entry.message)
             displayState = displaySession.snapshot.phase
@@ -632,6 +674,49 @@ final class QemuRunner: ObservableObject {
             return
         }
 
+        let liveness = BootLiveness(
+            firstSerialAt: firstSerialAt,
+            lastSerialAt: lastSerialOutputAt,
+            userspaceReached: userspaceReachedAt != nil,
+            initExec: initExecSeen,
+            heartbeat: heartbeat,
+            lastHeartbeatAt: lastHeartbeatAt
+        )
+        if let hang = BootHangDetector.classify(liveness: liveness, timeouts: bootTimeouts,
+                                                jitAvailable: false) {
+            hangDiagnosis = hang
+            if reportedHangFailure != hang.failure {
+                reportedHangFailure = hang.failure
+                appendDisplayDiagnostic("BOOT_DIAGNOSIS \(hang.failure.rawValue): \(hang.explanation)")
+            }
+            if let hint = hang.hint { displayDetail = "\(hang.explanation) \(hint)" }
+            else { displayDetail = hang.explanation }
+            switch hang.failure {
+            case .kernelUserspaceHang:
+                serialFailureReported = true
+                bootStage = .failed
+                let diagnosis = DisplayFailureDiagnosis(
+                    reason: .guestNoScanout,
+                    explanation: hang.explanation,
+                    fallback: "Capture the last serial lines and check the AEMU markers."
+                )
+                displayFailure = diagnosis
+                displayPhase = .failed
+                if let entry = displaySession.fail(reason: "BOOT_HANG: \(hang.explanation)") {
+                    appendDisplayDiagnostic(entry.message)
+                }
+                persistDisplaySession()
+                qmp?.disconnect()
+                qmpActive = false
+                shutdown?(2)
+                return
+            case .initRunningServicesFailed, .waitingForSurfaceFlinger:
+                displayPhase = .androidBooting
+            default:
+                break
+            }
+        }
+
         guard elapsed >= displayTimeoutSeconds else { return }
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
                                   encoding: .utf8)) ?? ""
@@ -673,9 +758,15 @@ final class QemuRunner: ObservableObject {
         serialTail = tail(serial, lines: 50)
         stderrTail = tail(errors, lines: 50)
 
+        if serial != lastSerialText {
+            lastSerialText = serial
+            lastSerialOutputAt = Date()
+        }
+
         if !serial.isEmpty {
             if firstSerialAt == nil {
                 firstSerialAt = Date()
+                lastSerialOutputAt = Date()
                 advanceBootStage(.firstSerialByte)
             }
             if serial.contains("aemu-init: stage=userspace") || serial.contains("aemu-init: stage=system-mounted") {
@@ -683,6 +774,21 @@ final class QemuRunner: ObservableObject {
             }
             if serial.contains("aemu-init: stage=fb0-present") || serial.contains("fb0:") || serial.contains("virtio_gpu") {
                 advanceBootStage(.framebuffer)
+            }
+            if BootMarkerParser.hasUserspaceReached(serial) {
+                if userspaceReachedAt == nil { userspaceReachedAt = Date() }
+                advanceBootStage(.userspaceReached)
+            }
+            if BootMarkerParser.hasInitExec(serial) {
+                initExecSeen = true
+                advanceBootStage(.initExec)
+            }
+            if let parsed = BootMarkerParser.latestHeartbeat(in: serial) {
+                if heartbeat?.uptimeSeconds != parsed.uptimeSeconds {
+                    lastHeartbeatAt = Date()
+                }
+                heartbeat = parsed
+                advanceBootStage(.heartbeat)
             }
             if serial.contains("aemu-init: stage=exec-userspace") || serial.contains("init: init first stage started") || serial.contains("init: starting service") {
                 advanceBootStage(.initStarted)
