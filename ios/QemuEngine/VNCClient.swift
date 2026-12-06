@@ -1,3 +1,4 @@
+import AEmulatorCore
 import CoreGraphics
 import Foundation
 
@@ -20,8 +21,10 @@ final class VNCClient {
     }
 
     var onFrame: ((CGImage) -> Void)?
+    var onFrameReport: ((DisplayFrameReport) -> Void)?
     var onSize: ((CGSize) -> Void)?
     var onStatus: ((String) -> Void)?
+    var onDiagnostic: ((String) -> Void)?
 
     private var input: InputStream?
     private var output: OutputStream?
@@ -123,7 +126,7 @@ final class VNCClient {
             return false
         }
         guard types.contains(1) else {
-            onStatus?("VNC authentication is not supported")
+            onDiagnostic?("VNC authentication is not supported")
             return false
         }
         write(Data([1]))
@@ -157,8 +160,9 @@ final class VNCClient {
 
     private func sendSetEncodings() {
         var message = Data([2, 0])
-        appendUInt16(&message, 2)
+        appendUInt16(&message, 3)
         appendUInt32(&message, 0)
+        appendUInt32(&message, 1)
         appendUInt32(&message, 0xFFFF_FF21)
         write(message)
     }
@@ -194,7 +198,7 @@ final class VNCClient {
                     _ = readExact(length)
                 }
             default:
-                onStatus?("Unexpected VNC message \(type)")
+                onDiagnostic?("Unexpected VNC message \(type)")
                 return
             }
         }
@@ -222,8 +226,25 @@ final class VNCClient {
                 continue
             }
 
+            if encoding == 1 {
+                guard let source = readExact(4) else { return false }
+                copyRect(
+                    fromX: Int(be16(source, 0)),
+                    fromY: Int(be16(source, 2)),
+                    toX: x,
+                    toY: y,
+                    width: rectWidth,
+                    height: rectHeight
+                )
+                changed = true
+                continue
+            }
+            if encoding == -224 {
+                continue
+            }
+
             guard encoding == 0, let format = pixelFormat else {
-                onStatus?("Unsupported VNC encoding \(encoding)")
+                onDiagnostic?("Unsupported VNC encoding \(encoding)")
                 return false
             }
             let byteCount = rectWidth * rectHeight * format.bytesPerPixel
@@ -239,6 +260,28 @@ final class VNCClient {
     }
 
     // MARK: Pixels
+
+    private func copyRect(fromX: Int, fromY: Int, toX: Int, toY: Int, width rectWidth: Int, height rectHeight: Int) {
+        guard fromX >= 0, fromY >= 0, toX >= 0, toY >= 0,
+              fromX + rectWidth <= width, toX + rectWidth <= width,
+              fromY + rectHeight <= height, toY + rectHeight <= height else { return }
+
+        var temp = [UInt8](repeating: 0, count: rectWidth * rectHeight * 4)
+        for row in 0..<rectHeight {
+            let source = ((fromY + row) * width + fromX) * 4
+            let destination = row * rectWidth * 4
+            for column in 0..<(rectWidth * 4) {
+                temp[destination + column] = framebuffer[source + column]
+            }
+        }
+        for row in 0..<rectHeight {
+            let source = row * rectWidth * 4
+            let destination = ((toY + row) * width + toX) * 4
+            for column in 0..<(rectWidth * 4) {
+                framebuffer[destination + column] = temp[source + column]
+            }
+        }
+    }
 
     private func blit(_ data: Data, x: Int, y: Int, width rectWidth: Int, height rectHeight: Int, format: PixelFormat) {
         let bytesPerPixel = format.bytesPerPixel
@@ -277,6 +320,12 @@ final class VNCClient {
             } else {
                 value = UInt32(pointer[1]) << 8 | UInt32(pointer[0])
             }
+        case 24:
+            if format.bigEndian {
+                value = UInt32(pointer[0]) << 16 | UInt32(pointer[1]) << 8 | UInt32(pointer[2])
+            } else {
+                value = UInt32(pointer[2]) << 16 | UInt32(pointer[1]) << 8 | UInt32(pointer[0])
+            }
         default:
             if format.bigEndian {
                 value = UInt32(pointer[0]) << 24 | UInt32(pointer[1]) << 16 |
@@ -300,6 +349,9 @@ final class VNCClient {
 
     private func publishFrame() {
         guard width > 0, height > 0 else { return }
+        let report = DisplayFrameClassifier.classify(rgba: framebuffer, width: width, height: height)
+        onFrameReport?(report)
+        guard report.isUsable else { return }
         let data = Data(framebuffer)
         guard let provider = CGDataProvider(data: data as CFData) else { return }
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)

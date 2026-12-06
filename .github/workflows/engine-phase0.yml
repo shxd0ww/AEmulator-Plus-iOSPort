@@ -1,0 +1,39 @@
+name: AEmulator engine Phase 0
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [engine/aemulator-user-mode]
+    paths:
+      - "native/ios_linux_abi/**"
+      - "scripts/build-aemu-ios.sh"
+      - ".github/workflows/engine-phase0.yml"
+
+jobs:
+  gate:
+    name: ARM hello gate (JIT + interpreter, restart)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install cmake ninja
+
+      - name: Build and run macOS arm64 gate
+        run: ./scripts/build-aemu-ios.sh macos
+
+      - name: Build iOS arm64 static library
+        run: ./scripts/build-aemu-ios.sh ios
+
+      - name: Convert framebuffer proof to PNG
+        run: python3 scripts/ppm-to-png.py framebuffer.ppm framebuffer.png
+
+      - name: Upload engine artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aemu-phase0
+          path: |
+            build/aemu-*/out
+            framebuffer.png
+          if-no-files-found: error

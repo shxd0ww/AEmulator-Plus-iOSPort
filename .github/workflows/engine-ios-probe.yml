@@ -1,0 +1,31 @@
+name: AEmulator engine iOS probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [engine/aemulator-user-mode]
+    paths:
+      - "engine/aemulator/ios/probe-qemu-ios.sh"
+      - ".github/workflows/engine-ios-probe.yml"
+      - "PORT_NOTES.md"
+
+jobs:
+  probe:
+    name: Probe QEMU arm-linux-user for iOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch upstream AEmulator Plus
+        run: |
+          git clone --depth 1 https://github.com/somerandomusernam2/AEmulator-Plus.git "$RUNNER_TEMP/AEmulator-Plus"
+
+      - name: Install QEMU build prerequisites
+        run: brew install glib pkg-config ninja
+
+      - name: Configure probe
+        continue-on-error: true
+        env:
+          AEMULATOR_UPSTREAM: ${{ runner.temp }}/AEmulator-Plus
+        run: ./engine/aemulator/ios/probe-qemu-ios.sh

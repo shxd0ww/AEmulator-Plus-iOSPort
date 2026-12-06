@@ -9,6 +9,12 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
     /// library entries that were added without a backing file.
     public var fileName: String?
     public var createdAt: Date
+    public var settings: RomSettings
+    /// Pre-boot compatibility tier from the read-only inspector. `nil` for
+    /// library entries imported before the compat layer existed.
+    public var compatTier: CompatTier?
+    public var compatSummary: String?
+    public var compatReport: RomReport?
 
     public init(
         id: UUID = UUID(),
@@ -16,7 +22,11 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
         folderID: UUID? = nil,
         format: FirmwareFormat = .unknown,
         fileName: String? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        settings: RomSettings = RomSettings(),
+        compatTier: CompatTier? = nil,
+        compatSummary: String? = nil,
+        compatReport: RomReport? = nil
     ) {
         self.id = id
         self.name = name
@@ -24,6 +34,29 @@ public struct Rom: Identifiable, Codable, Equatable, Sendable {
         self.format = format
         self.fileName = fileName
         self.createdAt = createdAt
+        self.settings = settings
+        self.compatTier = compatTier
+        self.compatSummary = compatSummary
+        self.compatReport = compatReport
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, folderID, format, fileName, createdAt, settings, compatTier, compatSummary, compatReport
+    }
+
+    /// Libraries written before per-ROM settings existed still decode.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
+        format = try container.decode(FirmwareFormat.self, forKey: .format)
+        fileName = try container.decodeIfPresent(String.self, forKey: .fileName)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        settings = try container.decodeIfPresent(RomSettings.self, forKey: .settings) ?? RomSettings()
+        compatTier = try container.decodeIfPresent(CompatTier.self, forKey: .compatTier)
+        compatSummary = try container.decodeIfPresent(String.self, forKey: .compatSummary)
+        compatReport = try container.decodeIfPresent(RomReport.self, forKey: .compatReport)
     }
 }
 
@@ -57,6 +90,11 @@ public struct RomLibrary: Codable, Equatable, Sendable {
 
     public mutating func removeRom(id: UUID) {
         roms.removeAll { $0.id == id }
+    }
+
+    public mutating func updateRom(_ rom: Rom) {
+        guard let index = roms.firstIndex(where: { $0.id == rom.id }) else { return }
+        roms[index] = rom
     }
 
     /// Classic-list drag: move rows in the flat ordered list. This mirrors

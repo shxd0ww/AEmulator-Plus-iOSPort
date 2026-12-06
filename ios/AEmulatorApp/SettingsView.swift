@@ -8,6 +8,28 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Engine", selection: $model.engineKind) {
+                        ForEach(EngineKind.allCases) { kind in
+                            Text(kind.title).tag(kind)
+                        }
+                    }
+
+                    Text(model.engineKind.detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                    if let reason = model.engineAvailability.unavailableReason {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Engine")
+                } footer: {
+                    Text("Only full-system QEMU is available locally. Remote and user-mode engines are separate paths and report their host-layer blockers instead of falling back to a different engine.")
+                }
+
+                Section {
                     Picker("Renderer", selection: $model.renderer) {
                         ForEach(RendererBackend.allCases) { backend in
                             Text(backend.displayName).tag(backend)
@@ -21,6 +43,8 @@ struct SettingsView: View {
 
                 Section("About") {
                     LabeledContent("App", value: "AEmulator for iOS")
+                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                    LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
                     LabeledContent("Upstream", value: "0.0.0.3.19 (Android)")
                     LabeledContent("License", value: "GPL-3.0")
                     Link(
@@ -30,7 +54,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("This build is the porting shell. The library, themes and renderer setting work; the emulator engine is not wired in yet.")
+                    Text("The QEMU system engine boots Android-x86 ISO and CWM/TWRP ZIP images. The compatibility adapter inspects each ROM, selects a hardware profile and kernel family, and prepares a sandbox bundle; a ROM is only marked as booting after a captured home frame and sys.boot_completed=1. Long-press a ROM and choose Edit ROM for its compatibility report, guest screen, DPI, RAM and CPU settings.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

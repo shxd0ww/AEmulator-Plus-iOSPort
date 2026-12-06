@@ -75,15 +75,6 @@ client.captureScreen(sys.argv[1])
 client.disconnect()
 PY
 
-python3 - "$WORK/screen.png" <<'PY'
-from PIL import Image
-import sys
-
-image = Image.open(sys.argv[1]).convert("RGB")
-colors = image.getcolors(maxcolors=1_000_000) or []
-nonblack = sum(count for count, color in colors if color != (0, 0, 0))
-print("vnc screenshot", image.size, "colors", len(colors), "nonblack", nonblack)
-assert nonblack > 1000, "VNC framebuffer is blank"
-PY
+python3 "$(cd "$(dirname "$0")" && pwd)/check-frame.py" "$WORK/screen.png"
 
 echo "display smoke OK"

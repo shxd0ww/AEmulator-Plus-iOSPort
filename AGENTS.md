@@ -41,3 +41,59 @@ xcodebuild -project AEmulator.xcodeproj -scheme AEmulator \
   these have no iOS equivalent and must be re-architected.
 - Renderer is user-selectable: ANGLE (Metal) or ANGLE (OpenGL). Metal is default.
 - Stay GPL-3.0; publish corresponding source for any distributed build.
+
+## Display proof (do not trust non-black pixel counts)
+
+QEMU's placeholder surface ("Guest has not initialized the display (yet).") has
+more than 1000 non-black pixels, so the old `nonblack > 1000` gate reported
+success without a guest frame. Use the classifier-backed probe instead:
+
+```sh
+scripts/display-proof.sh negative       # must fail the run
+scripts/display-proof.sh control-x86    # must produce a valid frame
+scripts/display-proof.sh android        # Android-x86 setup screen, not home
+```
+
+Evidence and the honest acceptance table are in `docs/DISPLAY-PROOF.md` and
+`docs/evidence/display/`. Android-x86 reaches its setup wizard; a phone-brand
+ROM reaching its own home screen remains unverified.
+
+## Generic ARM32 imported-ROM path
+
+- Build the kernel and Alpine probe with `scripts/build-arm32-virt-kernel.sh`.
+  It uses the AOSP `android12-5.10-lts` source, `multi_v7_defconfig`, and
+  `compat/kernel-configs/arm32-5.10.config`.
+- The imported ZIP path is: `RecoveryZip.prepare` extracts the vendor init and
+  converts `system/` to `system.img`; `GenericBootRamdisk` combines the vendor
+  init with `aemu-init`; QEMU boots `vmlinuz-arm32` (never the vendor kernel).
+- `aemu-init` mounts the ext4 system image, creates Android IDs and `/data`,
+  `/cache`, `/dev/socket`, then execs the vendor init.
+- Keep `ios/AEmulatorApp/Resources/boot/init.rc` free of `mkdir`/`chown`/
+  `mount` commands. Old vendor init binaries crash while parsing those; the
+  C init does that work before exec instead.
+- Current evidence: `docs/evidence/display/REPORT.md`. Alpine ARM32 scanout is
+  proven. A Novara 2.3 ROM reaches `aemu-init: stage=exec-android-init` and
+  starts its services, but vendor services SIGSEGV on 5.10; home screen is not
+  yet verified.
+
+## ARM32 SurfaceFlinger / gralloc on iOS (Dec 2026)
+
+- iOS has no Android pmem allocator. `gralloc.msm7x30` fails with
+  `couldn't open pmem`, `FramebufferNativeWindow` gets a null buffer, and
+  SurfaceFlinger SIGSEGVs before it registers its binder service. The boot
+  pipeline now always installs the generic `gralloc.default` module by keeping
+  `ro.hardware=goldfish` in the generated `default.prop` and dropping the ROM's
+  own `default.prop` (it would select the vendor module again).
+- Old Android init mounts tmpfs over `/dev` after the first-stage init has
+  created `/dev/log/*` FIFOs. Start SurfaceFlinger, zygote and bootanim from a
+  property trigger (`aemu.display.ready=1`) set by `aemu-init` after the tmpfs
+  mount, otherwise zygote opens the old log FIFO and blocks when it fills.
+- `aemu-init` must create `/data` and `/cache` mount points *before* calling
+  `mount(2)`; otherwise the persistent ext4 images silently fail to mount and
+  Dalvik re-verifies every framework class on every boot.
+- `/cache/dalvik-cache` is bind-mounted onto `/data/dalvik-cache` to reuse the
+  dexopt cache created by the ROM installer. Dalvik still re-verifies classes
+  under TCG; native iOS runs are much faster.
+- Under QEMU TCG, clearing the framebuffer through mmap is extremely slow
+  (~14 KB/s at 1280x800). This is a host-emulation artifact, not a guest bug;
+  use a smaller `video=` size for CI proof runs.

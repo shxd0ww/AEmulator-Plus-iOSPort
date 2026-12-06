@@ -1,0 +1,31 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c224c37..4b4d54b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -278,6 +278,7 @@ else()
+     endif()
+ 
+     set(EXTRA_CFLAGS "--extra-cflags=")
++    set(EXTRA_LDFLAGS "--extra-ldflags=")
+     if(UNICORN_HAS_X86)
+         set(EXTRA_CFLAGS "${EXTRA_CFLAGS}-DUNICORN_HAS_X86 ")
+     endif()
+@@ -326,6 +327,10 @@ else()
+     if (CMAKE_OSX_SYSROOT)
+         # https://github.com/unicorn-engine/unicorn/issues/1917
+         set (EXTRA_CFLAGS "${EXTRA_CFLAGS} -isysroot ${CMAKE_OSX_SYSROOT} ")
++        if (CMAKE_OSX_SYSROOT MATCHES "iPhone")
++            set (EXTRA_CFLAGS "${EXTRA_CFLAGS} -target arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET} ")
++            set (EXTRA_LDFLAGS "${EXTRA_LDFLAGS} -target arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET} -isysroot ${CMAKE_OSX_SYSROOT} ")
++        endif()
+     endif()
+ 
+     set(TARGET_LIST "--target-list=")
+@@ -365,6 +370,7 @@ else()
+     execute_process(COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/qemu/configure
+         --cc=${CMAKE_C_COMPILER}
+         ${EXTRA_CFLAGS}
++        ${EXTRA_LDFLAGS}
+         ${TARGET_LIST}
+         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+     )

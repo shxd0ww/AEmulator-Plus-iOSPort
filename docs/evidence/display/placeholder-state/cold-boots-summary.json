@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "guest": "alpine-aarch64-cold-boots",
+  "runs": 20,
+  "passed": true,
+  "placeholder_runs": 0,
+  "valid_runs": 20,
+  "reports": [
+    "run-01/report.json",
+    "run-02/report.json",
+    "run-03/report.json",
+    "run-04/report.json",
+    "run-05/report.json",
+    "run-06/report.json",
+    "run-07/report.json",
+    "run-08/report.json",
+    "run-09/report.json",
+    "run-10/report.json",
+    "run-11/report.json",
+    "run-12/report.json",
+    "run-13/report.json",
+    "run-14/report.json",
+    "run-15/report.json",
+    "run-16/report.json",
+    "run-17/report.json",
+    "run-18/report.json",
+    "run-19/report.json",
+    "run-20/report.json"
+  ]
+}

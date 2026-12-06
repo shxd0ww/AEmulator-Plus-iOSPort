@@ -1,0 +1,136 @@
+import Foundation
+
+/// A guest screen size. `0 × 0` means "follow whatever the guest reports".
+public struct DisplayResolution: Identifiable, Hashable, Sendable {
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
+    public var id: String { "\(width)x\(height)" }
+    public var isAutomatic: Bool { width <= 0 || height <= 0 }
+    public var label: String { isAutomatic ? "Automatic (guest)" : "\(width)×\(height)" }
+    public var aspectRatio: Double? {
+        guard width > 0, height > 0 else { return nil }
+        return Double(width) / Double(height)
+    }
+
+    public static let automatic = DisplayResolution(width: 0, height: 0)
+
+    /// The portrait sizes AEmulator Plus offers, in its order.
+    public static let portrait: [DisplayResolution] = [
+        (280, 280), (320, 320), (360, 360), (320, 480), (480, 800),
+        (540, 960), (720, 1280), (720, 1560), (768, 1280), (1080, 1920),
+        (1536, 2048), (1080, 2160), (1080, 2340), (1080, 2400), (1200, 2560),
+        (1440, 2560), (1800, 2560), (1440, 2960), (1440, 3200),
+    ].map { DisplayResolution(width: $0.0, height: $0.1) }
+
+    public static let landscape: [DisplayResolution] = portrait
+        .filter { $0.width != $0.height }
+        .map { DisplayResolution(width: $0.height, height: $0.width) }
+
+    public static let all: [DisplayResolution] = [automatic] + portrait + landscape
+}
+
+public enum RomMemoryMode: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
+    case light
+    case medium
+    case aggressive
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .light: return "Light"
+        case .medium: return "Medium"
+        case .aggressive: return "Aggressive"
+        }
+    }
+}
+
+/// Per-ROM settings. The display, RAM and CPU values are applied to the QEMU
+/// guest; guest-side switches are stored so an imported AEmulator Plus setup
+/// keeps its intent, even where the system engine cannot enforce them.
+public struct RomSettings: Codable, Equatable, Sendable {
+    public var width: Int
+    public var height: Int
+    public var density: Int
+    public var refreshRate: Int
+    public var keepScreenOn: Bool
+
+    public var gpu: Bool
+    public var hwui: Bool
+    public var jit: Bool
+    public var fullDexopt: Bool
+
+    public var ramMB: Int
+    public var cpuCores: Int
+    public var lowRam: Bool
+    public var memoryMode: RomMemoryMode
+
+    public var netProxy: Bool
+    public var netDebug: Bool
+    public var vpn: Bool
+
+    /// Optional so older persisted settings decode unchanged.
+    public var snapshot: SnapshotSettings?
+
+    public var keyboard: Bool
+    public var mouse: Bool
+    public var trackball: Bool
+    public var showNavBar: Bool
+    public var showFrame: Bool
+
+    public init() {
+        width = 0
+        height = 0
+        density = 0
+        refreshRate = 60
+        keepScreenOn = true
+        gpu = true
+        hwui = true
+        jit = true
+        fullDexopt = false
+        ramMB = 0
+        cpuCores = 2
+        lowRam = false
+        memoryMode = .medium
+        netProxy = true
+        netDebug = false
+        vpn = true
+        keyboard = false
+        mouse = false
+        trackball = false
+        showNavBar = true
+        showFrame = false
+    }
+
+    public var resolution: DisplayResolution {
+        DisplayResolution(width: width, height: height)
+    }
+
+    public var resolutionLabel: String { resolution.label }
+
+    public var aspectRatio: Double? { resolution.aspectRatio }
+
+    public var snapshotSettings: SnapshotSettings {
+        snapshot ?? SnapshotSettings()
+    }
+
+    public func clamped() -> RomSettings {
+        var value = self
+        if value.width > 0 { value.width = min(max(value.width, 240), 3840) }
+        if value.height > 0 { value.height = min(max(value.height, 240), 3840) }
+        if value.width == 0 || value.height == 0 {
+            value.width = 0
+            value.height = 0
+        }
+        if value.density > 0 { value.density = min(max(value.density, 80), 640) }
+        value.refreshRate = min(max(value.refreshRate, 10), 240)
+        if value.ramMB > 0 { value.ramMB = min(max(value.ramMB, 256), 8192) }
+        value.cpuCores = min(max(value.cpuCores, 1), 8)
+        return value
+    }
+}

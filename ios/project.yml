@@ -25,9 +25,26 @@ targets:
       - path: QemuProbe/Resources/qemu
         type: folder
         buildPhase: resources
+      - path: QemuProbe/Resources/vmlinuz
+        buildPhase: resources
+      - path: QemuProbe/Resources/initramfs
+        buildPhase: resources
+      - path: QemuProbe/Resources/vmlinuz-arm32
+        buildPhase: resources
+      - path: QemuProbe/Resources/initramfs-alpine-arm32
+        buildPhase: resources
+      - path: QemuProbe/Resources/aemu-init
+        buildPhase: resources
+      - path: AEmulatorApp/Resources/boot
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: AEmulatorCore
       - framework: QemuProbe/Frameworks/qemu-x86_64-softmmu.framework
+        embed: true
+        link: false
+        platformFilter: iOS
+      - framework: QemuProbe/Frameworks/qemu-aarch64-softmmu.framework
         embed: true
         link: false
         platformFilter: iOS
@@ -119,8 +136,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aemu.ios
         PRODUCT_NAME: AEmulator
-        MARKETING_VERSION: "0.0.0.3.19-ios.1"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.0.0.3.19-ios.2"
+        CURRENT_PROJECT_VERSION: "2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: AEmulator
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
@@ -131,6 +148,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: AEmulatorApp/AemuIOS-Bridging-Header.h
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/../native/ios_linux_abi"
+        LIBRARY_SEARCH_PATHS[sdk=iphoneos*]: "$(SRCROOT)/../build/aemu-ios/out"
+        OTHER_LDFLAGS[sdk=iphoneos*]: "$(inherited) -Wl,-force_load,$(SRCROOT)/../build/aemu-ios/out/libaemu_ios.a -Wl,-u,_aemu_run"
 
   AEmulatorTests:
     type: bundle.unit-test

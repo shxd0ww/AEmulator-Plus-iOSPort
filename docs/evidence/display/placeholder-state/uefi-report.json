@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-06T02:46:23.343831+00:00",
+  "guest": "alpine-aarch64-uefi-ramfb",
+  "index": 1,
+  "command": [
+    "qemu-system-aarch64",
+    "-machine",
+    "virt,gic-version=3",
+    "-accel",
+    "tcg,thread=multi",
+    "-cpu",
+    "max",
+    "-smp",
+    "2",
+    "-m",
+    "2048",
+    "-nodefaults",
+    "-display",
+    "none",
+    "-vnc",
+    "127.0.0.1:5",
+    "-device",
+    "ramfb",
+    "-device",
+    "qemu-xhci",
+    "-device",
+    "usb-kbd",
+    "-device",
+    "usb-tablet",
+    "-bios",
+    "/usr/share/AAVMF/AAVMF_CODE.fd",
+    "-cdrom",
+    "/tmp/aemu-display/cache/alpine-virt-aarch64.iso",
+    "-boot",
+    "d",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-qmp",
+    "tcp:127.0.0.1:4871,server=on,wait=off",
+    "-serial",
+    "file:/tmp/aemu-display/uefi/run-01/serial.log"
+  ],
+  "qemu_version": [
+    "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)"
+  ],
+  "qmp": {
+    "status": {
+      "return": {
+        "status": "running",
+        "running": true
+      }
+    },
+    "display_options": {
+      "return": {
+        "type": "none"
+      }
+    },
+    "qmp_schema_commands": 1155,
+    "chardev": "compat_monitor0: filename=tcp:127.0.0.1:4871,server=on <-> 127.0.0.1:35132\r\nserial0: filename=file\r\n",
+    "graphic_devices": [
+      null
+    ],
+    "heads": [
+      0
+    ]
+  },
+  "qtree": "bus: main-system-bus\r\n  type System\r\n  dev: ramfb, id \"\"\r\n    x-migrate = true\r\n  dev: platform-bus-device, id \"platform-bus-device\"\r\n    gpio-out \"sysbus-irq\" 64\r\n    num_irqs = 64 (0x40)\r\n    mmio_size = 33554432 (0x2000000)\r\n    mmio ffffffffffffffff/0000000002000000\r\n  dev: fw_cfg_mem, id \"\"\r\n    data_width = 8 (0x8)\r\n    dma_enabled = true\r\n    x-file-slots = 32 (0x20)\r\n    acpi-mr-restore = true\r\n    mmio 0000000009020008/0000000000000002\r\n    mmio 0000000009020000/0000000000000008\r\n    mmio 0000000009020010/0000000000000008\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003e00/0000000000000200\r\n    bus: virtio-mmio-bus.31\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003c00/0000000000000200\r\n    bus: virtio-mmio-bus.30\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003a00/0000000000000200\r\n    bus: virtio-mmio-bus.29\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003800/0000000000000200\r\n    bus: virtio-mmio-bus.28\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003600/0000000000000200\r\n    bus: virtio-mmio-bus.27\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003400/0000000000000200\r\n    bus: virtio-mmio-bus.26\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003200/0000000000000200\r\n    bus: virtio-mmio-bus.25\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a003000/0000000000000200\r\n    bus: virtio-mmio-bus.24\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002e00/0000000000000200\r\n    bus: virtio-mmio-bus.23\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002c00/0000000000000200\r\n    bus: virtio-mmio-bus.22\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002a00/0000000000000200\r\n    bus: virtio-mmio-bus.21\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002800/0000000000000200\r\n    bus: virtio-mmio-bus.20\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002600/0000000000000200\r\n    bus: virtio-mmio-bus.19\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002400/0000000000000200\r\n    bus: virtio-mmio-bus.18\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002200/0000000000000200\r\n    bus: virtio-mmio-bus.17\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a002000/0000000000000200\r\n    bus: virtio-mmio-bus.16\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001e00/0000000000000200\r\n    bus: virtio-mmio-bus.15\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001c00/0000000000000200\r\n    bus: virtio-mmio-bus.14\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001a00/0000000000000200\r\n    bus: virtio-mmio-bus.13\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001800/0000000000000200\r\n    bus: virtio-mmio-bus.12\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001600/0000000000000200\r\n    bus: virtio-mmio-bus.11\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001400/0000000000000200\r\n    bus: virtio-mmio-bus.10\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001200/0000000000000200\r\n    bus: virtio-mmio-bus.9\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a001000/0000000000000200\r\n    bus: virtio-mmio-bus.8\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000e00/0000000000000200\r\n    bus: virtio-mmio-bus.7\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000c00/0000000000000200\r\n    bus: virtio-mmio-bus.6\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000a00/0000000000000200\r\n    bus: virtio-mmio-bus.5\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000800/0000000000000200\r\n    bus: virtio-mmio-bus.4\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000600/0000000000000200\r\n    bus: virtio-mmio-bus.3\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000400/0000000000000200\r\n    bus: virtio-mmio-bus.2\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000200/0000000000000200\r\n    bus: virtio-mmio-bus.1\r\n      type virtio-mmio-bus\r\n  dev: virtio-mmio, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    format_transport_address = true\r\n    force-legacy = true\r\n    ioeventfd = true\r\n    mmio 000000000a000000/0000000000000200\r\n    bus: virtio-mmio-bus.0\r\n      type virtio-mmio-bus\r\n  dev: acpi-ged, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    ged-event = 2 (0x2)\r\n    mmio 0000000009080000/0000000000000004\r\n    mmio 0000000009070000/0000000000000018\r\n    mmio ffffffffffffffff/0000000000000003\r\n  dev: gpex-pcihost, id \"\"\r\n    gpio-out \"sysbus-irq\" 4\r\n    allow-unmapped-accesses = true\r\n    x-ecam-base = 0 (0x0)\r\n    x-ecam-size = 0 (0 B)\r\n    x-pio-base = 0 (0x0)\r\n    x-pio-size = 0 (0 B)\r\n    x-below-4g-mmio-base = 0 (0x0)\r\n    x-below-4g-mmio-size = 0 (0 B)\r\n    x-above-4g-mmio-base = 0 (0x0)\r\n    x-above-4g-mmio-size = 0 (0 B)\r\n    num-irqs = 4 (0x4)\r\n    x-config-reg-migration-enabled = true\r\n    bypass-iommu = false\r\n    mmio ffffffffffffffff/0000000010000000\r\n    mmio ffffffffffffffff/ffffffffffffffff\r\n    mmio 000000003eff0000/0000000000010000\r\n    bus: pcie.0\r\n      type PCIE\r\n      dev: virtio-blk-pci, id \"\"\r\n        disable-legacy = \"off\"\r\n        disable-modern = false\r\n        class = 0 (0x0)\r\n        ioeventfd = true\r\n        vectors = 3 (0x3)\r\n        virtio-pci-bus-master-bug-migration = false\r\n        migrate-extra = true\r\n        modern-pio-notify = false\r\n        x-disable-pcie = false\r\n        page-per-vq = false\r\n        x-ignore-backend-features = false\r\n        ats = false\r\n        x-ats-page-aligned = true\r\n        x-pcie-deverr-init = true\r\n        x-pcie-lnkctl-init = true\r\n        x-pcie-pm-init = true\r\n        x-pcie-pm-no-soft-reset = false\r\n        x-pcie-flr-init = true\r\n        aer = false\r\n        addr = 02.0\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class SCSI controller, addr 00:02.0, pci id 1af4:1001 (sub 1af4:0002)\r\n        bar 0: i/o at 0xffffffffffffffff [0x7e]\r\n        bar 1: mem at 0xffffffffffffffff [0xffe]\r\n        bar 4: mem at 0xffffffffffffffff [0x3ffe]\r\n        bus: virtio-bus\r\n          type virtio-pci-bus\r\n          dev: virtio-blk-device, id \"\"\r\n            drive = \"virtio2\"\r\n            backend_defaults = \"auto\"\r\n            logical_block_size = 512 (512 B)\r\n            physical_block_size = 512 (512 B)\r\n            min_io_size = 0 (0 B)\r\n            opt_io_size = 0 (0 B)\r\n            discard_granularity = 4294967295 (4 GiB)\r\n            write-cache = \"auto\"\r\n            share-rw = false\r\n            account-invalid = \"auto\"\r\n            account-failed = \"auto\"\r\n            rerror = \"auto\"\r\n            werror = \"auto\"\r\n            cyls = 140 (0x8c)\r\n            heads = 16 (0x10)\r\n            secs = 63 (0x3f)\r\n            lcyls = 0 (0x0)\r\n            lheads = 0 (0x0)\r\n            lsecs = 0 (0x0)\r\n            serial = \"\"\r\n            config-wce = true\r\n            request-merging = true\r\n            num-queues = 2 (0x2)\r\n            queue-size = 256 (0x100)\r\n            seg-max-adjust = true\r\n            iothread-vq-mapping = <null>\r\n            discard = true\r\n            report-discard-granularity = true\r\n            write-zeroes = true\r\n            max-discard-sectors = 4194303 (0x3fffff)\r\n            max-write-zeroes-sectors = 4194303 (0x3fffff)\r\n            x-enable-wce-if-config-wce = true\r\n            indirect_desc = true\r\n            event_idx = true\r\n            notify_on_empty = true\r\n            any_layout = true\r\n            iommu_platform = false\r\n            packed = false\r\n            queue_reset = true\r\n            in_order = false\r\n            use-started = true\r\n            use-disabled-flag = true\r\n            x-disable-legacy-check = false\r\n      dev: qemu-xhci, id \"\"\r\n        msi = \"off\"\r\n        msix = \"auto\"\r\n        conditional-intr-mapping = false\r\n        addr = 01.0\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class USB controller, addr 00:01.0, pci id 1b36:000d (sub 1af4:1100)\r\n        bar 0: mem at 0xffffffffffffffff [0x3ffe]\r\n        bus: usb-bus.0\r\n          type usb-bus\r\n          dev: usb-tablet, id \"\"\r\n            usb_version = 2 (0x2)\r\n            display = \"\"\r\n            head = 0 (0x0)\r\n            port = \"\"\r\n            serial = \"\"\r\n            msos-desc = true\r\n            pcap = \"\"\r\n            addr 0.0, port 2, speed 480, name QEMU USB Tablet, attached\r\n          dev: usb-kbd, id \"\"\r\n            usb_version = 2 (0x2)\r\n            display = \"\"\r\n            port = \"\"\r\n            serial = \"\"\r\n            msos-desc = true\r\n            pcap = \"\"\r\n            addr 0.0, port 1, speed 480, name QEMU USB Keyboard, attached\r\n      dev: gpex-root, id \"\"\r\n        addr = 00.0\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class Host bridge, addr 00:00.0, pci id 1b36:0008 (sub 1af4:1100)\r\n  dev: pl031, id \"\"\r\n    gpio-out \"sysbus-irq\" 1\r\n    migrate-tick-offset = true\r\n    mmio 0000000009010000/0000000000001000\r\n  dev: pl011, id \"\"\r\n    gpio-out \"sysbus-irq\" 6\r\n    clock-in \"clk\" freq_hz=0 Hz\r\n    chardev = \"serial0\"\r\n    migrate-clk = true\r\n    mmio ffffffffffffffff/0000000000001000\r\n  dev: arm-gicv3-its, id \"\"\r\n    mmio 0000000008080000/0000000000020000\r\n  dev: arm-gicv3, id \"\"\r\n    gpio-out \"sysbus-irq\" 12\r\n    gpio-in \"\" 320\r\n    num-cpu = 2 (0x2)\r\n    num-irq = 288 (0x120)\r\n    revision = 3 (0x3)\r\n    has-lpi = true\r\n    has-nmi = true\r\n    has-security-extensions = false\r\n    force-8-bit-prio = false\r\n    redist-region-count = 2 (0x2)\r\n    mmio 0000000008000000/0000000000010000\r\n    mmio 00000000080a0000/0000000000040000\r\n  dev: cfi.pflash01, id \"\"\r\n    drive = \"\"\r\n    num-blocks = 256 (0x100)\r\n    sector-length = 262144 (0x40000)\r\n    width = 4 (0x4)\r\n    device-width = 2 (0x2)\r\n    max-device-width = 2 (0x2)\r\n    big-endian = false\r\n    secure = false\r\n    id0 = 137 (0x89)\r\n    id1 = 24 (0x18)\r\n    id2 = 0 (0x0)\r\n    id3 = 0 (0x0)\r\n    name = \"virt.flash1\"\r\n    old-multiple-chip-handling = false\r\n    mmio ffffffffffffffff/0000000004000000\r\n  dev: cfi.pflash01, id \"\"\r\n    drive = \"\"\r\n    num-blocks = 256 (0x100)\r\n    sector-length = 262144 (0x40000)\r\n    width = 4 (0x4)\r\n    device-width = 2 (0x2)\r\n    max-device-width = 2 (0x2)\r\n    big-endian = false\r\n    secure = false\r\n    id0 = 137 (0x89)\r\n    id1 = 24 (0x18)\r\n    id2 = 0 (0x0)\r\n    id3 = 0 (0x0)\r\n    name = \"virt.flash0\"\r\n    old-multiple-chip-handling = false\r\n    mmio ffffffffffffffff/0000000004000000\r\n",
+  "frames": [
+    {
+      "path": "/tmp/aemu-display/uefi/run-01/frames/t010-default-head0.ppm",
+      "png": "/tmp/aemu-display/uefi/run-01/frames/t010-default-head0.png",
+      "device": null,
+      "head": 0,
+      "at": 10.0,
+      "width": 800,
+      "height": 600,
+      "verdict": "uniform",
+      "non_dark_pixels": 548,
+      "unique_colors": 2,
+      "variance": 0.000405,
+      "text_rows": 20,
+      "text_bounds": [
+        0,
+        6,
+        172,
+        61
+      ],
+      "ocr": "Booting \u201cLinux virt\u2019",
+      "reason": "frame is a single flat colour"
+    },
+    {
+      "path": "/tmp/aemu-display/uefi/run-01/frames/t030-default-head0.ppm",
+      "png": "/tmp/aemu-display/uefi/run-01/frames/t030-default-head0.png",
+      "device": null,
+      "head": 0,
+      "at": 30.0,
+      "width": 800,
+      "height": 600,
+      "verdict": "blank",
+      "non_dark_pixels": 0,
+      "unique_colors": 1,
+      "variance": 0.0,
+      "text_rows": 0,
+      "text_bounds": [],
+      "ocr": "",
+      "reason": "frame is uniformly dark"
+    },
+    {
+      "path": "/tmp/aemu-display/uefi/run-01/frames/t060-default-head0.ppm",
+      "png": "/tmp/aemu-display/uefi/run-01/frames/t060-default-head0.png",
+      "device": null,
+      "head": 0,
+      "at": 60.0,
+      "width": 800,
+      "height": 600,
+      "verdict": "valid",
+      "non_dark_pixels": 2191,
+      "unique_colors": 2,
+      "variance": 0.002019,
+      "text_rows": 40,
+      "text_bounds": [
+        0,
+        18,
+        365,
+        79
+      ],
+      "ocr": "Welcome to Alpine Linux 3.20\nKernel] 6.6.49-0-virt on an aarch64 (/deu/tty1)\n\nlocalhost login: _",
+      "reason": "frame contains guest-drawn pixels"
+    },
+    {
+      "path": "/tmp/aemu-display/uefi/run-01/frames/t120-default-head0.ppm",
+      "png": "/tmp/aemu-display/uefi/run-01/frames/t120-default-head0.png",
+      "device": null,
+      "head": 0,
+      "at": 120.0,
+      "width": 800,
+      "height": 600,
+      "verdict": "valid",
+      "non_dark_pixels": 2175,
+      "unique_colors": 2,
+      "variance": 0.002005,
+      "text_rows": 39,
+      "text_bounds": [
+        0,
+        18,
+        365,
+        78
+      ],
+      "ocr": "Welcome to Alpine Linux 3.20\nKernel] 6.6.49-0-virt on an aarch64 (/deu/tty1)\n\nlocalhost login:",
+      "reason": "frame contains guest-drawn pixels"
+    }
+  ],
+  "final_checkpoint": 120.0,
+  "final_valid": true,
+  "any_placeholder": false,
+  "any_valid": true,
+  "first_placeholder_at": null,
+  "last_placeholder_at": null,
+  "first_valid_frame_at": 60.0,
+  "placeholder_rejections": 0,
+  "valid_frames": 2,
+  "placeholders_after_valid": [],
+  "serial_tail": "                             \u001b8\u001b[0K\u001b7 26% ###########                                 \u001b8\u001b[0K\u001b7 27% ############                                \u001b8\u001b[0K\u001b7 28% ############                                \u001b8\u001b[0K\u001b7 29% ############                                \u001b8\u001b[0K\u001b7 29% #############                               \u001b8\u001b[0K\u001b7 30% #############                               \u001b8\u001b[0K\u001b7 31% #############                               \u001b8\u001b[0K\u001b7 32% ##############                              \u001b8\u001b[0K\u001b7 33% ##############                              \u001b8\u001b[0K\u001b7 34% ###############                             \u001b8\u001b[0K\u001b7 35% ###############                             \u001b8\u001b[0K\u001b7 36% ###############                             \u001b8\u001b[0K\u001b7 36% ################                            \u001b8\u001b[0K\u001b7 37% ################                            \u001b8\u001b[0K\u001b7 38% ################                            \u001b8\u001b[0K\u001b7 38% #################                           \u001b8\u001b[0K\u001b7 39% #################                           \u001b8\u001b[0K\u001b7 40% #################                           \u001b8\u001b[0K\u001b7 40% ##################                          \u001b8\u001b[0K\u001b7 41% ##################                          \u001b8\u001b[0K\u001b7 42% ##################                          \u001b8\u001b[0K\u001b7 43% ##################                          \u001b8\u001b[0K\u001b7 43% ###################                         \u001b8\u001b[0K\u001b7 44% ###################                         \u001b8\u001b[0K\u001b7 45% ###################                         \u001b8\u001b[0K\u001b7 45% ####################                        \u001b8\u001b[0K\u001b7 46% ####################                        \u001b8\u001b[0K\u001b7 47% ####################                        \u001b8\u001b[0K\u001b7 47% #####################                       \u001b8\u001b[0K\u001b7 49% #####################                       \u001b8\u001b[0K\u001b7 62% ###########################                 \u001b8\u001b[0K\u001b7 75% #################################           \u001b8\u001b[0K\u001b7 77% ##################################          \u001b8\u001b[0K\u001b7 78% ##################################          \u001b8\u001b[0K\u001b7 79% ##################################          \u001b8\u001b[0K\u001b7 80% ###################################         \u001b8\u001b[0K\u001b7 86% #####################################       \u001b8\u001b[0K\u001b7 86% ######################################      \u001b8\u001b[0K\u001b7 87% ######################################      \u001b8\u001b[0K\u001b7 88% #######################################     \u001b8\u001b[0K\u001b7 90% #######################################     \u001b8\u001b[0K\u001b7 90% ########################################    \u001b8\u001b[0K\u001b7 91% ########################################    \u001b8\u001b[0K\u001b7 92% ########################################    \u001b8\u001b[0K\u001b7 93% #########################################   \u001b8\u001b[0K\u001b7 94% #########################################   \u001b8\u001b[0K\u001b7100% ############################################\u001b8\u001b[0K\n\n   OpenRC 0.54 is starting up Linux 6.6.49-0-virt (aarch64)\n\n * /proc is already mounted\n * Mounting /run ... [ ok ]\n * /run/openrc: creating directory\n * /run/lock: creating directory\n * /run/lock: correcting owner\n * Caching service dependencies ... [ ok ]\n * Remounting devtmpfs on /dev ... [ ok ]\n * Mounting /dev/mqueue ... [ ok ]\n * Mounting modloop  ... * Verifying modloop\n [ ok ]\n * Mounting security filesystem ... [ ok ]\n * Mounting debug filesystem ... [ ok ]\n * Mounting persistent storage (pstore) filesystem ... [ ok ]\n * Mounting efivarfs filesystem ... [ ok ]\n * Starting busybox mdev ... [ ok ]\n * Scanning hardware for mdev ... [ ok ]\n * Loading hardware drivers ... [ ok ]\n * Loading modules ... [ ok ]\n * Setting system clock using the hardware clock [UTC] ... [ ok ]\n * Checking local filesystems  ... [ ok ]\n * Remounting filesystems ... [ ok ]\n * Mounting local filesystems ... [ ok ]\n * Configuring kernel parameters ... [ ok ]\n * Migrating /var/lock to /run/lock ... [ ok ]\n * Creating user login records ... [ ok ]\n * Cleaning /tmp directory ... [ ok ]\n * Setting hostname ... [ ok ]\n * Starting busybox syslog ... [ ok ]\n * Starting firstboot ... [ ok ]\n\n\nWelcome to Alpine Linux 3.20\n\nKernel 6.6.49-0-virt on an aarch64 (/dev/ttyAMA0)\n\n\n\nlocalhost login: ",
+  "errors": [],
+  "passed": true
+}

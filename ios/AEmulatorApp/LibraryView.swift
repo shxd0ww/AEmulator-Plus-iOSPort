@@ -11,6 +11,7 @@ struct LibraryView: View {
     @State private var renamingFolder: RomFolder?
     @State private var renameText = ""
     @State private var draggedID: UUID?
+    @State private var editingRom: Rom?
 
     private var rootRoms: [Rom] { model.library.roms(in: nil) }
 
@@ -30,6 +31,10 @@ struct LibraryView: View {
             .overlay(alignment: .bottomTrailing) { galleryButton }
             .sheet(isPresented: $model.isGalleryPresented) {
                 RomGalleryView()
+                    .environmentObject(model)
+            }
+            .sheet(item: $editingRom) { rom in
+                RomEditorView(rom: rom)
                     .environmentObject(model)
             }
             .alert("New folder", isPresented: $showNewFolder) {
@@ -195,6 +200,11 @@ struct LibraryView: View {
     @ViewBuilder
     private func contextMenu(for rom: Rom) -> some View {
         Button {
+            editingRom = rom
+        } label: {
+            Label("Edit ROM", systemImage: "slider.horizontal.3")
+        }
+        Button {
             model.launch(rom)
         } label: {
             Label("Boot Image", systemImage: "play.fill")
@@ -289,9 +299,16 @@ private struct RomRow: View {
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(rom.name).font(.body)
-                Text(rom.format.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(rom.format.displayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let tier = rom.compatTier {
+                        Text(tier.title)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(CompatTierStyle.color(for: tier))
+                    }
+                }
             }
             Spacer()
             if rom.format.isBootableFirmware {
@@ -339,10 +356,18 @@ private struct RomCard: View {
                     .accessibilityHint("Starts this ROM in the QEMU engine")
                 }
             Text(rom.name).font(.subheadline.weight(.medium)).lineLimit(2)
-            Text(rom.format.displayName)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(rom.format.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let tier = rom.compatTier {
+                    Text(tier.title)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(CompatTierStyle.color(for: tier))
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground)))
@@ -368,5 +393,19 @@ private struct RomGridDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         dragged = nil
         return true
+    }
+}
+
+
+private enum CompatTierStyle {
+    static func color(for tier: CompatTier) -> Color {
+        switch tier {
+        case .bootsToHome: return .green
+        case .bootsWithIssues: return .orange
+        case .bootsToRecovery: return .yellow
+        case .doesNotBoot: return .red
+        case .unsupported: return .secondary
+        case .untested: return .blue
+        }
     }
 }
