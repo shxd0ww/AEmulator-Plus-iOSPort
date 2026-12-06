@@ -58,6 +58,28 @@ final class QMPDisplay {
         output?.close()
     }
 
+    /// Save QEMU VM state plus every writable qcow2 disk. `savevm` is an HMP
+    /// command; QMP exposes it through human-monitor-command.
+    func saveSnapshot(_ name: String, completion: @escaping (Result<String, Error>) -> Void) {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self, self.ready else {
+                completion(.failure(NSError(domain: "QMP", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "QMP is not connected"])))
+                return
+            }
+            let response = self.command("human-monitor-command", ["command-line": "savevm \(name)"])
+            if let error = response?["error"] as? [String: Any] {
+                let message = error["desc"] as? String ?? "savevm failed"
+                completion(.failure(NSError(domain: "QMP", code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: message])))
+            } else if let text = response?["return"] as? String, !text.isEmpty {
+                completion(.success(text))
+            } else {
+                completion(.success("saved"))
+            }
+        }
+    }
+
     func sendPointer(x: Int, y: Int, buttons: UInt8) {
         guard ready, width > 0, height > 0 else { return }
         let normalizedX = min(32767, max(0, x * 32767 / width))

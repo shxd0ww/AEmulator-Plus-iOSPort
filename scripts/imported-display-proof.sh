@@ -107,6 +107,13 @@ manifest = {
 print(json.dumps(manifest, indent=2))
 PY
 
+if [ "${AEMU_PREPARE_ONLY:-0}" = "1" ]; then
+    echo "prepare_only=1"
+    echo "system_image=$SYSTEM_IMAGE"
+    echo "initramfs=$INITRAMFS"
+    exit 0
+fi
+
 python3 "$ROOT/scripts/display_probe.py" \
     --guest imported-arm32-generic-kernel \
     --work "$WORK/probe" \

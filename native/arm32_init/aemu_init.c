@@ -253,8 +253,7 @@ static void ensure_dev_aliases(void) {
     (void)chown("/cache/dalvik-cache", 1000, 1000);
     mkdir_p("/data/dalvik-cache", 0771);
     (void)chown("/data/dalvik-cache", 1000, 1000);
-    if (mount("/cache/dalvik-cache", "/data/dalvik-cache", NULL, MS_BIND, NULL) != 0)
-        boot_marker("AEMU: dalvik cache bind failed errno=%d\n", errno);
+    /* /data is a persistent ext2 image now, so dexopt output stays here. */
     mkdir_p("/data/system", 0770);
     (void)chown("/data/system", 1000, 1000);
     mkdir_p("/data/app", 0771);
@@ -312,10 +311,20 @@ static void start_log_readers(void) {
     }
 }
 
+static int boot_completed(void) {
+    FILE *pipe = popen("/system/bin/getprop sys.boot_completed 2>/dev/null", "r");
+    if (!pipe) return 0;
+    char value[8] = {0};
+    size_t got = fread(value, 1, sizeof(value) - 1, pipe);
+    pclose(pipe);
+    return got > 0 && value[0] == '1';
+}
+
 static void heartbeat_loop(void) {
     int logcat_started = 0;
     int dmesg_started = 0;
     int display_restarted = 0;
+    int boot_announced = 0;
     for (;;) {
         ensure_dev_aliases();
         if (!display_restarted && read_uptime() >= 3 && access("/dev/graphics/fb0", F_OK) == 0) {
@@ -323,6 +332,10 @@ static void heartbeat_loop(void) {
             spawn_to_console("/system/bin/toolbox", args);
             display_restarted = 1;
             boot_marker("AEMU: requested surfaceflinger start\n");
+        }
+        if (!boot_announced && boot_completed()) {
+            boot_marker("AEMU: sys.boot_completed=1\n");
+            boot_announced = 1;
         }
         raise_printk();
         int zygote = process_zygote();
@@ -333,7 +346,16 @@ static void heartbeat_loop(void) {
                     zygote ? "up" : "down",
                     servicemanager ? "up" : "down",
                     surfaceflinger ? "up" : "down");
-        (void)logcat_started;
+        if (!logcat_started) {
+            const char *paths[] = {"/system/bin/logcat", "/bin/logcat", "/sbin/logcat"};
+            for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+                if (access(paths[i], X_OK) != 0) continue;
+                char *args[] = {(char *)paths[i], "-v", "brief", NULL};
+                spawn_to_console(paths[i], args);
+                logcat_started = 1;
+                break;
+            }
+        }
         if (!dmesg_started) {
             const char *paths[] = {"/system/bin/dmesg", "/bin/dmesg", "/sbin/dmesg"};
             for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
@@ -344,7 +366,7 @@ static void heartbeat_loop(void) {
                 break;
             }
         }
-        sleep(1);
+        sleep(5);
     }
 }
 

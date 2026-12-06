@@ -74,3 +74,18 @@ The `core-tests` job on Ubuntu is unaffected and will still validate the code.
 - The build is unsigned by default, so `CODE_SIGNING_ALLOWED=NO` is set for the
   archive and test steps. The signed job imports the certificate and profile
   first and lets `xcodebuild` sign.
+
+## 5. Fast-profile boot and snapshot benchmark
+
+The `fast-profile-and-snapshot` job runs `scripts/fastboot-ci.sh` on Linux.
+It boots the ARM32 kernel with the light QEMU profile, records the kernel,
+init, first-frame and `sys.boot_completed` times, saves a qcow2 VM snapshot,
+then boots again with `-loadvm` to exercise snapshot resume. Evidence is
+uploaded as `fast-profile-snapshot`.
+
+Without a real ROM the job uses the repository's synthetic CWM fixture. That
+fixture proves the QEMU arguments, ext2 `/data`, initramfs, frame capture and
+snapshot path. It is not evidence that a phone-brand ROM reached its launcher.
+Set the repository variable `CM7_ROM_URL` to a CWM/TWRP ZIP to benchmark a
+real ROM instead. Only a captured launcher frame together with
+`sys.boot_completed=1` is treated as a home-screen result.

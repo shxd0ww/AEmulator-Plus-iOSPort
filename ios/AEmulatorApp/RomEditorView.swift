@@ -25,6 +25,7 @@ struct RomEditorView: View {
                 displaySection
                 graphicsSection
                 performanceSection
+                bootStateSection
                 controlsSection
                 networkSection
 
@@ -176,6 +177,29 @@ struct RomEditorView: View {
         } footer: {
             Text("Automatic RAM follows the engine default. RAM and CPU cores are passed to QEMU at the next boot.")
         }
+    }
+
+    private var bootStateSection: some View {
+        Section {
+            Toggle("Save state on stop", isOn: snapshotBinding(\.saveStateOnStop))
+            Toggle("Resume from saved state", isOn: snapshotBinding(\.resumeFromSavedState))
+            Toggle("Cold boot next launch", isOn: snapshotBinding(\.coldBoot))
+        } header: {
+            Text("Boot state")
+        } footer: {
+            Text("Snapshots use qcow2 writable disks. The first boot is slow; later boots resume at the home screen in seconds. State is invalidated automatically when the ROM, kernel or machine configuration changes.")
+        }
+    }
+
+    private func snapshotBinding(_ keyPath: WritableKeyPath<SnapshotSettings, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { draft.settings.snapshotSettings[keyPath: keyPath] },
+            set: { value in
+                var snapshot = draft.settings.snapshotSettings
+                snapshot[keyPath: keyPath] = value
+                draft.settings.snapshot = snapshot
+            }
+        )
     }
 
     private var controlsSection: some View {

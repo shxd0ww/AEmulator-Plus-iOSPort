@@ -74,6 +74,9 @@ public struct RomSettings: Codable, Equatable, Sendable {
     public var netDebug: Bool
     public var vpn: Bool
 
+    /// Optional so older persisted settings decode unchanged.
+    public var snapshot: SnapshotSettings?
+
     public var keyboard: Bool
     public var mouse: Bool
     public var trackball: Bool
@@ -111,6 +114,10 @@ public struct RomSettings: Codable, Equatable, Sendable {
     public var resolutionLabel: String { resolution.label }
 
     public var aspectRatio: Double? { resolution.aspectRatio }
+
+    public var snapshotSettings: SnapshotSettings {
+        snapshot ?? SnapshotSettings()
+    }
 
     public func clamped() -> RomSettings {
         var value = self

@@ -45,6 +45,15 @@ struct VmSessionView: View {
                     Text(rom.format.displayName)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
+                    Text(model.qemu.accelReport.shortDescription)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.white.opacity(0.55))
+                    if let warning = model.qemu.accelReport.warning {
+                        Text(warning)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange.opacity(0.95))
+                            .multilineTextAlignment(.center)
+                    }
                 }
 
                 status
@@ -117,10 +126,25 @@ struct VmSessionView: View {
                             .foregroundStyle(.white.opacity(0.7))
                             .multilineTextAlignment(.center)
                     }
+                    Text("Phase: \(model.qemu.bootPhase.phase.title) — \(model.qemu.bootPhase.detail)")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                    if let progress = model.qemu.bootPhase.progress {
+                        ProgressView(value: progress)
+                            .tint(.white)
+                            .frame(maxWidth: 220)
+                    }
                     Text(model.qemu.displayDetail)
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.6))
                         .multilineTextAlignment(.center)
+                    if !model.qemu.snapshotResumed, model.qemu.snapshotAvailable == false {
+                        Text("First boot is slow; later boots resume instantly once a state is saved.")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.55))
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 Text(model.qemu.displayState.rawValue)
                     .font(.caption2.monospaced())

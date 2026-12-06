@@ -58,7 +58,7 @@ final class SystemImageBuilderTests: XCTestCase {
         XCTAssertEqual(byName["init"]?.data, Data("ours".utf8))
         XCTAssertEqual(byName["init-android"]?.data, Data("vendor".utf8))
         XCTAssertEqual(byName["sbin/ueventd"]?.mode, 0o120777)
-        XCTAssertEqual(byName["sbin/ueventd"]?.data, Data("/init-android".utf8))
+        XCTAssertEqual(byName["sbin/ueventd"]?.data, Data("/init".utf8))
     }
 }
 

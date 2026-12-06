@@ -75,6 +75,11 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var hangDiagnosis: BootHangDiagnosis?
     @Published private(set) var firstSerialTimeoutSeconds: TimeInterval = 90
     @Published private(set) var bootTimeouts = BootTimeouts()
+    @Published private(set) var accelReport = AccelerationDetector.detect()
+    @Published private(set) var bootPhase = BootPhaseSnapshot()
+    @Published private(set) var snapshotStatus = ""
+    @Published private(set) var snapshotResumed = false
+    @Published private(set) var snapshotAvailable = false
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -100,6 +105,15 @@ final class QemuRunner: ObservableObject {
     private var initExecSeen = false
     private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
+    private var phaseTracker = BootPhaseTracker()
+    private var snapshotPlan: SnapshotPlan?
+    private var snapshotSettings = SnapshotSettings()
+    private var didAutoSaveSnapshot = false
+    private var snapshotSaveInFlight = false
+    private var lastPrepared: PreparedGuest?
+    private var lastRomURL: URL?
+    private var coldRetryUsed = false
+    private var expectedPreloadedClasses = 0
 
     private struct QemuTarget {
         let binary: String
@@ -158,12 +172,17 @@ final class QemuRunner: ObservableObject {
         displayTimeoutSeconds = bootTimeouts.graphicsSeconds
         firstSerialTimeoutSeconds = bootTimeouts.firstSerialSeconds
         currentIsX86 = false
+        coldRetryUsed = false
+        accelReport = AccelerationDetector.detect()
+        snapshotPlan = nil
+        snapshotSettings = SnapshotSettings()
         guard let kernel = Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil),
               let initrd = Bundle.main.url(forResource: "initramfs-alpine-arm32", withExtension: nil) else {
             log = "vmlinuz-arm32 or initramfs-alpine-arm32 is missing from the app bundle."
             return
         }
-        guard let arguments = baseArguments(target: Self.armTarget, memory: "512", settings: RomSettings()) else { return }
+        guard let arguments = baseArguments(target: Self.armTarget, memory: "512", settings: RomSettings(),
+                                            acceleration: accelReport) else { return }
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
@@ -184,7 +203,12 @@ final class QemuRunner: ObservableObject {
             displayTimeoutSeconds = bootTimeouts.graphicsSeconds
             firstSerialTimeoutSeconds = bootTimeouts.firstSerialSeconds
             currentIsX86 = true
-            guard let arguments = baseArguments(target: Self.x86Target, memory: "2048", settings: settings) else { return }
+            coldRetryUsed = false
+            accelReport = AccelerationDetector.detect()
+            snapshotPlan = nil
+            snapshotSettings = settings.snapshotSettings
+            guard let arguments = baseArguments(target: Self.x86Target, memory: "2048", settings: settings,
+                                                acceleration: accelReport) else { return }
             run(
                 arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
                 framework: Self.x86Target.framework,
@@ -199,6 +223,8 @@ final class QemuRunner: ObservableObject {
     /// unwrapped, its system userland is packed as a raw disk, and a generic
     /// initramfs is built. The vendor kernel is never executed.
     private func prepareGeneric(_ romURL: URL, format: FirmwareFormat, settings: RomSettings) {
+        coldRetryUsed = false
+        accelReport = AccelerationDetector.detect()
         guard let assets = loadBootAssets() else {
             log = "The generic boot ramdisk assets are missing from the app bundle."
             vncStatus = "Generic kernel bundle incomplete"
@@ -209,8 +235,7 @@ final class QemuRunner: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("generic-\(UUID().uuidString)", isDirectory: true)
+                let directory = self.guestDirectory(for: romURL)
                 let report = try RomInspector.inspect(url: romURL)
                 let kernelURL = self.bundledKernel(for: report)
                 let prepared = try GenericBootPipeline.prepare(
@@ -218,7 +243,8 @@ final class QemuRunner: ObservableObject {
                     outputDirectory: directory,
                     kernelURL: kernelURL,
                     assets: assets,
-                    settings: settings
+                    settings: settings,
+                    acceleration: self.accelReport.kind
                 )
                 DispatchQueue.main.async {
                     self.startPrepared(prepared, romURL: romURL)
@@ -231,6 +257,20 @@ final class QemuRunner: ObservableObject {
                 }
             }
         }
+    }
+
+    /// A stable per-ROM working directory. Snapshots, the data partition and
+    /// dalvik-cache must survive app launches; a UUID temp directory does not.
+    private func guestDirectory(for romURL: URL) -> URL {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: romURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        let key = SHA256Hasher.hash(Data("\(romURL.path)|\(size)".utf8))
+        let base = FileManager.default.urls(for: .applicationSupportDirectory,
+                                            in: .userDomainMask)[0]
+            .appendingPathComponent("AEmulator/Guests", isDirectory: true)
+        let directory = base.appendingPathComponent(key, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     private func bundledKernel(for report: RomReport) -> URL? {
@@ -261,16 +301,35 @@ final class QemuRunner: ObservableObject {
         displayTimeoutSeconds = bootTimeouts.graphicsSeconds
         firstSerialTimeoutSeconds = bootTimeouts.firstSerialSeconds
         currentIsX86 = architecture == .x86 || architecture == .x86_64
-        let memory = prepared.profile.architecture == .arm64 ? "1024" : "512"
+        lastPrepared = prepared
+        lastRomURL = romURL
+        accelReport = AccelerationDetector.detect(jitAvailable: accelReport.jitAvailable,
+                                                  profile: prepared.profile)
+        expectedPreloadedClasses = prepared.profile.resolvedBootTuning.preloadedClasses.count
+        if !coldRetryUsed { snapshotResumed = false }
+        snapshotSettings = prepared.settings.snapshotSettings
+        didAutoSaveSnapshot = false
+        snapshotAvailable = false
+        snapshotPlan = makeSnapshotPlan(prepared: prepared, romURL: romURL, target: target)
+        let memory = "\(prepared.profile.memoryMB)"
         guard let arguments = baseArguments(
             target: target,
             memory: memory,
             settings: prepared.settings,
             systemImage: prepared.systemImageURL,
             dataImage: prepared.dataImageURL,
-            cpuCores: prepared.profile.cpuCores
+            cpuCores: prepared.profile.cpuCores,
+            acceleration: accelReport,
+            snapshotPlan: snapshotPlan
         ) else { return }
-        let notes = prepared.notes.joined(separator: "\n")
+        var notes = prepared.notes
+        notes.append("Accelerator: \(accelReport.shortDescription).")
+        if let plan = snapshotPlan {
+            notes.append(plan.reason)
+            snapshotAvailable = plan.shouldResume
+        }
+        if let warning = accelReport.warning { notes.append(warning) }
+        let message = "Booting \(romURL.lastPathComponent) through the generic \(prepared.kernel.family) pipeline.\n\(notes.joined(separator: "\n"))\n"
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
@@ -278,8 +337,50 @@ final class QemuRunner: ObservableObject {
                 "-append", prepared.cmdline,
             ],
             framework: target.framework,
-            bootMessage: "Booting \(romURL.lastPathComponent) through the generic \(prepared.kernel.family) pipeline.\n\(notes)\n"
+            bootMessage: message
         )
+    }
+
+    private func makeSnapshotPlan(prepared: PreparedGuest, romURL: URL, target: QemuTarget) -> SnapshotPlan? {
+        guard prepared.profile.resolvedBootTuning.snapshotEnabled else {
+            snapshotStatus = "Snapshots disabled by profile."
+            return nil
+        }
+        let romMeta = fileMetadata(romURL)
+        let kernelMeta = prepared.kernelURL.map(fileMetadata) ?? (size: 0, modified: 0)
+        let dataSize = fileMetadata(prepared.dataImageURL).size
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "dev"
+        let identity = SnapshotIdentity(
+            romPath: romURL.path, romSize: romMeta.size, romModified: romMeta.modified,
+            kernelPath: prepared.kernelURL?.path ?? "", kernelSize: kernelMeta.size,
+            kernelModified: kernelMeta.modified, profileID: prepared.profile.id,
+            machine: target.machine, cpu: target.cpu ?? "", memoryMB: prepared.profile.memoryMB,
+            cpuCores: prepared.profile.cpuCores,
+            display: "\(prepared.settings.width)x\(prepared.settings.height)@\(prepared.settings.density)",
+            cmdline: prepared.cmdline, dataImageSize: dataSize, appBuild: build
+        )
+        let root = prepared.dataImageURL.deletingLastPathComponent()
+            .appendingPathComponent("snapshots", isDirectory: true)
+        do {
+            let plan = try SnapshotPlanner.plan(identity: identity, root: root,
+                                                dataImage: prepared.dataImageURL,
+                                                settings: snapshotSettings)
+            snapshotResumed = plan.shouldResume
+            snapshotStatus = plan.reason
+            return plan
+        } catch {
+            snapshotStatus = "Snapshot unavailable: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private func fileMetadata(_ url: URL) -> (size: Int, modified: TimeInterval) {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            return (0, 0)
+        }
+        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return (size, modified)
     }
 
     private func loadBootAssets() -> BootRamdiskAssets? {
@@ -303,6 +404,54 @@ final class QemuRunner: ObservableObject {
     }
 
     func stop() {
+        guard !snapshotSaveInFlight else { return }
+        if running, snapshotSettings.saveStateOnStop, let plan = snapshotPlan,
+           bootPhase.phase.isStable, qmpActive, let qmp {
+            snapshotSaveInFlight = true
+            snapshotStatus = "Saving state before stop…"
+            qmp.saveSnapshot(plan.name) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    switch result {
+                    case .success:
+                        try? SnapshotPlanner.markSaved(plan, phase: self.bootPhase.phase.rawValue)
+                        self.snapshotStatus = "Saved. The next launch resumes at the home screen."
+                        self.snapshotAvailable = true
+                    case .failure(let error):
+                        self.snapshotStatus = "State save failed: \(error.localizedDescription)"
+                    }
+                    self.snapshotSaveInFlight = false
+                    self.finishStop()
+                }
+            }
+            return
+        }
+        finishStop()
+    }
+
+    /// Manual save button. `automatic` saves do not stop the guest.
+    func saveSnapshotNow(automatic: Bool = false) {
+        guard running, let plan = snapshotPlan, qmpActive, let qmp else {
+            snapshotStatus = "Snapshot is not available until the guest is running."
+            return
+        }
+        snapshotStatus = automatic ? "Saving state automatically…" : "Saving state…"
+        qmp.saveSnapshot(plan.name) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch result {
+                case .success:
+                    try? SnapshotPlanner.markSaved(plan, phase: self.bootPhase.phase.rawValue)
+                    self.snapshotStatus = "Saved. The next launch resumes at the home screen."
+                    self.snapshotAvailable = true
+                case .failure(let error):
+                    self.snapshotStatus = "State save failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func finishStop() {
         qmpFallback?.cancel()
         qmpFallback = nil
         displayWatchdog?.invalidate()
@@ -343,7 +492,9 @@ final class QemuRunner: ObservableObject {
         settings: RomSettings,
         systemImage: URL? = nil,
         dataImage: URL? = nil,
-        cpuCores: Int? = nil
+        cpuCores: Int? = nil,
+        acceleration: AccelerationReport? = nil,
+        snapshotPlan: SnapshotPlan? = nil
     ) -> [String]? {
         guard let resources = Bundle.main.resourceURL else {
             log = "The app bundle has no resources directory."
@@ -367,12 +518,16 @@ final class QemuRunner: ObservableObject {
         // The imported-ROM path is fixed at 512 MiB and has no vendor
         // `mem=` command line. x86 ISO users can still override their RAM.
         let ram = target.usesVirtioGPU ? memory : (settings.ramMB > 0 ? "\(settings.ramMB)" : memory)
+        let accel = acceleration ?? accelReport
+        let requestedCores = cpuCores ?? (accel.cpuCores > 0 ? accel.cpuCores : settings.cpuCores)
+        let cores = max(1, min(4, requestedCores))
         var arguments = [
             target.binary,
             "-machine", target.machine,
-            "-accel", "tcg,thread=single,tb-size=128",
-            "-smp", "\(max(1, cpuCores ?? settings.cpuCores))",
+            "-accel", accel.qemuAccelArguments,
+            "-smp", "\(cores)",
             "-m", ram,
+            "-rtc", "clock=host",
             "-nodefaults",
             "-display", "none",
             "-vnc", "127.0.0.1:\(vncDisplay)",
@@ -397,15 +552,25 @@ final class QemuRunner: ObservableObject {
         }
         if let systemImage {
             arguments += [
-                "-drive", "file=\(systemImage.path),if=none,id=system,format=raw",
+                "-drive", "file=\(systemImage.path),if=none,id=system,format=raw,readonly=on",
                 "-device", "virtio-blk-pci,drive=system",
             ]
         }
         if let dataImage {
-            arguments += [
-                "-drive", "file=\(dataImage.path),if=none,id=data,format=raw",
-                "-device", "virtio-blk-pci,drive=data",
-            ]
+            if let snapshotPlan {
+                arguments += [
+                    "-drive", "file=\(snapshotPlan.overlayURL.path),if=none,id=data,format=qcow2",
+                    "-device", "virtio-blk-pci,drive=data",
+                ]
+                if snapshotPlan.shouldResume {
+                    arguments += ["-loadvm", snapshotPlan.name]
+                }
+            } else {
+                arguments += [
+                    "-drive", "file=\(dataImage.path),if=none,id=data,format=raw",
+                    "-device", "virtio-blk-pci,drive=data",
+                ]
+            }
         }
         if let cpu = target.cpu {
             arguments += ["-cpu", cpu]
@@ -496,7 +661,16 @@ final class QemuRunner: ObservableObject {
         displayFailure = nil
         lastValidFrameAt = nil
         bootStage = .qemuStarted
-        firstSerialAt = nil
+        phaseTracker = BootPhaseTracker(expectedPreloadedClasses: expectedPreloadedClasses)
+        bootPhase = phaseTracker.snapshot
+        if snapshotResumed {
+            phaseTracker.update(serial: "sys.boot_completed=1", now: Date())
+            bootPhase = phaseTracker.snapshot
+            displayPhase = .androidUI
+            displayDetail = "Resuming the saved home screen…"
+            bootStage = .bootCompleted
+        }
+        firstSerialAt = snapshotResumed ? Date() : nil
         lastSerialOutputAt = nil
         userspaceReachedAt = nil
         heartbeat = nil
@@ -537,6 +711,16 @@ final class QemuRunner: ObservableObject {
                 self.refreshLog()
                 if result != 0 {
                     self.log += "\nqemu_init returned \(result).\n"
+                    if let plan = self.snapshotPlan, plan.shouldResume, !self.coldRetryUsed {
+                        self.coldRetryUsed = true
+                        SnapshotPlanner.invalidate(plan)
+                        self.snapshotPlan = nil
+                        self.snapshotResumed = false
+                        self.snapshotStatus = "Saved state could not be loaded; cold booting once."
+                        if let prepared = self.lastPrepared, let rom = self.lastRomURL {
+                            self.startPrepared(prepared, romURL: rom)
+                        }
+                    }
                 }
             }
             allocatedArguments.forEach { free(UnsafeMutableRawPointer($0)) }
@@ -683,7 +867,7 @@ final class QemuRunner: ObservableObject {
             lastHeartbeatAt: lastHeartbeatAt
         )
         if let hang = BootHangDetector.classify(liveness: liveness, timeouts: bootTimeouts,
-                                                jitAvailable: false) {
+                                                jitAvailable: accelReport.jitAvailable) {
             hangDiagnosis = hang
             if reportedHangFailure != hang.failure {
                 reportedHangFailure = hang.failure
@@ -718,6 +902,12 @@ final class QemuRunner: ObservableObject {
         }
 
         guard elapsed >= displayTimeoutSeconds else { return }
+        if let lastHeartbeatAt,
+           Date().timeIntervalSince(lastHeartbeatAt) < max(bootTimeouts.heartbeatSeconds * 3, 15) {
+            displayPhase = .androidBooting
+            displayDetail = "Guest heartbeat is alive; still booting. \(bootPhase.phase.title): \(bootPhase.detail)"
+            return
+        }
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
                                   encoding: .utf8)) ?? ""
         let diagnosis = DisplayFailureClassifier.classify(
@@ -797,6 +987,18 @@ final class QemuRunner: ObservableObject {
                 advanceBootStage(.bootCompleted)
                 displayPhase = .androidUI
             }
+        }
+
+        bootPhase = phaseTracker.update(serial: serial, heartbeat: heartbeat)
+        if bootPhase.phase == .launcher {
+            displayPhase = .androidUI
+            displayDetail = "Launcher reached. \(bootPhase.detail)"
+            if snapshotSettings.saveStateOnStop, !didAutoSaveSnapshot, snapshotPlan != nil {
+                didAutoSaveSnapshot = true
+                saveSnapshotNow(automatic: true)
+            }
+        } else if bootPhase.phase == .zygotePreload, let progress = bootPhase.progress {
+            displayDetail = "Zygote preload \(Int(progress * 100))% (\(bootPhase.preloadedClasses)/\(bootPhase.expectedPreloadedClasses) classes)"
         }
 
         var text = serial

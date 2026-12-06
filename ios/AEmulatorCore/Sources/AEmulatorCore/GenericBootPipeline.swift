@@ -63,6 +63,7 @@ public enum GenericBootPipeline {
         var read: (SystemImageEntry) throws -> Data
         var directImage: URL?
         var vendorInit: Data?
+        var vendorUeventd: Data? = nil
         var ramdiskEntries: [CpioEntry]
         var bootCommandLine: String
         var hardware: String?
@@ -80,14 +81,22 @@ public enum GenericBootPipeline {
         outputDirectory: URL,
         kernelURL: URL?,
         assets: BootRamdiskAssets,
-        settings: RomSettings = RomSettings()
+        settings: RomSettings = RomSettings(),
+        acceleration: AccelerationKind = .tcgJIT
     ) throws -> PreparedGuest {
         let fm = FileManager.default
         try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let report = try RomInspector.inspect(url: romURL)
-        let profile = HardwareProfileStore.select(for: report)
+        let selectedProfile = HardwareProfileStore.select(for: report)
+        let effective = selectedProfile.effective(acceleration: acceleration, settings: settings)
+        let profile = effective.profile
+        let settings = effective.settings
+        let tuning = effective.tuning
         let kernel = KernelMatrix.select(for: report)
         var notes = report.findings
+        if acceleration == .tciInterpreter {
+            notes.append("No JIT: using light boot profile (smp=\(profile.cpuCores), \(profile.memoryMB) MB, \(settings.width)x\(settings.height)).")
+        }
         if let kernelURL {
             notes.append("Bundled replacement kernel: \(kernelURL.lastPathComponent) (\(kernel.family)).")
         } else if !kernel.isAvailable {
@@ -98,15 +107,17 @@ public enum GenericBootPipeline {
         if report.format == .androidX86ISO {
             let empty = Userland(entries: [], read: { _ in Data() }, directImage: nil,
                                  vendorInit: nil, ramdiskEntries: [], bootCommandLine: "", hardware: hardware)
-            let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: empty, assets: assets, hardware: hardware)
+            let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: empty, assets: assets,
+                                        hardware: hardware, tuning: tuning)
             let data = try makeDataImage(outputDirectory: outputDirectory)
             return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
                                  kernelURL: kernelURL, systemImageURL: nil, initrdURL: initrd,
-                                 dataImageURL: data, cmdline: x86CommandLine(hardware: hardware),
+                                 dataImageURL: data, cmdline: x86CommandLine(hardware: hardware, settings: settings),
                                  hardware: hardware, notes: notes, isDirectISO: true, settings: settings)
         }
 
-        let userland = try extractUserland(romURL: romURL, report: report, outputDirectory: outputDirectory)
+        var userland = try extractUserland(romURL: romURL, report: report, outputDirectory: outputDirectory)
+        applyBootTuning(&userland, tuning: tuning)
         let systemImage: URL
         if let direct = userland.directImage {
             systemImage = direct
@@ -121,7 +132,8 @@ public enum GenericBootPipeline {
             notes.append("Packed \(userland.entries.count) userland files into \(image.lastPathComponent).")
             systemImage = image
         }
-        let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: userland, assets: assets, hardware: hardware)
+        let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: userland, assets: assets,
+                                    hardware: hardware, tuning: tuning)
         let data = try makeDataImage(outputDirectory: outputDirectory)
         let cmdline = commandLine(for: profile, hardware: hardware, settings: settings)
         return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
@@ -180,12 +192,16 @@ public enum GenericBootPipeline {
             .filter { ["boot.img", "recovery.img", "boot_signed.img"].contains(($0 as NSString).lastPathComponent.lowercased()) }
             .sorted { $0.count < $1.count }.first
         var vendorInit: Data?
+        var vendorUeventd: Data?
         var ramdiskEntries: [CpioEntry] = []
         var commandLine = ""
         var hardware: String?
         if let bootName, let data = try? archive.read(bootName), let boot = try? AndroidBootImageParser.parse(data) {
             vendorInit = try? GenericBootRamdisk.vendorInit(inRamdisk: boot.ramdisk)
             ramdiskEntries = (try? CpioArchive.parse(boot.ramdisk)) ?? []
+            vendorUeventd = ramdiskEntries.first(where: {
+                $0.name == "sbin/ueventd" || $0.name == "ueventd"
+            })?.data
             commandLine = boot.commandLine
             hardware = hardwareName(from: commandLine) ?? hardwareName(fromRamdisk: ramdiskEntries)
         }
@@ -193,7 +209,8 @@ public enum GenericBootPipeline {
         if !entries.isEmpty {
             return Userland(entries: entries,
                             read: { entry in try archive.read(nameForSystemEntry(entry, names: archive.names)) },
-                            directImage: nil, vendorInit: vendorInit, ramdiskEntries: ramdiskEntries,
+                            directImage: nil, vendorInit: vendorInit, vendorUeventd: vendorUeventd,
+                            ramdiskEntries: ramdiskEntries,
                             bootCommandLine: commandLine, hardware: hardware)
         }
         if let imageName = archive.names.first(where: { isSystemImageName($0) }),
@@ -339,7 +356,21 @@ public enum GenericBootPipeline {
 
     // MARK: Initramfs and cmdline
 
-    private static func makeInitrd(outputDirectory: URL, userland: Userland, assets: BootRamdiskAssets, hardware: String) throws -> URL {
+    private static func applyBootTuning(_ userland: inout Userland, tuning: BootTuning) {
+        guard userland.directImage == nil else { return }
+        let path = "etc/preloaded-classes"
+        let data = Data((tuning.preloadedClasses.joined(separator: "\n") + "\n").utf8)
+        userland.entries.removeAll { $0.path == path }
+        userland.entries.append(SystemImageEntry(path: path, mode: 0o100644, size: data.count,
+                                                 isDirectory: false, isSymlink: false))
+        let originalRead = userland.read
+        userland.read = { entry in
+            entry.path == path ? data : try originalRead(entry)
+        }
+    }
+
+    private static func makeInitrd(outputDirectory: URL, userland: Userland, assets: BootRamdiskAssets,
+                                   hardware: String, tuning: BootTuning) throws -> URL {
         var extra = userland.ramdiskEntries.filter { entry in
             let name = entry.name
             return (name.hasPrefix("init.") && name.hasSuffix(".rc"))
@@ -350,7 +381,17 @@ public enum GenericBootPipeline {
         // SurfaceFlinger, so always use the generic gralloc.default module.
         // Keep the ROM's own default.prop out of the way; it would override
         // this property and select the vendor module again.
-        extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(assets.defaultProp.utf8)))
+        var properties = assets.defaultProp
+        let managed = Set(tuning.defaultPropOverrides.map { $0.split(separator: "=").first.map(String.init) ?? "" })
+        properties = properties.split(separator: "\n").filter { line in
+            let key = line.split(separator: "=").first.map(String.init) ?? ""
+            return !managed.contains(key)
+        }.joined(separator: "\n")
+        properties += "\n" + tuning.defaultPropOverrides.joined(separator: "\n") + "\n"
+        extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(properties.utf8)))
+        if let ueventd = userland.vendorUeventd {
+            extra.append(CpioEntry(name: "sbin/ueventd", mode: 0o100750, data: ueventd))
+        }
         let data = GenericBootRamdisk.build(vendorInit: userland.vendorInit, assets: assets, extraEntries: extra)
         let url = outputDirectory.appendingPathComponent("initramfs.cpio")
         try data.write(to: url)
@@ -360,11 +401,14 @@ public enum GenericBootPipeline {
     private static func makeDataImage(outputDirectory: URL) throws -> URL {
         let url = outputDirectory.appendingPathComponent("data.img")
         let fm = FileManager.default
-        if !fm.fileExists(atPath: url.path) {
-            _ = fm.createFile(atPath: url.path, contents: nil)
-            let handle = try FileHandle(forWritingTo: url)
-            try handle.truncate(atOffset: 64 * 1024 * 1024)
-            try handle.close()
+        var isExt2 = false
+        if let data = try? FileHandle(forReadingFrom: url).readData(ofLength: 2048), data.count > 1082 {
+            isExt2 = data[1080] == 0x53 && data[1081] == 0xEF
+        }
+        if !isExt2 {
+            try? fm.removeItem(at: url)
+            try SystemImageBuilder.build(entries: [], read: { _ in Data() }, to: url,
+                                         minimumBytes: 64 * 1024 * 1024)
         }
         return url
     }
@@ -389,8 +433,10 @@ public enum GenericBootPipeline {
         ].joined(separator: " ")
     }
 
-    private static func x86CommandLine(hardware: String) -> String {
-        "console=tty0 earlycon=uart8250,io,0x3f8 ignore_loglevel loglevel=8 printk.devkmsg=on root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.logcat=*:V androidboot.init_log_level=debug video=1280x800 console=ttyS0"
+    private static func x86CommandLine(hardware: String, settings: RomSettings) -> String {
+        let video = settings.width > 0 && settings.height > 0
+            ? "video=\(settings.width)x\(settings.height)" : "video=1280x800"
+        return "console=tty0 earlycon=uart8250,io,0x3f8 ignore_loglevel loglevel=8 printk.devkmsg=on root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.logcat=*:V androidboot.init_log_level=debug \(video) console=ttyS0"
     }
 
     private static func detectHardware(report: RomReport, romURL: URL) -> String {

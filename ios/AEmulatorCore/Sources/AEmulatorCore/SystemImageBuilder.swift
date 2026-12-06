@@ -72,9 +72,10 @@ public enum SystemImageBuilder {
     public static func build(
         entries: [SystemImageEntry],
         read: (SystemImageEntry) throws -> Data,
-        to destination: URL
+        to destination: URL,
+        minimumBytes: Int = 0
     ) throws {
-        guard !entries.isEmpty else { throw SystemImageError.noEntries }
+        guard !entries.isEmpty || minimumBytes > 0 else { throw SystemImageError.noEntries }
         guard entries.count <= maxFiles else { throw SystemImageError.tooManyFiles(entries.count) }
 
         let root = Node(name: "", path: "", entry: nil)
@@ -138,6 +139,9 @@ public enum SystemImageBuilder {
         // Reserve room for indirect blocks, directory growth and group
         // metadata. The exact block count is only known after allocation.
         estimatedBlocks = estimatedBlocks * 5 / 4 + 256
+        if minimumBytes > 0 {
+            estimatedBlocks = max(estimatedBlocks, (minimumBytes + blockSize - 1) / blockSize)
+        }
 
         var groups = 1
         var totalBlocks = 0

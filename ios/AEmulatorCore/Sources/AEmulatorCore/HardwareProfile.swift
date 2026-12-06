@@ -92,6 +92,7 @@ public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
     public var kernelFamily: String
     public var notes: String
     public var bootTimeouts: BootTimeouts? = nil
+    public var bootTuning: BootTuning? = nil
 
     public var resolvedBootTimeouts: BootTimeouts { bootTimeouts ?? BootTimeouts() }
 

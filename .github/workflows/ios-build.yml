@@ -22,6 +22,15 @@ on:
       - "scripts/build-arm32-probe.sh"
       - "native/arm32_init/**"
       - "compat/kernel-configs/**"
+      - "scripts/fastboot-ci.sh"
+      - "scripts/fastboot_probe.py"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/Acceleration.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/BootPhaseTracker.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/BootTuning.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/Snapshot.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/GenericBootPipeline.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/SystemImageBuilder.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/Resources/Profiles/profiles.json"
       - "docs/CI.md"
       - ".github/workflows/ios-build.yml"
   pull_request:
@@ -104,6 +113,50 @@ jobs:
             ios/QemuProbe/Resources/vmlinuz-arm32
             ios/QemuProbe/Resources/aemu-init
             ios/QemuProbe/Resources/initramfs-alpine-arm32
+          if-no-files-found: error
+          retention-days: 30
+
+  fast-profile-and-snapshot:
+    name: Fast profile and snapshot resume (Linux)
+    needs: arm32-virt-kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download ARM32 boot bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: ios/QemuProbe/Resources
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+      - name: Install QEMU and fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm qemu-utils gcc-arm-linux-gnueabihf             libc6-dev-armhf-cross cpio gzip curl python3
+      - name: Fetch optional CM7 fixture
+        env:
+          CM7_ROM_URL: ${{ vars.CM7_ROM_URL }}
+        run: |
+          if [ -n "${CM7_ROM_URL:-}" ]; then
+            curl -L --fail --retry 3 "$CM7_ROM_URL" -o "$RUNNER_TEMP/cm7.zip"
+            echo "AEMU_ROM_ZIP=$RUNNER_TEMP/cm7.zip" >> "$GITHUB_ENV"
+          else
+            echo "No CM7_ROM_URL variable; the benchmark uses the synthetic CWM fixture."
+          fi
+      - name: Run fast-profile boot and snapshot resume
+        run: ./scripts/fastboot-ci.sh
+      - name: Upload benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: fast-profile-snapshot
+          path: |
+            ${{ runner.temp }}/aemu-fastboot/summary.json
+            ${{ runner.temp }}/aemu-fastboot/first/report.json
+            ${{ runner.temp }}/aemu-fastboot/resume/report.json
+            ${{ runner.temp }}/aemu-fastboot/qcow2-info.txt
           if-no-files-found: error
           retention-days: 30
 

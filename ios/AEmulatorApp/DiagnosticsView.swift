@@ -11,6 +11,13 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var text = """
+        Accelerator: \(runner.accelReport.kind.rawValue)
+        Accelerator detail: \(runner.accelReport.detail)
+        Accelerator args: \(runner.accelReport.qemuAccelArguments)
+        JIT available: \(runner.accelReport.jitAvailable)
+        Boot phase: \(runner.bootPhase.phase.rawValue) — \(runner.bootPhase.detail)
+        Zygote preload: \(runner.bootPhase.preloadedClasses)/\(runner.bootPhase.expectedPreloadedClasses) classes
+        Snapshot: \(runner.snapshotResumed ? "resumed" : (runner.snapshotAvailable ? "saved" : "none")) — \(runner.snapshotStatus)
         Boot stage: \(runner.bootStage.rawValue)
         first serial byte: \(runner.firstSerialAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none (\(Int(runner.firstSerialTimeoutSeconds))s timeout)")
         last serial output: \(runner.lastSerialOutputAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none")
@@ -47,6 +54,9 @@ struct DiagnosticsView: View {
         Guest log
         \(runner.log)
         """
+        if let warning = runner.accelReport.warning {
+            text += "\n\nAccelerator warning\n\(warning)"
+        }
         if let hang = runner.hangDiagnosis {
             text += "\n\nBoot diagnosis\n\(hang.failure.title): \(hang.explanation)\nEvidence: \(hang.evidence.joined(separator: " | "))"
             if let hint = hang.hint { text += "\nHint: \(hint)" }
@@ -83,6 +93,9 @@ struct DiagnosticsView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     HStack {
+                        Button("Save state now") {
+                            runner.saveSnapshotNow()
+                        }
                         Button("Boot bundled Alpine probe") {
                             runner.startProbe()
                         }
