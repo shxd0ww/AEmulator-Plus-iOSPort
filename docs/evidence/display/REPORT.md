@@ -55,9 +55,68 @@ This is a guest-userspace compatibility issue, not a display-scanout issue.
 `CONFIG_ANDROID_BINDER_IPC`, `CONFIG_EXT4_FS`, `CONFIG_VIRTIO_PCI`,
 `CONFIG_VIRTIO_MMIO` are enabled.
 
+## Root cause of the native-service SIGSEGV (Novara_OS)
+
+The failure is not the display path. The kernel reaches userspace and execs
+the ROM's own init, but every native service dies immediately and init retries
+the whole service batch. The exact serial evidence in
+`novara-arm32-generic-kernel.log` is:
+
+```
+[   19.712148] init: starting 'servicemanager'
+[   19.713656] init: starting 'vold'
+[   19.720690] init: starting 'netd'
+[   19.721882] init: starting 'debuggerd'
+[   19.745511] init: starting 'zygote'
+[   19.759529] init: starting 'media'
+[   19.765322] init: starting 'surfaceflinger'
+[   19.776860] init: starting 'installd'
+[   24.916616] init: starting 'servicemanager'   <- second batch, 5s later
+[   24.925012] init: starting 'vold'
+...
+[   34.583752] init: starting 'servicemanager'   <- third batch
+...
+[   34.876628] reboot: Restarting system with command 'recovery'
+```
+
+The user-visible `status = 0000000b` is `wait(2)`'s low byte: signal 11,
+SIGSEGV. The old bundled `ios/QemuProbe/Resources/aemu-init` also contained
+the string `/dev/properties`, proving it created `/dev/__properties__` (and
+`/dev/properties`) as directories before devtmpfs was mounted. Android 7 and
+older bionic opens `/dev/__properties__` as a regular file, ftruncate()s it
+and mmap()s it. A directory makes `open()` fail with `EISDIR`; old bionic then
+dereferences an uninitialised property area, so `servicemanager`, `vold`,
+`netd`, `zygote` and `surfaceflinger` all SIGSEGV. Init restarts the batch
+until its retry limit, then reboots to recovery.
+
+Fixes in this tree:
+
+- `native/arm32_init/aemu_init.c` no longer creates `/dev/__properties__`
+  blindly. `prepare_property_area()` reads `ro.build.version.sdk` from the
+  mounted `system/build.prop`: SDK <= 25 gets a 128 KiB regular file, SDK >= 26
+  leaves the directory to Android init.
+- The rebuilt `ios/QemuProbe/Resources/aemu-init` no longer contains
+  `/dev/properties`; CI rebuilds it from source.
+- `print-fatal-signals=1 user_debug=31` is on the generic ARM32 cmdline, so the
+  next failure reports `Fatal signal 11 ... fault addr` and `pc`/`lr`.
+- The extra `servicemanager` liveness probe no longer runs during normal
+  boots; it was racing init's own child and making the evidence ambiguous.
+- `BootCrashLoopClassifier` now detects both `waitpid ... status = 0000000b`
+  and init restart batches, so the app shows "Native services crash/restart"
+  instead of a black screen with an "Idle" phase.
+- The compatibility ladder applies ASLR off, ARMv6 sysctls, `cortex-a7`,
+  `max`, then an alternate ARM32 kernel if the crash repeats.
+
+The remaining gate is a real boot of `Novara_OS_p500.zip` with a serial log
+that contains `AEMU: alive ... servicemanager=up` and no SIGSEGV status. The
+new CI job `armv7-rom-boot-gate` runs exactly that assertion when the
+`NOVARA_ROM_URL` repository variable is set.
+
 ## Next step
 
-Trace the first vendor service SIGSEGV. The likely options are a missing
-Android compatibility syscall/ioctl, a missing `/dev/log` logger node, or an
-old bionic/static-linker assumption that the 5.10 kernel no longer satisfies.
-Do not fall back to the vendor SoC kernel; that path is explicitly excluded.
+Rebuild the ARM32 kernel and `aemu-init`, then boot `Novara_OS_p500.zip` with
+`scripts/armv7-rom-boot-gate.sh`. If a service still SIGSEGVs, read the
+`Fatal signal` fault address: `0xffff0fxx` means the kuser helper page,
+`0x00000000` means a null property area, and a `pc` inside `/system/bin/linker`
+means the linker could not map a DT_NEEDED library. Do not fall back to the
+vendor SoC kernel; that path is explicitly excluded.

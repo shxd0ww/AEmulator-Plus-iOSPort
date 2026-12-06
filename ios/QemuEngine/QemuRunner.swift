@@ -82,6 +82,9 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var snapshotAvailable = false
     @Published private(set) var bootDiagnosis: BootDiagnosis?
     @Published private(set) var powerDiagnosis: GuestPowerDiagnosis?
+    @Published private(set) var bootAttempt = 0
+    @Published private(set) var bootLogHistory = ""
+    @Published private(set) var crashLoop: NativeServiceCrashLoop?
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -120,6 +123,9 @@ final class QemuRunner: ObservableObject {
     private var runGeneration = 0
     private var coldRetryUsed = false
     private var expectedPreloadedClasses = 0
+    private var serialHistory = ""
+    private var bootPreamble = ""
+    private var fallbackRetryScheduled = false
 
     private struct QemuTarget {
         let binary: String
@@ -193,7 +199,7 @@ final class QemuRunner: ObservableObject {
             arguments: arguments + [
                 "-kernel", kernel.path,
                 "-initrd", initrd.path,
-                "-append", "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1",
+                "-append", "console=ttyAMA0 earlycon=pl011,0x9000000 print-fatal-signals=1 user_debug=31 norandmaps panic=-1",
             ],
             framework: Self.armTarget.framework,
             bootMessage: "Booting the bundled Alpine ARMv7 probe on QEMU virt…\n"
@@ -206,8 +212,11 @@ final class QemuRunner: ObservableObject {
         lastRomURL = romURL
         lastFormat = format
         lastSettings = settings
+        bootAttempt += 1
+        fallbackRetryScheduled = false
         bootDiagnosis = nil
         powerDiagnosis = nil
+        crashLoop = nil
         switch format {
         case .androidX86ISO:
             bootTimeouts = BootTimeouts()
@@ -248,7 +257,7 @@ final class QemuRunner: ObservableObject {
             do {
                 let directory = self.guestDirectory(for: romURL)
                 let report = try RomInspector.inspect(url: romURL)
-                let kernelURL = self.bundledKernel(for: report)
+                let kernelURL = self.bundledKernel(for: report, settings: settings)
                 let prepared = try GenericBootPipeline.prepare(
                     romURL: romURL,
                     outputDirectory: directory,
@@ -284,9 +293,13 @@ final class QemuRunner: ObservableObject {
         return directory
     }
 
-    private func bundledKernel(for report: RomReport) -> URL? {
+    private func bundledKernel(for report: RomReport, settings: RomSettings) -> URL? {
         switch report.kernelArchitecture ?? report.architecture ?? .arm {
         case .arm:
+            if settings.activeFallbackStage == .alternateKernel,
+               let alternate = Bundle.main.url(forResource: "vmlinuz-arm32-4.19", withExtension: nil) {
+                return alternate
+            }
             return Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil)
         case .arm64:
             return Bundle.main.url(forResource: "vmlinuz-arm64", withExtension: nil)
@@ -323,6 +336,7 @@ final class QemuRunner: ObservableObject {
         didAutoSaveSnapshot = false
         snapshotAvailable = false
         snapshotPlan = makeSnapshotPlan(prepared: prepared, romURL: romURL, target: target)
+        capturePreviousBootLog()
         let memory = "\(prepared.profile.memoryMB)"
         guard let arguments = baseArguments(
             target: target,
@@ -529,16 +543,17 @@ final class QemuRunner: ObservableObject {
         qmpActive = false
         shutdown?(2)
         vnc.disconnect()
-        displayPhase = .starting
-        displayDetail = "Stopped."
+        displayPhase = bootDiagnosis != nil || crashLoop != nil ? .failed : .starting
+        displayDetail = bootDiagnosis?.detail ?? crashLoop?.summary ?? "Stopped."
         lastValidFrameAt = nil
-        bootStage = .idle
+        bootStage = bootDiagnosis != nil || crashLoop != nil ? .failed : .idle
         firstSerialAt = nil
         lastSerialOutputAt = nil
         userspaceReachedAt = nil
         heartbeat = nil
         hangDiagnosis = nil
-        serialTail = ""
+        // Keep the last serial tail and history visible; a reset to "Idle"
+        // hides the evidence the user needs to diagnose a service crash.
         stderrTail = ""
         reportedHangFailure = nil
         lastHeartbeatAt = nil
@@ -570,10 +585,8 @@ final class QemuRunner: ObservableObject {
         }
         let bios = resources.appendingPathComponent("qemu", isDirectory: true)
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let serial = documents.appendingPathComponent("serial.log")
-        let errors = documents.appendingPathComponent("qemu-stderr.log")
-        try? FileManager.default.removeItem(at: serial)
-        try? FileManager.default.removeItem(at: errors)
+        let serial = documents.appendingPathComponent("serial-\(max(1, bootAttempt))-\(runGeneration).log")
+        let errors = documents.appendingPathComponent("qemu-stderr-\(max(1, bootAttempt))-\(runGeneration).log")
         serialURL = serial
         errorURL = errors
         errors.path.withCString { path in
@@ -641,7 +654,7 @@ final class QemuRunner: ObservableObject {
                 ]
             }
         }
-        if let cpu = target.cpu {
+        if let cpu = settings.resolvedCPUModel ?? target.cpu {
             arguments += ["-cpu", cpu]
         }
         return arguments
@@ -721,7 +734,9 @@ final class QemuRunner: ObservableObject {
         guestSize = CGSize(width: 640, height: 480)
         frameDirectory = documents
         commandLine = arguments.joined(separator: " ")
-        log = bootMessage
+        bootPreamble = bootMessage
+        bootLogHistory = serialHistory + "\n" + bootMessage
+        log = bootLogHistory
         displayPhase = .waitingForGraphics
         displayDetail = "Waiting for the guest to start graphics..."
         displayDiagnostics = []
@@ -732,7 +747,10 @@ final class QemuRunner: ObservableObject {
         lastValidFrameAt = nil
         bootStage = .qemuStarted
         phaseTracker = BootPhaseTracker(expectedPreloadedClasses: expectedPreloadedClasses)
-        bootPhase = phaseTracker.snapshot
+        bootPhase = BootPhaseSnapshot(
+            phase: .kernel,
+            detail: "QEMU started (attempt \(max(1, bootAttempt))); waiting for the first serial byte."
+        )
         if snapshotResumed {
             phaseTracker.update(serial: "sys.boot_completed=1", now: Date())
             bootPhase = phaseTracker.snapshot
@@ -1022,6 +1040,35 @@ final class QemuRunner: ObservableObject {
         appendDisplayDiagnostic("BOOT_STAGE \(stage.rawValue)")
     }
 
+    private func capturePreviousBootLog() {
+        guard let serialURL,
+              let text = try? String(contentsOf: serialURL, encoding: .utf8),
+              !text.isEmpty else { return }
+        serialHistory += "\n===== previous boot \(max(1, bootAttempt - 1)) =====\n" + text
+        bootLogHistory = serialHistory
+    }
+
+    private func scheduleFallbackRetry(_ loop: NativeServiceCrashLoop) {
+        guard !fallbackRetryScheduled,
+              lastSettings.autoFallback != false,
+              let rom = lastRomURL, let format = lastFormat else { return }
+        let current = lastSettings.activeFallbackStage
+        guard let next = BootFallbackLadder().next(after: current) else { return }
+        fallbackRetryScheduled = true
+        let settings = lastSettings.applying(next)
+        bootDiagnosis = BootDiagnosis(
+            title: "Native services SIGSEGV — retrying",
+            detail: "\(loop.summary). Next compatibility stage: \(next.title)."
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.finishStop()
+            self.lastSettings = settings
+            self.fallbackRetryScheduled = false
+            self.start(romURL: rom, format: format, settings: settings)
+        }
+    }
+
     private func tail(_ text: String, lines: Int) -> String {
         let all = text.split(separator: "\n", omittingEmptySubsequences: false)
         return all.suffix(lines).joined(separator: "\n")
@@ -1034,6 +1081,7 @@ final class QemuRunner: ObservableObject {
         let errors = errorURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         serialTail = tail(serial, lines: 50)
         stderrTail = tail(errors, lines: 50)
+        bootLogHistory = serialHistory + "\n" + bootPreamble + serial
 
         if rawSerial != lastSerialText {
             lastSerialText = rawSerial
@@ -1076,6 +1124,20 @@ final class QemuRunner: ObservableObject {
             }
         }
 
+        if let loop = BootCrashLoopClassifier.classify(serial: serial) {
+            if loop != crashLoop {
+                crashLoop = loop
+                bootDiagnosis = BootDiagnosis(
+                    title: loop.crashes.isEmpty ? "Native services are restarting" : "Native services are crashing (SIGSEGV)",
+                    detail: "\(loop.summary). The property area and legacy ABI are the first checks; the compatibility ladder will retry automatically."
+                )
+                advanceBootStage(.initStarted)
+                displayPhase = .failed
+                displayDetail = bootDiagnosis?.detail ?? loop.summary
+            }
+            if running { scheduleFallbackRetry(loop) }
+        }
+
         if let diagnosis = BootFailureClassifier.classify(serial: serial) {
             if diagnosis != bootDiagnosis { bootDiagnosis = diagnosis }
             if let power = diagnosis.power, powerDiagnosis == nil {
@@ -1083,7 +1145,9 @@ final class QemuRunner: ObservableObject {
             }
         }
 
-        bootPhase = phaseTracker.update(serial: serial, heartbeat: heartbeat)
+        if !serial.isEmpty {
+            bootPhase = phaseTracker.update(serial: serial, heartbeat: heartbeat)
+        }
         if bootPhase.phase == .launcher {
             displayPhase = .androidUI
             displayDetail = "Launcher reached. \(bootPhase.detail)"
@@ -1095,7 +1159,7 @@ final class QemuRunner: ObservableObject {
             displayDetail = "Zygote preload \(Int(progress * 100))% (\(bootPhase.preloadedClasses)/\(bootPhase.expectedPreloadedClasses) classes)"
         }
 
-        var text = serial
+        var text = bootLogHistory
         if !errors.isEmpty {
             text += "\n--- QEMU stderr ---\n" + errors
         }

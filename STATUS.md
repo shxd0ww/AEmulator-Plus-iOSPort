@@ -13,7 +13,7 @@ Fixtures never count as OEM ROM results.
 | 5. Supervisor executes playbook | PARTIAL | `BootSupervisorRunner` retries, applies fixes, rejects wrong identity and persists a winner in tests; the iOS runner is not wired to it. |
 | 6. OEM framework tolerance | UNVERIFIED | Synthetic OEM-trap fixture only. |
 | 7. On-device iOS runtime | UNVERIFIED | No iPhone/device-farm run; aarch64 Linux QEMU screenshot is not an iOS device. |
-| 8. Legacy/non-Treble | PARTIAL | ARMv7 CM7 userspace boots through zygote, SurfaceFlinger (generic gralloc) and dexopt under QEMU TCG; launcher/home screen still unverified. |
+| 8. Legacy/non-Treble | IN PROGRESS | ARMv7 CM7 userspace boots through zygote and SurfaceFlinger under QEMU TCG. Novara_OS native-service SIGSEGV root cause fixed: old bionic `/dev/__properties__` must be a regular file; `aemu_init` now selects file vs directory from `ro.build.version.sdk`. Regression gate: `scripts/armv7-rom-boot-gate.sh`. Home screen still unverified. |
 | 9. Real OEM ROMs | UNVERIFIED | No user-supplied OEM ROM has been run. |
 
 ## Fixture evidence (does not count toward the goal)

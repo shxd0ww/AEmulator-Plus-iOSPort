@@ -6,6 +6,7 @@ public enum BootPhase: String, Codable, CaseIterable, Sendable {
     case kernelConsole
     case initialization = "init"
     case services
+    case servicesCrashLooping
     case zygotePreload
     case bootAnimation
     case launcher
@@ -18,6 +19,7 @@ public enum BootPhase: String, Codable, CaseIterable, Sendable {
         case .kernelConsole: return "Kernel console"
         case .initialization: return "Init"
         case .services: return "Services"
+        case .servicesCrashLooping: return "Services crash loop"
         case .zygotePreload: return "Zygote preload"
         case .bootAnimation: return "Boot animation"
         case .launcher: return "Launcher"
@@ -32,10 +34,11 @@ public enum BootPhase: String, Codable, CaseIterable, Sendable {
         case .kernelConsole: return 2
         case .initialization: return 3
         case .services: return 4
-        case .zygotePreload: return 5
-        case .bootAnimation: return 6
-        case .launcher: return 7
-        case .failed: return 8
+        case .servicesCrashLooping: return 5
+        case .zygotePreload: return 6
+        case .bootAnimation: return 7
+        case .launcher: return 8
+        case .failed: return 9
         }
     }
 
@@ -124,13 +127,18 @@ public struct BootPhaseTracker: Sendable {
             candidate = .launcher
             detail = "Android reported boot completed."
             marker = "sys.boot_completed=1"
+        } else if let loop = BootCrashLoopClassifier.classify(serial: serial) {
+            candidate = .servicesCrashLooping
+            detail = "\(loop.summary)"
+            marker = "native service SIGSEGV"
         } else if serial.contains("init: starting service 'bootanim'") || serial.contains("bootanim") {
             if candidate == nil || candidate!.rank < BootPhase.bootAnimation.rank {
                 candidate = .bootAnimation
                 detail = "Boot animation service started."
                 marker = "bootanim"
             }
-        } else if serial.contains("init: starting service") || serial.contains("init: init first stage started") {
+        } else if serial.contains("init: starting service") || serial.contains("init: starting '")
+                    || serial.contains("init: init first stage started") {
             if candidate == nil || candidate!.rank < BootPhase.services.rank {
                 candidate = .services
                 detail = "Android init is starting services."

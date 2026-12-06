@@ -82,6 +82,18 @@ public struct RomSettings: Codable, Equatable, Sendable {
     /// Optional so older persisted settings decode unchanged.
     public var snapshot: SnapshotSettings?
 
+    /// Scripted serial diagnostics. The guest init glue runs the evidence
+    /// commands before Android init and prints them to the captured UART.
+    public var debugBoot: Bool?
+    /// Last automatic compatibility fallback used for this ROM.
+    public var bootFallbackStage: BootFallbackStage?
+    /// Explicit CPU override for the fallback ladder.
+    public var cpuModelOverride: String?
+    /// Explicit kernel family override; ignored when that family is not bundled.
+    public var kernelFamilyOverride: String?
+    /// Walk the compatibility ladder once per failed native-service boot.
+    public var autoFallback: Bool?
+
     public var keyboard: Bool
     public var mouse: Bool
     public var trackball: Bool
@@ -106,6 +118,11 @@ public struct RomSettings: Codable, Equatable, Sendable {
         netDebug = false
         vpn = true
         nonFatalCriticalServices = true
+        debugBoot = false
+        bootFallbackStage = nil
+        cpuModelOverride = nil
+        kernelFamilyOverride = nil
+        autoFallback = true
         keyboard = false
         mouse = false
         trackball = false
@@ -123,6 +140,39 @@ public struct RomSettings: Codable, Equatable, Sendable {
 
     public var snapshotSettings: SnapshotSettings {
         snapshot ?? SnapshotSettings()
+    }
+
+    public var activeFallbackStage: BootFallbackStage { bootFallbackStage ?? .baseline }
+
+    public var aslrDisabled: Bool {
+        switch activeFallbackStage {
+        case .baseline: return false
+        case .noASLR, .armv6Compat, .cpuCortexA7, .cpuMax, .alternateKernel: return true
+        }
+    }
+
+    public var armv6CompatibilitySysctls: Bool {
+        switch activeFallbackStage {
+        case .baseline, .noASLR: return false
+        case .armv6Compat, .cpuCortexA7, .cpuMax, .alternateKernel: return true
+        }
+    }
+
+    public var resolvedCPUModel: String? {
+        cpuModelOverride ?? {
+            switch activeFallbackStage {
+            case .baseline, .noASLR, .armv6Compat: return nil
+            case .cpuCortexA7: return "cortex-a7"
+            case .cpuMax: return "max"
+            case .alternateKernel: return "cortex-a7"
+            }
+        }()
+    }
+
+    public func applying(_ stage: BootFallbackStage) -> RomSettings {
+        var value = self
+        value.bootFallbackStage = stage
+        return value
     }
 
     public func clamped() -> RomSettings {

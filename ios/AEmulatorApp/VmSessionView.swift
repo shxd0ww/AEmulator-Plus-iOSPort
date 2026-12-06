@@ -245,6 +245,27 @@ private struct QemuScreen: View {
                     ProgressView()
                         .tint(.white)
                 }
+
+                if runner.frame == nil, let crash = runner.crashLoop {
+                    VStack(spacing: 6) {
+                        Label("Android graphics not started", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.red.opacity(0.95))
+                        Text(crash.summary)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.white.opacity(0.85))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(4)
+                        Text(runner.serialTail.split(separator: "\n").suffix(5).joined(separator: "\n"))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.white.opacity(0.65))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(5)
+                    }
+                    .padding(12)
+                    .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(12)
+                }
             }
         }
         .aspectRatio(displayAspectRatio, contentMode: .fit)

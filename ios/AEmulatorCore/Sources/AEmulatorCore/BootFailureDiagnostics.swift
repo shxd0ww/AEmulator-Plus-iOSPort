@@ -56,6 +56,29 @@ public enum BootFailureClassifier {
         let lines = serial.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let lastInit = lines.filter { $0.contains("init:") || $0.contains("servicemanager") }.suffix(12)
 
+        if let loop = BootCrashLoopClassifier.classify(serial: serial) {
+            let power: GuestPowerDiagnosis? = lines.contains { $0.contains("Restarting system with command 'recovery'") }
+                ? GuestPowerDiagnosis(
+                    request: .recovery,
+                    reason: "guest requested recovery after native service SIGSEGV",
+                    lastInitLines: Array(lastInit),
+                    explanation: "Android init rebooted to recovery after native services died with SIGSEGV. Recovery is not booted as a fallback."
+                )
+                : nil
+            return BootDiagnosis(
+                title: loop.crashes.isEmpty ? "Native services restart loop" : "Native services crash with SIGSEGV",
+                detail: "\(loop.summary). Check /dev/__properties__, the ELF ABI (ARMv6 vs ARMv7) and the kernel kuser helper page. The compatibility ladder will retry with ASLR off and ARMv6 sysctls.",
+                power: power
+            )
+        }
+
+        if lines.contains(where: { $0.contains("/dev/__properties__") && ($0.contains("EISDIR") || $0.contains("Is a directory")) }) {
+            return BootDiagnosis(
+                title: "Property area is a directory",
+                detail: "Old Android init expects /dev/__properties__ to be a regular file. The generic init glue must not pre-create it as a directory; re-import with the current build."
+            )
+        }
+
         if let permission = permissionFailure(in: lines) {
             let power: GuestPowerDiagnosis? = lines.contains { $0.contains("Restarting system with command 'recovery'") }
                 ? GuestPowerDiagnosis(
@@ -152,11 +175,16 @@ public enum BootLogDeduplicator {
     public static func deduplicate(_ text: String) -> String {
         var output: [String] = []
         var previous: String?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let value = String(line).replacingOccurrences(of: "\r", with: "")
-            if let previous, !value.isEmpty, value == previous { continue }
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        for line in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
+            let value = String(line)
+            if !value.isEmpty {
+                if let previous, value == previous { continue }
+                previous = value
+            }
             output.append(value)
-            previous = value
         }
         return output.joined(separator: "\n")
     }

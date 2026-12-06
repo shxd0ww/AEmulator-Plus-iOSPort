@@ -26,6 +26,7 @@ struct RomEditorView: View {
                 graphicsSection
                 performanceSection
                 bootStateSection
+                diagnosticsSection
                 controlsSection
                 networkSection
 
@@ -68,6 +69,13 @@ struct RomEditorView: View {
                 LabeledContent("Summary", value: report.summary)
                 LabeledContent("Profile", value: HardwareProfileStore.select(for: report).title)
                 LabeledContent("Kernel", value: KernelMatrix.select(for: report).family)
+                LabeledContent("CPU ABI", value: report.architectureLabel)
+                if let elf = report.elfABI, let interpreter = elf.interpreter {
+                    LabeledContent("ELF interpreter", value: interpreter)
+                }
+                if let integrity = report.nativeIntegrity {
+                    LabeledContent("Native libraries", value: integrity.isHealthy ? "complete" : "needs attention")
+                }
                 if report.forceEncryption { LabeledContent("Encryption", value: "removed for VM") }
                 if report.dmVerity { LabeledContent("Verity", value: "permissive first boot") }
                 ForEach(report.findings.prefix(4), id: \.self) { finding in
@@ -193,6 +201,32 @@ struct RomEditorView: View {
             Text("Boot state")
         } footer: {
             Text("Snapshots use qcow2 writable disks. The first boot is slow; later boots resume at the home screen in seconds. State is invalidated automatically when the ROM, kernel or machine configuration changes.")
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        Section {
+            Toggle("Debug boot evidence", isOn: Binding(
+                get: { draft.settings.debugBoot ?? false },
+                set: { draft.settings.debugBoot = $0 }
+            ))
+            Toggle("Automatic compatibility fallback", isOn: Binding(
+                get: { draft.settings.autoFallback ?? true },
+                set: { draft.settings.autoFallback = $0 }
+            ))
+            Picker("Fallback stage", selection: Binding(
+                get: { draft.settings.bootFallbackStage ?? .baseline },
+                set: { draft.settings.bootFallbackStage = $0 == .baseline ? nil : $0 }
+            )) {
+                ForEach(BootFallbackStage.allCases, id: \.self) { stage in
+                    Text(stage.title).tag(stage)
+                }
+            }
+            LabeledContent("CPU override", value: draft.settings.resolvedCPUModel ?? "profile default")
+        } header: {
+            Text("Boot diagnostics")
+        } footer: {
+            Text("Debug boot runs a scripted evidence pass before Android init: cmdline, CPU features, sysctls, ELF headers, strace (when the ROM ships it) and a two-second servicemanager liveness check. The fallback ladder turns ASLR off, enables ARMv6 sysctls, then changes the CPU model.")
         }
     }
 

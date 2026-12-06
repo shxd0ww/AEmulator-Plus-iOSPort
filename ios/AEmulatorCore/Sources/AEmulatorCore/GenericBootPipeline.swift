@@ -485,21 +485,30 @@ public enum GenericBootPipeline {
         // The serial console is deliberately last: Linux makes the last
         // console= the /dev/console target, so init and our heartbeat keep
         // writing to the captured UART after Android takes over.
-        return [
+        var pieces = [
             "console=tty0", early, "keep_bootcon",
             "ignore_loglevel", "loglevel=8", "printk.devkmsg=on",
+            "print-fatal-signals=1", "user_debug=31",
             "root=/dev/vda", "rw", "init=/init",
             "androidboot.hardware=\(hardware)", "androidboot.selinux=permissive",
             "androidboot.console=\(console)", "androidboot.logcat=*:V",
             "androidboot.init_log_level=debug",
             video, "fbcon=nodefer", "panic=-1", "console=\(console)"
-        ].joined(separator: " ")
+        ]
+        if settings.debugBoot == true { pieces.append("aemu.debug=1") }
+        if settings.aslrDisabled { pieces.append("aemu.noaslr=1") }
+        if settings.armv6CompatibilitySysctls { pieces.append("aemu.legacy_abi=1") }
+        return pieces.joined(separator: " ")
     }
 
     private static func x86CommandLine(hardware: String, settings: RomSettings) -> String {
         let video = settings.width > 0 && settings.height > 0
             ? "video=\(settings.width)x\(settings.height)" : "video=1280x800"
-        return "console=tty0 earlycon=uart8250,io,0x3f8 ignore_loglevel loglevel=8 printk.devkmsg=on root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.logcat=*:V androidboot.init_log_level=debug \(video) console=ttyS0"
+        var pieces = "console=tty0 earlycon=uart8250,io,0x3f8 ignore_loglevel loglevel=8 printk.devkmsg=on print-fatal-signals=1 user_debug=31 root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.logcat=*:V androidboot.init_log_level=debug \(video) console=ttyS0"
+        if settings.debugBoot == true { pieces += " aemu.debug=1" }
+        if settings.aslrDisabled { pieces += " aemu.noaslr=1" }
+        if settings.armv6CompatibilitySysctls { pieces += " aemu.legacy_abi=1" }
+        return pieces
     }
 
     private static func detectHardware(report: RomReport, romURL: URL) -> String {

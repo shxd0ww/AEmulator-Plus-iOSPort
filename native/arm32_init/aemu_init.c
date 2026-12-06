@@ -22,6 +22,8 @@
 
 static int logfd = -1;
 
+static void run_evidence_shell(const char *label, const char *command);
+
 static void console_write(const char *text) {
     int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
     if (fd < 0) fd = STDOUT_FILENO;
@@ -200,6 +202,107 @@ static void raise_printk(void) {
     }
     (void)write(fd, "8", 1);
     close(fd);
+}
+
+static int cmdline_has(const char *token) {
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (!f) return 0;
+    char line[2048] = {0};
+    size_t n = fread(line, 1, sizeof(line) - 1, f);
+    fclose(f);
+    if (n == 0) return 0;
+    return strstr(line, token) != NULL;
+}
+
+static void write_proc_value(const char *path, const char *value) {
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    ssize_t n = write(fd, value, strlen(value));
+    if (n < 0)
+        klog("aemu-init: sysctl %s=%s failed: %s\n", path, value, strerror(errno));
+    close(fd);
+}
+
+static void apply_boot_sysctls(void) {
+    // Old prelinked Android libs and linker are happier with a stable low
+    // address space. These values are generic, not ROM-specific.
+    if (cmdline_has("norandmaps") || cmdline_has("aemu.noaslr=1"))
+        write_proc_value("/proc/sys/kernel/randomize_va_space", "0");
+    write_proc_value("/proc/sys/vm/mmap_min_addr", "4096");
+    write_proc_value("/proc/sys/vm/overcommit_memory", "1");
+    write_proc_value("/proc/sys/vm/max_map_count", "65530");
+
+    // ARM32 kernels expose these under /proc/sys/abi when the matching
+    // emulation is compiled in. They are harmless when absent.
+    if (cmdline_has("aemu.legacy_abi=1")) {
+        write_proc_value("/proc/sys/abi/swp", "2");
+        write_proc_value("/proc/sys/abi/cp15_barrier", "2");
+        write_proc_value("/proc/sys/abi/setend", "2");
+    }
+}
+
+static void log_cpu_evidence(void) {
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (!f) return;
+    char line[512];
+    int printed = 0;
+    while (fgets(line, sizeof(line), f) && printed < 40) {
+        if (strncmp(line, "processor", 9) == 0 || strncmp(line, "model name", 10) == 0
+            || strncmp(line, "Features", 8) == 0 || strncmp(line, "CPU architecture", 16) == 0
+            || strncmp(line, "CPU part", 8) == 0 || strncmp(line, "Hardware", 8) == 0) {
+            klog("aemu-cpu: %s", line);
+            printed++;
+        }
+    }
+    fclose(f);
+}
+
+static void print_elf_header(const char *path) {
+    unsigned char h[52];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        klog("aemu-elf: %s: open failed: %s\n", path, strerror(errno));
+        return;
+    }
+    ssize_t n = read(fd, h, sizeof(h));
+    close(fd);
+    if (n < 20 || h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') {
+        klog("aemu-elf: %s: not ELF or too short\n", path);
+        return;
+    }
+    unsigned machine = (unsigned)h[18] | ((unsigned)h[19] << 8);
+    unsigned flags = 0;
+    if (n >= 40) flags = (unsigned)h[36] | ((unsigned)h[37] << 8) | ((unsigned)h[38] << 16) | ((unsigned)h[39] << 24);
+    klog("aemu-elf: %s class=%s machine=%u eabi=%u\n", path,
+         h[4] == 2 ? "ELF64" : "ELF32", machine, flags >> 24);
+}
+
+static void run_debug_boot_evidence(void) {
+    boot_marker("AEMU: debug boot evidence start\n");
+    log_cpu_evidence();
+    const char *commands[] = {
+        "cat /proc/cmdline",
+        "ls -l /system/bin/linker /system/lib/libc.so /system/lib/libm.so /system/lib/libstdc++.so /system/lib/liblog.so /system/lib/libdl.so",
+        "cat /proc/sys/abi/swp /proc/sys/abi/cp15_barrier /proc/sys/abi/setend 2>/dev/null",
+        "cat /proc/sys/vm/mmap_min_addr /proc/sys/kernel/randomize_va_space /proc/sys/vm/overcommit_memory /proc/sys/vm/max_map_count",
+        "ls -l /dev/__properties__ /dev/ashmem /dev/binder /dev/graphics/fb0",
+        "getprop | head -60",
+        "dmesg | tail -150",
+        "command -v strace || true",
+        "/system/bin/servicemanager & p=$!; sleep 2; kill -0 $p && echo AEMU_DEBUG_SM_ALIVE=1 || echo AEMU_DEBUG_SM_ALIVE=0; kill $p 2>/dev/null",
+        "strace -f -tt -s 200 /system/bin/servicemanager 2>&1 | head -120",
+        "command -v readelf && readelf -h -A /system/bin/servicemanager 2>&1 | head -120 || echo no-readelf",
+        NULL
+    };
+    for (size_t i = 0; commands[i] != NULL; i++) {
+        char label[64];
+        snprintf(label, sizeof(label), "debug-%zu", i + 1);
+        run_evidence_shell(label, commands[i]);
+    }
+    print_elf_header("/system/bin/servicemanager");
+    print_elf_header("/system/bin/linker");
+    print_elf_header("/system/lib/libc.so");
+    boot_marker("AEMU: debug boot evidence end\n");
 }
 
 static void spawn_to_console(const char *path, char *const argv[]) {
@@ -582,7 +685,9 @@ static void heartbeat_loop(void) {
         log_proc_state("surfaceflinger");
         sample_thread_regs("system_server");
         log_proc_state("system_server");
-        run_sm_probe();
+        // Never start a second servicemanager next to init's child. It can
+        // race for the binder context and make the crash evidence ambiguous.
+        if (cmdline_has("aemu.debug=1")) run_sm_probe();
         if (read_uptime() >= 40) run_service_list();
         int zygote = process_zygote();
         int servicemanager = process_named("servicemanager");
@@ -616,6 +721,42 @@ static void heartbeat_loop(void) {
     }
 }
 
+static int android_sdk_from_build_prop(void) {
+    FILE *f = fopen("/system/build.prop", "r");
+    if (!f) return -1;
+    char line[256];
+    int sdk = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "ro.build.version.sdk=", 21) == 0) {
+            sdk = atoi(line + 21);
+            break;
+        }
+    }
+    fclose(f);
+    return sdk;
+}
+
+// Android 7 and older bionic maps /dev/__properties__ as a regular file.
+// Android 8+ init creates a directory itself. Pre-creating the wrong type is
+// fatal (EISDIR in old linker), so choose from the ROM's SDK level.
+static void prepare_property_area(void) {
+    int sdk = android_sdk_from_build_prop();
+    if (sdk <= 0 || sdk > 25) {
+        klog("aemu-init: property-area sdk=%d left to init\n", sdk);
+        return;
+    }
+    int fd = open("/dev/__properties__", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0444);
+    if (fd < 0) {
+        klog("aemu-init: property-area create failed: %s\n", strerror(errno));
+        return;
+    }
+    if (ftruncate(fd, 128 * 1024) != 0)
+        klog("aemu-init: property-area ftruncate failed: %s\n", strerror(errno));
+    close(fd);
+    (void)chmod("/dev/__properties__", 0444);
+    klog("aemu-init: property-area sdk=%d created as regular file\n", sdk);
+}
+
 static int run_ueventd(void) {
     mkdir_p("/dev", 0755);
     int fd = open("/dev/.coldboot_done", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -640,8 +781,9 @@ int main(int argc, char **argv) {
     mkdir_p("/mnt/sdcard", 0775);
     mkdir_p("/dev/graphics", 0755);
     mkdir_p("/dev/socket", 0755);
-    mkdir_p("/dev/__properties__", 0755);
-    mkdir_p("/dev/properties", 0755);
+    // Do not create /dev/__properties__ blindly here. Android 7 and older
+    // bionic expects a regular file; Android 8+ init creates a directory.
+    // prepare_property_area() chooses the correct type after /system mounts.
     mkdir_p("/dev/binderfs", 0755);
     mkdir_p("/data/property", 0700);
     mkdir_p("/data/misc/keystore", 0770);
@@ -786,7 +928,11 @@ int main(int argc, char **argv) {
            "/system/framework/android.policy.jar:/system/framework/services.jar:"
            "/system/framework/core-junit.jar", 1);
     setenv("ANDROID_BOOTLOGO", "1", 1);
+    apply_boot_sysctls();
+    prepare_property_area();
+    log_cpu_evidence();
     run_boot_evidence();
+    if (cmdline_has("aemu.debug=1")) run_debug_boot_evidence();
     const char *target = android_init ? android_init : probe;
     boot_marker("AEMU: init exec target=%s\n", target);
     klog("aemu-init: stage=exec-userspace target=%s\n", target);

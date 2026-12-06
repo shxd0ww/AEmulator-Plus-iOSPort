@@ -97,3 +97,21 @@ ROM reaching its own home screen remains unverified.
 - Under QEMU TCG, clearing the framebuffer through mmap is extremely slow
   (~14 KB/s at 1280x800). This is a host-emulation artifact, not a guest bug;
   use a smaller `video=` size for CI proof runs.
+
+## Novara native-service SIGSEGV root cause (Dec 2026)
+
+- Android 7 and older bionic opens `/dev/__properties__` as a regular file and
+  `ftruncate()`s/mmap()s it. Android 8+ init expects a directory. A stale
+  `aemu-init` created both `/dev/__properties__` and `/dev/properties` as
+  directories, so old `servicemanager`, `vold`, `netd`, `zygote` and
+  `surfaceflinger` exited with SIGSEGV and init rebooted to recovery.
+- `native/arm32_init/aemu_init.c` now calls `prepare_property_area()` after
+  mounting `/system`. It reads `ro.build.version.sdk`: SDK <= 25 creates a
+  128 KiB regular file, SDK >= 26 leaves the directory to init. Rebuild
+  `ios/QemuProbe/Resources/aemu-init` with `scripts/build-arm32-probe.sh`.
+- `scripts/armv7-rom-boot-gate.sh` boots a caller-supplied CWM/TWRP ZIP and
+  fails on `status = 0000000b`, a wrong property-area type, or a missing
+  `AEMU: alive ... servicemanager=up`.
+- The generic ARM32 cmdline now carries `print-fatal-signals=1 user_debug=31`;
+  the app parses `Fatal signal`, `fault addr`, `pc`/`lr` and init restart
+  batches in `LegacyABI.swift` / `BootFailureDiagnostics.swift`.

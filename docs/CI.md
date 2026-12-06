@@ -6,7 +6,10 @@ It has three jobs:
 
 | Job | Runner | When | Output |
 |---|---|---|---|
-| `core-tests` | `ubuntu-24.04` | every push/PR | runs the 27 Swift package tests |
+| `core-tests` | `ubuntu-24.04` | every push/PR | runs the Swift package tests |
+| `arm32-virt-kernel` | `ubuntu-24.04` | every push/PR | builds the generic ARMv7 kernel, init and probe initramfs |
+| `fast-profile-and-snapshot` | `ubuntu-24.04` | every push/PR | fast-profile boot and snapshot resume evidence |
+| `armv7-rom-boot-gate` | `ubuntu-24.04` | every push/PR | real ARMv7 CWM/TWRP service-liveness gate |
 | `build-unsigned-ipa` | macOS | every push/PR | `AEmulator-unsigned-ipa` artifact |
 | `build-signed-ipa` | macOS | manual, `SIGN_IOS=true` | `AEmulator-signed-ipa` artifact |
 
@@ -95,3 +98,12 @@ frame.
 Set the repository variable `CM7_ROM_URL` to a CWM/TWRP ZIP to benchmark a
 real ROM instead. Only a captured launcher frame together with
 `sys.boot_completed=1` is treated as a home-screen result.
+
+## 6. ARMv7 ROM service-liveness gate
+
+`armv7-rom-boot-gate` runs `scripts/armv7-rom-boot-gate.sh`. Set the repository
+variable `NOVARA_ROM_URL` (or `CM7_ROM_URL`) to the CWM/TWRP ZIP. The job fails
+if the serial log contains `status = 0000000b`, if `/dev/__properties__` was
+created with the wrong type, or if `AEMU: alive ... servicemanager=up` never
+appears. This is the regression gate for the Novara_OS native-service SIGSEGV
+loop; a synthetic fixture is not accepted as a real-ROM result.

@@ -24,6 +24,10 @@ on:
       - "compat/kernel-configs/**"
       - "scripts/fastboot-ci.sh"
       - "scripts/fastboot_probe.py"
+      - "scripts/armv7-rom-boot-gate.sh"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/LegacyABI.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/ELFAnalysis.swift"
+      - "ios/AEmulatorCore/Sources/AEmulatorCore/BootFailureDiagnostics.swift"
       - "ios/AEmulatorCore/Sources/AEmulatorCore/Acceleration.swift"
       - "ios/AEmulatorCore/Sources/AEmulatorCore/BootPhaseTracker.swift"
       - "ios/AEmulatorCore/Sources/AEmulatorCore/BootTuning.swift"
@@ -160,6 +164,51 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  armv7-rom-boot-gate:
+    name: ARMv7 ROM service-liveness gate (Linux)
+    needs: arm32-virt-kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download ARM32 boot bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: ios/QemuProbe/Resources
+      - name: Install QEMU, Swift and kernel headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm qemu-utils gcc-arm-linux-gnueabihf \
+            libc6-dev-armhf-cross cpio gzip curl zlib1g-dev e2fsprogs
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+      - name: Fetch the Novara/CM7 regression ROM
+        env:
+          NOVARA_ROM_URL: ${{ vars.NOVARA_ROM_URL }}
+          CM7_ROM_URL: ${{ vars.CM7_ROM_URL }}
+        run: |
+          set -euo pipefail
+          URL="${NOVARA_ROM_URL:-${CM7_ROM_URL:-}}"
+          if [ -n "$URL" ]; then
+            curl -L --fail --retry 3 "$URL" -o "$RUNNER_TEMP/armv7-rom.zip"
+            echo "AEMU_ROM_ZIP=$RUNNER_TEMP/armv7-rom.zip" >> "$GITHUB_ENV"
+          else
+            echo "No NOVARA_ROM_URL/CM7_ROM_URL variable; the gate will skip the real-ROM boot."
+          fi
+      - name: Assert servicemanager survives init
+        run: ./scripts/armv7-rom-boot-gate.sh
+      - name: Upload serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-rom-serial
+          path: ${{ runner.temp }}/aemu-armv7-rom-gate/serial.log
+          if-no-files-found: warn
+          retention-days: 30
+
   build-unsigned-ipa:
     name: Build unsigned IPA (macOS)
     needs: arm32-virt-kernel
@@ -294,15 +343,15 @@ jobs:
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${BUILD_CERTIFICATE_BASE64:-}" ] || [ -z "${PROVISIONING_PROFILE_BASE64:-}" ]; then
+          if [ -z "${BUILD_CERTIFICATE_BASE64:-}" ] || [ -z "${PROVISIONING_PROFILE_BASE64:-}" ] || [ -z "${KEYCHAIN_PASSWORD:-}" ]; then
             echo "::error::Missing signing secrets. See docs/CI.md."
             exit 1
           fi
           CERT_PATH="$RUNNER_TEMP/build_certificate.p12"
           PROFILE_PATH="$RUNNER_TEMP/build_profile.mobileprovision"
           KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
-          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
-          echo -n "$PROVISIONING_PROFILE_BASE64" | base64 --decode -o "$PROFILE_PATH"
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 -D > "$CERT_PATH"
+          printf '%s' "$PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"

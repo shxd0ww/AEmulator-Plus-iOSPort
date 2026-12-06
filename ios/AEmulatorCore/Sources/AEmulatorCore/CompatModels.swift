@@ -85,6 +85,11 @@ public struct RomReport: Codable, Equatable, Sendable {
     public var abSlots: Bool
     public var hasBootImage: Bool
     public var kernelArchitecture: KernelArchitecture?
+    /// Real CPU name from ELF attributes (for example ARMv6), not a guess
+    /// based only on the kernel machine field.
+    public var cpuArchitecture: String?
+    public var elfABI: ELFAnalysis?
+    public var nativeIntegrity: NativeLibraryIntegrityReport?
     public var partitions: [PartitionInfo]
     public var initScripts: [String]
     public var fstabFiles: [String]
@@ -114,6 +119,9 @@ public struct RomReport: Codable, Equatable, Sendable {
         abSlots: Bool = false,
         hasBootImage: Bool = false,
         kernelArchitecture: KernelArchitecture? = nil,
+        cpuArchitecture: String? = nil,
+        elfABI: ELFAnalysis? = nil,
+        nativeIntegrity: NativeLibraryIntegrityReport? = nil,
         partitions: [PartitionInfo] = [],
         initScripts: [String] = [],
         fstabFiles: [String] = [],
@@ -142,6 +150,9 @@ public struct RomReport: Codable, Equatable, Sendable {
         self.abSlots = abSlots
         self.hasBootImage = hasBootImage
         self.kernelArchitecture = kernelArchitecture
+        self.cpuArchitecture = cpuArchitecture
+        self.elfABI = elfABI
+        self.nativeIntegrity = nativeIntegrity
         self.partitions = partitions
         self.initScripts = initScripts
         self.fstabFiles = fstabFiles
@@ -160,10 +171,14 @@ public struct RomReport: Codable, Equatable, Sendable {
             .joined(separator: "|")
     }
 
+    public var architectureLabel: String {
+        cpuArchitecture ?? elfABI?.displayName ?? architecture?.displayName ?? "unknown ABI"
+    }
+
     public var summary: String {
         var pieces = [oem.title]
         if let sdk { pieces.append("SDK \(sdk)") }
-        if let architecture { pieces.append(architecture.displayName) }
+        if architecture != nil { pieces.append(architectureLabel) }
         if treble { pieces.append("Treble") }
         if dynamicPartitions { pieces.append("dynamic") }
         if forceEncryption { pieces.append("encrypted") }

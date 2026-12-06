@@ -130,6 +130,8 @@ public enum RomInspector {
             if boot.commandLine.lowercased().contains("verity") { report.dmVerity = true }
         }
 
+        inspectNativeBinaries(container: container, normalized: normalized, report: &report)
+
         report.compatibility = preBootTier(report)
         if report.architecture == nil {
             report.findings.append("The ABI could not be determined from build.prop, libc paths or boot.img.")
@@ -147,6 +149,65 @@ public enum RomInspector {
             report.findings.append("Treble vendor interfaces are present; generic HIDL/AIDL shims will be preferred over vendor blobs.")
         }
         return report
+    }
+
+    private static func inspectNativeBinaries(container: Container, normalized: [String: String],
+                                              report: inout RomReport) {
+        let candidates = NativeLibraryIntegrity.defaultBinaries
+        var binaries: [String: Data] = [:]
+        var declaredSizes: [String: Int] = [:]
+        for path in candidates {
+            guard let actual = normalized[path.lowercased()],
+                  let data = try? container.data(actual) else { continue }
+            binaries[path] = data
+            if let size = container.byteCount(actual) { declaredSizes[path] = Int(size) }
+        }
+        guard !binaries.isEmpty else { return }
+
+        let probe = binaries["system/bin/servicemanager"]
+            ?? binaries["system/bin/linker"]
+            ?? binaries["system/bin/app_process"]
+            ?? binaries.values.first
+        if let probe, let elf = ELFAnalyzer.analyze(probe) {
+            report.elfABI = elf
+            if let name = elf.cpuArchitectureName {
+                report.cpuArchitecture = name
+                if elf.isARM { report.architecture = elf.bitness == 64 ? .arm64 : .arm }
+            } else if elf.isARM {
+                report.cpuArchitecture = elf.bitness == 64 ? "ARM64" : "ARM32"
+            }
+            if let interpreter = elf.interpreter, !interpreter.isEmpty {
+                report.findings.append("ELF interpreter: \(interpreter).")
+            }
+            if elf.isOldARM {
+                report.findings.append("ELF attributes report \(elf.displayName); the ARMv6 compatibility sysctls will be enabled.")
+            }
+        }
+
+        // Resolve DT_NEEDED against the ROM's own library names. Read only the
+        // libraries that a checked binary actually needs.
+        let libraryNames = normalized.keys.filter {
+            $0.hasPrefix("system/lib/") || $0.hasPrefix("vendor/lib/") || $0.hasPrefix("system/lib64/")
+        }
+        var libraries: [String: Data] = [:]
+        var neededNames = Set<String>()
+        for data in binaries.values {
+            if let elf = ELFAnalyzer.analyze(data) { neededNames.formUnion(elf.needed) }
+        }
+        for needed in neededNames {
+            let suffix = "/" + (needed as NSString).lastPathComponent
+            if let path = libraryNames.first(where: { $0.hasSuffix(suffix) }),
+               let actual = normalized[path], let data = try? container.data(actual) {
+                libraries[path] = data
+                if let size = container.byteCount(actual) { declaredSizes[path] = Int(size) }
+            }
+        }
+        let integrity = NativeLibraryIntegrity.check(binaries: binaries, libraries: libraries,
+                                                     declaredSizes: declaredSizes)
+        report.nativeIntegrity = integrity
+        if !integrity.isHealthy {
+            report.findings.append("Native library integrity: \(integrity.summary)")
+        }
     }
 
     private static func readProperties(container: Container, normalized: [String: String]) -> [String: String] {

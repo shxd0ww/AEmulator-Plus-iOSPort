@@ -11,7 +11,7 @@ public enum KernelArchitecture: String, Codable, Sendable, CaseIterable {
         case .x86: return "x86"
         case .x86_64: return "x86_64"
         case .arm64: return "ARM64"
-        case .arm: return "ARMv7"
+        case .arm: return "ARM32"
         }
     }
 }
