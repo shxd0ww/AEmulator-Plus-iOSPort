@@ -176,7 +176,7 @@ final class QemuRunner: ObservableObject {
             return
         }
         displayTimeoutSeconds = 300
-        currentIsX86 = target.architecture == .x86 || target.architecture == .x86_64
+        currentIsX86 = !target.usesVirtioGPU
         guard let arguments = baseArguments(target: target, memory: "1536", settings: settings) else { return }
         var append = boot.commandLine
         if !append.contains("console=tty0") {
