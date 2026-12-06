@@ -103,10 +103,14 @@ struct VmSessionView: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .tint(.white)
-                    Text("Waiting for guest display…")
+                    Text(model.qemu.displayDetail)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
                 }
+                Text(model.qemu.displayPhase.rawValue)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.orange.opacity(0.8))
                 EngineLogView(runner: model.qemu)
             }
         } else if model.qemu.guestSize.width > 0, model.qemu.guestSize.height > 0 {
@@ -137,6 +141,12 @@ private struct EngineLogView: View {
                 Text(runner.diagnostic)
                     .font(.caption2.monospaced())
                     .foregroundStyle(.orange.opacity(0.9))
+            }
+            if !runner.displayDiagnostics.isEmpty {
+                Text(runner.displayDiagnostics.suffix(4).joined(separator: "\n"))
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.yellow.opacity(0.8))
+                    .lineLimit(4)
             }
             ScrollView {
                 Text(runner.log.isEmpty ? "No serial output yet." : runner.log)

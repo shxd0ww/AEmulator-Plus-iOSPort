@@ -1,3 +1,4 @@
+import AEmulatorCore
 import CoreGraphics
 import Foundation
 
@@ -9,6 +10,7 @@ import Foundation
 /// `input-send-event`, so touch works with the absolute tablet device.
 final class QMPDisplay {
     var onFrame: ((CGImage, CGSize) -> Void)?
+    var onFrameReport: ((DisplayFrameReport) -> Void)?
     var onDiagnostic: ((String) -> Void)?
 
     private let port: UInt16
@@ -22,6 +24,11 @@ final class QMPDisplay {
     private var width = 0
     private var height = 0
     private var frameNumber = 0
+    private var deviceIDs = ["video0"]
+    private var head = 0
+    private var lastVerdict: DisplayFrameVerdict?
+    private var startedAt = Date()
+    private var diagnosticsWritten = Set<Int>()
 
     init(port: UInt16, directory: URL) {
         self.port = port
@@ -70,30 +77,97 @@ final class QMPDisplay {
         }
         _ = command("qmp_capabilities")
         ready = true
+        if let discovered = discoverGraphicDevices(), !discovered.isEmpty {
+            deviceIDs = discovered
+        }
+        onDiagnostic?("QMP display devices: \(deviceIDs.joined(separator: ", "))")
+        startedAt = Date()
 
         while !stopped {
+            dumpDiagnosticsIfNeeded()
             let url = directory.appendingPathComponent("qmp-frame-\(frameNumber % 2).ppm")
             frameNumber += 1
             try? FileManager.default.removeItem(at: url)
 
-            var response = command("screendump", ["filename": url.path, "device": "video0"])
-            if let error = response?["error"] as? [String: Any] {
-                // Older UTM builds may not expose the qdev ID. Fall back to
-                // QEMU's primary console instead of leaving the screen blank.
-                let primary = error["desc"] as? String ?? "failed"
-                response = command("screendump", ["filename": url.path])
-                if let fallback = response?["error"] as? [String: Any] {
-                    onDiagnostic?("QMP screendump: \(primary); primary: \(fallback["desc"] as? String ?? "failed")")
-                    Thread.sleep(forTimeInterval: 0.5)
-                    continue
-                }
-            }
-            if let image = loadPPM(url) {
-                onFrame?(image, CGSize(width: width, height: height))
+            guard let frame = captureFrame(url: url) else {
+                Thread.sleep(forTimeInterval: 0.5)
+                continue
             }
             try? FileManager.default.removeItem(at: url)
+            let report = DisplayFrameClassifier.classify(rgba: frame.rgba,
+                                                         width: frame.width, height: frame.height)
+            onFrameReport?(report)
+            if report.isUsable {
+                width = frame.width
+                height = frame.height
+                onFrame?(frame.image, CGSize(width: width, height: height))
+            } else if lastVerdict != report.verdict {
+                onDiagnostic?("QMP frame rejected: \(report.verdict.rawValue) — \(report.reason)")
+            }
+            lastVerdict = report.verdict
             Thread.sleep(forTimeInterval: 0.2)
         }
+    }
+
+    private func dumpDiagnosticsIfNeeded() {
+        let elapsed = Int(Date().timeIntervalSince(startedAt))
+        for checkpoint in [1, 5, 15, 60, 180] where elapsed >= checkpoint && !diagnosticsWritten.contains(checkpoint) {
+            diagnosticsWritten.insert(checkpoint)
+            let status: Any = command("query-status")?["return"] ?? [:]
+            let options: Any = command("query-display-options")?["return"] ?? [:]
+            let tree = command("human-monitor-command", ["command-line": "info qtree"])?["return"] ?? ""
+            let chardev = command("human-monitor-command", ["command-line": "info chardev"])?["return"] ?? ""
+            let payload: [String: Any] = [
+                "checkpoint_seconds": checkpoint,
+                "status": status,
+                "display_options": options,
+                "graphic_devices": deviceIDs,
+                "qtree": tree,
+                "chardev": chardev,
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
+                try? data.write(to: directory.appendingPathComponent("qmp-diagnostics-\(checkpoint)s.json"))
+            }
+        }
+    }
+
+    private func discoverGraphicDevices() -> [String]? {
+        guard let response = command("human-monitor-command", ["command-line": "info qtree"]),
+              let tree = response["return"] as? String else { return nil }
+        var ids: [String] = []
+        for line in tree.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            guard text.hasPrefix("dev: "), let idRange = text.range(of: "id \"") else { continue }
+            let type = text.dropFirst(5).split(separator: ",").first?.lowercased() ?? ""
+            let rest = text[idRange.upperBound...]
+            guard let end = rest.firstIndex(of: "\"") else { continue }
+            let identifier = String(rest[..<end])
+            let graphic = ["vga", "virtio-gpu", "virtio-vga", "ramfb", "bochs", "cirrus", "qxl"]
+            if graphic.contains(where: { type.contains($0) }), !ids.contains(identifier) {
+                ids.append(identifier)
+            }
+        }
+        return ids
+    }
+
+    private func captureFrame(url: URL) -> PPMFrame? {
+        var candidates: [String?] = deviceIDs.map { Optional($0) }
+        candidates.append(nil)
+        for device in candidates {
+            for candidateHead in [head, 0] {
+                var arguments: [String: Any] = ["filename": url.path, "head": candidateHead]
+                if let device { arguments["device"] = device }
+                var response = command("screendump", arguments)
+                if response?["error"] != nil {
+                    arguments.removeValue(forKey: "head")
+                    response = command("screendump", arguments)
+                }
+                if response?["error"] == nil, let frame = loadPPM(url) {
+                    return frame
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: QMP I/O
@@ -189,7 +263,14 @@ final class QMPDisplay {
 
     // MARK: PPM
 
-    private func loadPPM(_ url: URL) -> CGImage? {
+    private struct PPMFrame {
+        let image: CGImage
+        let rgba: [UInt8]
+        let width: Int
+        let height: Int
+    }
+
+    private func loadPPM(_ url: URL) -> PPMFrame? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         var index = data.startIndex
 
@@ -249,11 +330,9 @@ final class QMPDisplay {
             rgba[destination + 2] = data[source + 2]
         }
 
-        width = w
-        height = h
         let provider = CGDataProvider(data: Data(rgba) as CFData)
         guard let provider else { return nil }
-        return CGImage(
+        guard let image = CGImage(
             width: w,
             height: h,
             bitsPerComponent: 8,
@@ -265,6 +344,7 @@ final class QMPDisplay {
             decode: nil,
             shouldInterpolate: false,
             intent: .defaultIntent
-        )
+        ) else { return nil }
+        return PPMFrame(image: image, rgba: rgba, width: w, height: h)
     }
 }

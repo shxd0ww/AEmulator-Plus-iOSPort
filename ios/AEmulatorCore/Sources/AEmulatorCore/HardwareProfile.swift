@@ -12,6 +12,25 @@ public struct QemuDrive: Codable, Equatable, Sendable {
     }
 }
 
+public enum FirmwareMode: String, Codable, CaseIterable, Sendable {
+    /// Direct kernel boot: QEMU supplies no firmware, so ramfb cannot be set up.
+    case none
+    /// UEFI/edk2 firmware is used; ramfb is valid.
+    case uefi
+}
+
+public enum HardwareProfileError: Error, LocalizedError, Equatable {
+    case invalidDisplay(String)
+    case invalidConsole(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDisplay(let reason): return "Invalid display profile: \(reason)"
+        case .invalidConsole(let reason): return "Invalid console profile: \(reason)"
+        }
+    }
+}
+
 /// Data-driven QEMU hardware profile. The app never hardcodes a machine/device
 /// list per ROM; the selector chooses one of these records.
 public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
@@ -19,6 +38,8 @@ public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
     public var title: String
     public var architecture: KernelArchitecture
     public var machine: String
+    /// Optional for backward compatibility: missing means direct kernel boot.
+    public var firmware: FirmwareMode?
     public var cpu: String
     public var gicVersion: Int
     public var memoryMB: Int
@@ -44,15 +65,112 @@ public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    public var isDirectKernel: Bool { firmware == nil || firmware == .none }
+
+    public var consoleDevice: String {
+        switch architecture {
+        case .arm, .arm64: return "ttyAMA0"
+        case .x86, .x86_64: return "ttyS0"
+        }
+    }
+
+    /// Returns every reason this profile would produce a dead display. An
+    /// empty list means the display device/firmware/console combination is
+    /// allowed.
+    public func displayValidationIssues(append: String = "") -> [String] {
+        var issues: [String] = []
+        let display = displayDevice.lowercased()
+        let graphicDevices = devices.filter { device in
+            let lower = device.lowercased()
+            return lower.contains("virtio-gpu") || lower.contains("ramfb")
+                || lower.contains("vga") || lower.contains("bochs") || lower.contains("cirrus")
+        }
+        if displayDevice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            issues.append("no display device is selected")
+        }
+        if !graphicDevices.isEmpty {
+            issues.append("a second graphic device is also in devices: \(graphicDevices.joined(separator: ", "))")
+        }
+        if display.contains("ramfb") {
+            if isDirectKernel {
+                issues.append("ramfb requires UEFI firmware; direct kernel boot has no firmware to initialise it (use virtio-gpu-pci)")
+            }
+            if display.contains("virtio-gpu") {
+                issues.append("ramfb and virtio-gpu are both selected in one machine")
+            }
+        }
+        switch architecture {
+        case .arm, .arm64:
+            if display.contains("vga") {
+                issues.append("aarch64 virt must not use x86 VGA")
+            }
+            if !display.contains("virtio-gpu") && !(firmware == .uefi && display.contains("ramfb")) {
+                issues.append("aarch64 requires virtio-gpu-pci for direct boot, or UEFI + ramfb")
+            }
+        case .x86, .x86_64:
+            if display.contains("ramfb") {
+                issues.append("x86 profiles use std VGA or virtio-vga, not ramfb")
+            }
+            if !display.contains("vga") {
+                issues.append("x86 requires std VGA or virtio-vga")
+            }
+        }
+        let console = append.lowercased()
+        if !console.contains("console=tty0") {
+            issues.append("kernel command line must include console=tty0")
+        }
+        if !console.contains("console=\(consoleDevice.lowercased())") {
+            issues.append("kernel command line must include console=\(consoleDevice)")
+        }
+        return issues
+    }
+
+    /// Adds the framebuffer console without removing the caller's serial
+    /// console. Both must be present so kernel text is visible on screen and
+    /// captured on the serial log.
+    public func normalisedAppend(_ append: String) -> String {
+        var result = append.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !result.lowercased().contains("console=tty0") {
+            result += (result.isEmpty ? "" : " ") + "console=tty0"
+        }
+        if !result.lowercased().contains("console=\(consoleDevice.lowercased())") {
+            result += (result.isEmpty ? "" : " ") + "console=\(consoleDevice)"
+        }
+        return result
+    }
+
+    public func validatedQemuArguments(
+        kernel: URL?,
+        initrd: URL?,
+        drives: [QemuDrive],
+        serial: URL,
+        vncPort: UInt16,
+        qmpPort: UInt16 = 0,
+        append: String,
+        availableDriveIDs: Set<String>? = nil
+    ) throws -> [String] {
+        let normalised = normalisedAppend(append)
+        let issues = displayValidationIssues(append: normalised)
+        if !issues.isEmpty {
+            throw HardwareProfileError.invalidDisplay(issues.joined(separator: "; "))
+        }
+        return qemuArguments(kernel: kernel, initrd: initrd, drives: drives, serial: serial,
+                             vncPort: vncPort, qmpPort: qmpPort,
+                             append: normalised,
+                             availableDriveIDs: availableDriveIDs)
+    }
+
     public func qemuArguments(
         kernel: URL?,
         initrd: URL?,
         drives: [QemuDrive],
         serial: URL,
         vncPort: UInt16,
+        qmpPort: UInt16 = 0,
         append: String,
         availableDriveIDs: Set<String>? = nil
     ) -> [String] {
+        let append = normalisedAppend(append)
         let machineSpec = gicVersion > 0 ? "\(machine),gic-version=\(gicVersion)" : machine
         var args = [
             qemuBinary,
@@ -67,6 +185,9 @@ public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
             "-monitor", "none",
             "-no-reboot",
         ]
+        if qmpPort > 0 {
+            args += ["-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off"]
+        }
         if !cpu.isEmpty { args += ["-cpu", cpu] }
         for drive in drives {
             args += ["-drive", "file=\(drive.path),if=none,id=\(drive.id),format=raw\(drive.readOnly ? ",readonly=on" : "")"]
@@ -126,6 +247,16 @@ public enum HardwareProfileStore {
                       "virtio-rng-pci", "virtio-keyboard-pci", "virtio-tablet-pci", "virtio-serial-pci"],
             accel: "tcg,thread=multi,tb-size=256", kernelFamily: "gki-5.15",
             notes: "Default for arm64 Android 12+."
+        ),
+        HardwareProfile(
+            id: "android-aarch64-uefi-ramfb", title: "AArch64 Android / UEFI + ramfb", architecture: .arm64,
+            machine: "virt", firmware: .uefi, cpu: "max", gicVersion: 3, memoryMB: 2048, cpuCores: 2,
+            displayDevice: "ramfb", fallbackDisplayDevice: "virtio-gpu-pci,id=video0",
+            devices: ["qemu-xhci", "usb-tablet", "virtio-blk-pci,drive=system,id=system",
+                      "virtio-blk-pci,drive=data,id=data", "virtio-net-pci,netdev=net0",
+                      "virtio-rng-pci", "virtio-keyboard-pci", "virtio-tablet-pci", "virtio-serial-pci"],
+            accel: "tcg,thread=multi,tb-size=256", kernelFamily: "gki-5.15",
+            notes: "Only for UEFI firmware; ramfb is never configured by direct kernel boot."
         ),
         HardwareProfile(
             id: "android-arm32-virt", title: "ARMv7 Android / virt", architecture: .arm,

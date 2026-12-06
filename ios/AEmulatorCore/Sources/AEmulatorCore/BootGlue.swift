@@ -194,7 +194,10 @@ public enum BootGlueBuilder {
             .filter { !$0.hasPrefix("androidboot.selinux=") }
             .joined(separator: " ")
         cmdline += (cmdline.isEmpty ? "" : " ") + "androidboot.selinux=permissive"
-        if !cmdline.contains("console=") {
+        if !cmdline.contains("console=tty0") {
+            cmdline += (cmdline.isEmpty ? "" : " ") + "console=tty0"
+        }
+        if !cmdline.contains("console=ttyAMA0") {
             cmdline += (cmdline.isEmpty ? "" : " ") + "console=ttyAMA0"
         }
         let serial = outputDirectory.appendingPathComponent("serial.log")
@@ -208,9 +211,9 @@ public enum BootGlueBuilder {
         }
         drives.append(QemuDrive(id: "data", path: data.path, readOnly: false))
 
-        var args = profile.qemuArguments(kernel: kernelPath, initrd: initrdPath, drives: drives,
-                                         serial: serial, vncPort: 5901, append: cmdline,
-                                         availableDriveIDs: Set(drives.map(\.id)))
+        var args = try profile.validatedQemuArguments(kernel: kernelPath, initrd: initrdPath, drives: drives,
+                                                      serial: serial, vncPort: 5901, append: cmdline,
+                                                      availableDriveIDs: Set(drives.map(\.id)))
         if let rootfsPath {
             args += ["-virtfs", "local,path=\(rootfsPath.path),mount_tag=aemu_system,security_model=none,readonly=on"]
         }

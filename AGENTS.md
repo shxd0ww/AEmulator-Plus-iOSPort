@@ -41,3 +41,19 @@ xcodebuild -project AEmulator.xcodeproj -scheme AEmulator \
   these have no iOS equivalent and must be re-architected.
 - Renderer is user-selectable: ANGLE (Metal) or ANGLE (OpenGL). Metal is default.
 - Stay GPL-3.0; publish corresponding source for any distributed build.
+
+## Display proof (do not trust non-black pixel counts)
+
+QEMU's placeholder surface ("Guest has not initialized the display (yet).") has
+more than 1000 non-black pixels, so the old `nonblack > 1000` gate reported
+success without a guest frame. Use the classifier-backed probe instead:
+
+```sh
+scripts/display-proof.sh negative       # must fail the run
+scripts/display-proof.sh control-x86    # must produce a valid frame
+scripts/display-proof.sh android        # Android-x86 setup screen, not home
+```
+
+Evidence and the honest acceptance table are in `docs/DISPLAY-PROOF.md` and
+`docs/evidence/display/`. Android-x86 reaches its setup wizard; a phone-brand
+ROM reaching its own home screen remains unverified.

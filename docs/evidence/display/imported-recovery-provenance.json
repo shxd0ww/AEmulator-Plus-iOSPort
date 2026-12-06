@@ -1,0 +1,9 @@
+{
+  "source_zip": "/tmp/imported-proof/imported/recovery.zip",
+  "source_zip_sha256": "06917c1b4e4fffa1bb886bcce59504d15f39f7bdff86796cda01c66454e1ec08",
+  "imported_boot_img_sha256": "c077dd97606c0091b28474e59791445787dd6d5ef3af42883ce50a23c59c39f8",
+  "extracted_kernel": "/tmp/imported-proof/imported/extracted/kernel",
+  "extracted_kernel_sha256": "be523954ad673a78c9cdfd3d473a8d39609f5901adfcc68402c67dc037a64c7e",
+  "extracted_ramdisk": "/tmp/imported-proof/imported/extracted/ramdisk",
+  "extracted_ramdisk_sha256": "35d13c8cb9a5ead1717678c9718e850b336f1cbdd1ee27554a6c0e962fe0e345"
+}

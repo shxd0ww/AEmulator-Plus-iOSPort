@@ -1,3 +1,4 @@
+import AEmulatorCore
 import CoreGraphics
 import Foundation
 
@@ -20,6 +21,7 @@ final class VNCClient {
     }
 
     var onFrame: ((CGImage) -> Void)?
+    var onFrameReport: ((DisplayFrameReport) -> Void)?
     var onSize: ((CGSize) -> Void)?
     var onStatus: ((String) -> Void)?
     var onDiagnostic: ((String) -> Void)?
@@ -347,6 +349,9 @@ final class VNCClient {
 
     private func publishFrame() {
         guard width > 0, height > 0 else { return }
+        let report = DisplayFrameClassifier.classify(rgba: framebuffer, width: width, height: height)
+        onFrameReport?(report)
+        guard report.isUsable else { return }
         let data = Data(framebuffer)
         guard let provider = CGDataProvider(data: data as CFData) else { return }
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)

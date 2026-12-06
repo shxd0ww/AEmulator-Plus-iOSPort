@@ -13,7 +13,8 @@
       "displayDevice": "virtio-gpu-pci,id=video0",
       "fallbackDisplayDevice": "ramfb",
       "devices": [
-        "qemu-xhci", "usb-tablet",
+        "qemu-xhci",
+        "usb-tablet",
         "virtio-blk-pci,drive=system,id=system",
         "virtio-blk-pci,drive=data,id=data",
         "virtio-net-pci,netdev=net0",
@@ -24,7 +25,35 @@
       ],
       "accel": "tcg,thread=multi,tb-size=256",
       "kernelFamily": "gki-5.15",
-      "notes": "Default for arm64 Android 12+. Direct kernel boot, no vendor bootloader."
+      "notes": "Default for arm64 Android 12+. Direct kernel boot, no vendor bootloader.",
+      "firmware": "none"
+    },
+    {
+      "id": "android-aarch64-uefi-ramfb",
+      "title": "AArch64 Android / UEFI + ramfb",
+      "architecture": "arm64",
+      "machine": "virt",
+      "firmware": "uefi",
+      "cpu": "max",
+      "gicVersion": 3,
+      "memoryMB": 2048,
+      "cpuCores": 2,
+      "displayDevice": "ramfb",
+      "fallbackDisplayDevice": "virtio-gpu-pci,id=video0",
+      "devices": [
+        "qemu-xhci",
+        "usb-tablet",
+        "virtio-blk-pci,drive=system,id=system",
+        "virtio-blk-pci,drive=data,id=data",
+        "virtio-net-pci,netdev=net0",
+        "virtio-rng-pci",
+        "virtio-keyboard-pci",
+        "virtio-tablet-pci",
+        "virtio-serial-pci"
+      ],
+      "accel": "tcg,thread=multi,tb-size=256",
+      "kernelFamily": "gki-5.15",
+      "notes": "Only for UEFI firmware; ramfb is never configured by direct kernel boot."
     },
     {
       "id": "android-arm32-virt",
@@ -38,7 +67,8 @@
       "displayDevice": "virtio-gpu-pci,id=video0",
       "fallbackDisplayDevice": "ramfb",
       "devices": [
-        "qemu-xhci", "usb-tablet",
+        "qemu-xhci",
+        "usb-tablet",
         "virtio-blk-pci,drive=system,id=system",
         "virtio-blk-pci,drive=data,id=data",
         "virtio-net-pci,netdev=net0",
@@ -49,7 +79,8 @@
       ],
       "accel": "tcg,thread=multi,tb-size=128",
       "kernelFamily": "android-4.19-arm32",
-      "notes": "Legacy 32-bit ROMs. Device trees may need a board-specific profile."
+      "notes": "Legacy 32-bit ROMs. Device trees may need a board-specific profile.",
+      "firmware": "none"
     },
     {
       "id": "android-x86_64-pc",
@@ -63,14 +94,16 @@
       "displayDevice": "VGA,id=video0",
       "fallbackDisplayDevice": "virtio-vga",
       "devices": [
-        "qemu-xhci", "usb-tablet",
+        "qemu-xhci",
+        "usb-tablet",
         "virtio-blk-pci,drive=system,id=system",
         "virtio-net-pci,netdev=net0",
         "virtio-rng-pci"
       ],
       "accel": "tcg,thread=multi,tb-size=128",
       "kernelFamily": "android-x86-4.19",
-      "notes": "Android-x86/BlissOS/Phoenix. VGA is the compatible console."
+      "notes": "Android-x86/BlissOS/Phoenix. VGA is the compatible console.",
+      "firmware": "none"
     }
   ]
 }

@@ -81,14 +81,6 @@ sleep 8
 grep -q "Linux version" "$WORK/serial.log"
 vncdotool -s 127.0.0.1::5908 capture "$WORK/screen.png"
 
-python3 - "$WORK/screen.png" <<'PY'
-import sys
-from PIL import Image
-image = Image.open(sys.argv[1]).convert("RGB")
-colors = image.getcolors(maxcolors=1_000_000) or []
-nonblack = sum(count for count, (r, g, b) in colors if r + g + b > 30)
-print("nonblack pixels", nonblack)
-assert nonblack > 100
-PY
+python3 "$ROOT/scripts/check-frame.py" "$WORK/screen.png"
 
 echo "ARMv7 recovery ZIP smoke passed."

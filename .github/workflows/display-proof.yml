@@ -1,0 +1,113 @@
+name: Display proof
+
+# Every positive path must end with guest-drawn pixels. The negative path
+# deliberately boots a frozen QEMU console and must be rejected. The old
+# non-black-pixel smoke test is reproduced here: it accepts QEMU's
+# "Guest has not initialized the display (yet)." placeholder.
+on:
+  push:
+    paths:
+      - "ios/AEmulatorCore/**"
+      - "scripts/display_probe.py"
+      - "scripts/display-proof.sh"
+      - "scripts/imported-display-proof.sh"
+      - "docs/evidence/display/**"
+      - ".github/workflows/display-proof.yml"
+  pull_request:
+    paths:
+      - "ios/AEmulatorCore/**"
+      - "scripts/display_probe.py"
+      - "scripts/display-proof.sh"
+      - "scripts/imported-display-proof.sh"
+      - "docs/evidence/display/**"
+      - ".github/workflows/display-proof.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: display-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  display:
+    name: Display ${{ matrix.guest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - guest: control-aarch64
+            timeout: 15
+          - guest: control-x86
+            timeout: 15
+          - guest: negative
+            timeout: 10
+          - guest: cold-boots
+            timeout: 20
+          - guest: android
+            timeout: 30
+          - guest: uefi
+            timeout: 20
+          - guest: imported
+            timeout: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU, OCR and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-system-arm qemu-efi-aarch64 \
+            tesseract-ocr python3-pil zlib1g-dev
+
+      - name: Set up Swift (imported ZIP uses RecoveryZipTool)
+        if: matrix.guest == 'imported'
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+
+      - name: Run pixel proof
+        env:
+          WORK_ROOT: ${{ runner.temp }}/aemu-display
+          AEMU_CACHE: ${{ runner.temp }}/aemu-display/cache
+        run: |
+          set -euo pipefail
+          bash scripts/display-proof.sh "${{ matrix.guest }}"
+
+      - name: Reproduce the old false positive
+        if: matrix.guest == 'negative'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from PIL import Image
+          path = "docs/evidence/display/placeholder-guest-not-initialized-640x480.png"
+          image = Image.open(path).convert("RGB")
+          pixels = list(image.getdata())
+          nonblack = sum(1 for pixel in pixels if pixel != (0, 0, 0))
+          print(f"placeholder non-black pixels: {nonblack}")
+          assert nonblack > 1000, "the old smoke threshold should have accepted this placeholder"
+          print("old nonblack > 1000 gate would have reported success on a placeholder")
+          PY
+
+      - name: Upload frames and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: display-${{ matrix.guest }}
+          path: ${{ runner.temp }}/aemu-display
+          if-no-files-found: warn
+          retention-days: 30
+
+  summary:
+    name: Display proof summary
+    needs: display
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail unless every display path produced real pixels
+        run: |
+          echo "display result: ${{ needs.display.result }}"
+          test "${{ needs.display.result }}" = "success"

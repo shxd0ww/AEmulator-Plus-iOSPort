@@ -60,7 +60,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86
+          sudo apt-get install -y qemu-system-x86 python3-pil tesseract-ocr
 
       - name: Boot and capture through QMP
         run: ./scripts/qmp-display-smoke.sh
@@ -83,7 +83,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86
+          sudo apt-get install -y qemu-system-x86 python3-pil tesseract-ocr
 
       - name: Boot Android-x86 and capture through QMP
         run: ./scripts/qmp-android-smoke.sh
@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 python3-venv
+          sudo apt-get install -y qemu-system-x86 python3-pil tesseract-ocr python3-venv
           python3 -m venv "$RUNNER_TEMP/vnc-venv"
           "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
           echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
@@ -174,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-arm python3-venv
+          sudo apt-get install -y qemu-system-arm python3-pil tesseract-ocr python3-venv
           python3 -m venv "$RUNNER_TEMP/vnc-venv"
           "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
           echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"

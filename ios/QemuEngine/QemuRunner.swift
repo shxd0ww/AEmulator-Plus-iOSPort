@@ -3,6 +3,15 @@ import Darwin
 import Foundation
 import UIKit
 
+enum DisplayPhase: String {
+    case starting
+    case waitingForGraphics
+    case kernelConsole
+    case androidBooting
+    case androidUI
+    case failed
+}
+
 /// Loads the JIT-less QEMU system framework and runs one guest with VNC as
 /// the display. This is the same entry-point contract UTM uses on iOS:
 /// dlopen, qemu_init, qemu_main_loop, qemu_cleanup.
@@ -14,6 +23,10 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var vncStatus = ""
     @Published private(set) var diagnostic = ""
     @Published private(set) var commandLine = ""
+    @Published private(set) var displayPhase: DisplayPhase = .starting
+    @Published private(set) var displayDetail = "Starting QEMU…"
+    @Published private(set) var displayDiagnostics: [String] = []
+    @Published private(set) var lastValidFrameAt: Date?
 
     private var thread: Thread?
     private var timer: Timer?
@@ -25,6 +38,8 @@ final class QemuRunner: ObservableObject {
     private var vncPort: UInt16 = 0
     private var qmpActive = false
     private var qmpFallback: DispatchWorkItem?
+    private var displayWatchdog: Timer?
+    private var displayStartedAt = Date()
     private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
 
@@ -151,7 +166,10 @@ final class QemuRunner: ObservableObject {
         }
         guard let arguments = baseArguments(target: target, memory: "1536", settings: settings) else { return }
         var append = boot.commandLine
-        if !append.contains("console=") {
+        if !append.contains("console=tty0") {
+            append += (append.isEmpty ? "" : " ") + "console=tty0"
+        }
+        if !append.contains("console=\(target.console)") {
             append += (append.isEmpty ? "" : " ") + "console=\(target.console)"
         }
         run(
@@ -168,11 +186,16 @@ final class QemuRunner: ObservableObject {
     func stop() {
         qmpFallback?.cancel()
         qmpFallback = nil
+        displayWatchdog?.invalidate()
+        displayWatchdog = nil
         qmp?.disconnect()
         qmp = nil
         qmpActive = false
         shutdown?(2)
         vnc.disconnect()
+        displayPhase = .starting
+        displayDetail = "Stopped."
+        lastValidFrameAt = nil
     }
 
     func sendPointer(x: Int, y: Int, buttons: UInt8) {
@@ -287,8 +310,12 @@ final class QemuRunner: ObservableObject {
         vnc.onFrame = { [weak self] image in
             let uiImage = UIImage(cgImage: image)
             DispatchQueue.main.async {
-                self?.qmpFallback?.cancel()
-                self?.frame = uiImage
+                self?.acceptGuestFrame(uiImage, source: "VNC")
+            }
+        }
+        vnc.onFrameReport = { [weak self] report in
+            DispatchQueue.main.async {
+                self?.recordFrameReport(report, source: "VNC")
             }
         }
         vnc.onSize = { [weak self] size in
@@ -302,9 +329,16 @@ final class QemuRunner: ObservableObject {
         }
 
         running = true
+        frame = nil
+        guestSize = CGSize(width: 640, height: 480)
         frameDirectory = documents
         commandLine = arguments.joined(separator: " ")
         log = bootMessage
+        displayPhase = .waitingForGraphics
+        displayDetail = "QEMU started; waiting for a real guest scanout…"
+        displayDiagnostics = []
+        displayStartedAt = Date()
+        lastValidFrameAt = nil
         vncStatus = "Waiting for QEMU VNC on 127.0.0.1:\(vncPort)…"
 
         let worker = Thread {
@@ -349,28 +383,97 @@ final class QemuRunner: ObservableObject {
 
         qmpFallback?.cancel()
         let fallback = DispatchWorkItem { [weak self] in
-            self?.startQMPFallbackIfNeeded()
+            self?.startQMPDisplayIfNeeded()
         }
         qmpFallback = fallback
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: fallback)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: fallback)
+
+        displayWatchdog?.invalidate()
+        displayWatchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.checkDisplayWatchdog()
+        }
     }
 
-    private func startQMPFallbackIfNeeded() {
-        guard running, !qmpActive, frame == nil, let frameDirectory else { return }
+    private func startQMPDisplayIfNeeded() {
+        guard running, !qmpActive, let frameDirectory else { return }
         qmpActive = true
         let display = QMPDisplay(port: qmpPort, directory: frameDirectory)
         display.onFrame = { [weak self] image, size in
             let uiImage = UIImage(cgImage: image)
             DispatchQueue.main.async {
-                self?.frame = uiImage
+                self?.acceptGuestFrame(uiImage, source: "QMP")
                 self?.guestSize = size
             }
         }
+        display.onFrameReport = { [weak self] report in
+            DispatchQueue.main.async {
+                self?.recordFrameReport(report, source: "QMP")
+            }
+        }
         display.onDiagnostic = { [weak self] message in
-            DispatchQueue.main.async { self?.diagnostic = message }
+            DispatchQueue.main.async {
+                self?.diagnostic = message
+                self?.appendDisplayDiagnostic(message)
+            }
         }
         qmp = display
         display.connect()
+    }
+
+    private func acceptGuestFrame(_ image: UIImage, source: String) {
+        frame = image
+        lastValidFrameAt = Date()
+        let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
+        let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
+                                   encoding: .utf8)) ?? ""
+        if serial.contains("sys.boot_completed=1") || serial.contains("Boot completed") {
+            displayPhase = .androidUI
+            displayDetail = "Android UI is drawing pixels (\(source), T+\(elapsed)s)."
+        } else if serial.contains("init:") || serial.contains("Android") {
+            displayPhase = .androidBooting
+            displayDetail = "Android is booting and drawing pixels (\(source), T+\(elapsed)s)."
+        } else {
+            displayPhase = .kernelConsole
+            displayDetail = "Guest framebuffer is active (\(source), T+\(elapsed)s)."
+        }
+    }
+
+    private func recordFrameReport(_ report: DisplayFrameReport, source: String) {
+        if !report.isUsable {
+            appendDisplayDiagnostic("\(source) rejected \(report.verdict.rawValue): \(report.reason)")
+        }
+    }
+
+    private func appendDisplayDiagnostic(_ message: String) {
+        displayDiagnostics.append("\(Int(Date().timeIntervalSince(displayStartedAt)))s \(message)")
+        if displayDiagnostics.count > 40 {
+            displayDiagnostics.removeFirst(displayDiagnostics.count - 40)
+        }
+    }
+
+    private func checkDisplayWatchdog() {
+        guard running else { return }
+        let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
+        guard frame == nil else { return }
+        if elapsed == 10 {
+            displayPhase = .waitingForGraphics
+            displayDetail = "No guest scanout yet (T+10s); QMP is enumerating graphic devices and heads."
+            appendDisplayDiagnostic("watchdog T+10s: no valid frame")
+        } else if elapsed == 30 {
+            let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
+                                      encoding: .utf8)) ?? ""
+            if serial.contains("Linux version") {
+                displayPhase = .failed
+                displayDetail = "Kernel booted but QEMU exposed no active scanout (failure class A)."
+                appendDisplayDiagnostic("watchdog T+30s: kernel booted, frame still placeholder/blank")
+            } else {
+                displayDetail = "No guest output yet (T+30s); waiting for the kernel/BIOS."
+            }
+        } else if elapsed >= 60, displayPhase != .failed {
+            displayPhase = .failed
+            displayDetail = "No valid guest framebuffer after T+60s; capture diagnostics are attached."
+            appendDisplayDiagnostic("watchdog T+60s: no valid frame")
+        }
     }
 
     private func refreshLog() {

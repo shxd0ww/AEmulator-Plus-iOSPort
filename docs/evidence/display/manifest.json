@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "file": "android-x86-4.4-r5-report.json",
+      "bytes": 15402,
+      "sha256": "8d677f5661b45a9d77d783096e8a9caad35b49a55d32996907aa62052078d9d0"
+    },
+    {
+      "file": "android-x86-4.4-r5-setup-800x600.png",
+      "bytes": 14462,
+      "sha256": "d9dafb0f2bd326d33f1119ba782ebd6214f5a5838806d5b9da541931bcdc3882"
+    },
+    {
+      "file": "cold-boots-20x-summary.json",
+      "bytes": 674,
+      "sha256": "2652d0ac973b7d4a96f352d24584af9ff427ddbe3019c5547c5a6da220fdc129"
+    },
+    {
+      "file": "imported-recovery-provenance.json",
+      "bytes": 592,
+      "sha256": "20d571ecea61341aa320fb2f9237049ae119abc3c1de22fdb21464d5d47fb368"
+    },
+    {
+      "file": "negative-placeholder-gate-report.json",
+      "bytes": 10245,
+      "sha256": "3cc2d094e8d5a134f0f05d68c99695ce4bcf38e41916c497ed039e3c531ab056"
+    },
+    {
+      "file": "old-gate-false-positive.json",
+      "bytes": 1261,
+      "sha256": "b287b3ef0b015c75a46ec5d9834d1a11789f7e09bf80e8aae2a626b38e78ebe5"
+    },
+    {
+      "file": "placeholder-display-output-not-active-640x480.png",
+      "bytes": 3758,
+      "sha256": "441710649b9b054a8416224e87499de302d0e5ffb4895f1c70473e959a2601a6"
+    },
+    {
+      "file": "placeholder-guest-not-initialized-640x480.png",
+      "bytes": 1569,
+      "sha256": "39684f2364d14965a755c9b1034ae6aa1386d96a5f09625a3eed232881df1fba"
+    },
+    {
+      "file": "placeholder-no-graphic-device-640x480.png",
+      "bytes": 1503,
+      "sha256": "d1ed125b43b6173f524d42f2b35ee81f6779c2c467683098cf3458ddf298e839"
+    },
+    {
+      "file": "valid-aarch64-kernel-console-1280x800.png",
+      "bytes": 29432,
+      "sha256": "e460210bab1ee94cf141250ce61e0328d16358db1a888f45e662420d78be8bce"
+    },
+    {
+      "file": "valid-aarch64-uefi-ramfb-login-800x600.png",
+      "bytes": 2704,
+      "sha256": "3122f20d2dd712ff23126f9dc9ae301aae9e18c924a960cc92aa795bb3bac856"
+    },
+    {
+      "file": "valid-imported-recovery-zip-640x480.png",
+      "bytes": 15070,
+      "sha256": "f7878039c92a7d5cd2ba0ed9182ce0f77710c1cc99f43080f6119792515404ee"
+    },
+    {
+      "file": "valid-x86-kernel-console-640x480.png",
+      "bytes": 15378,
+      "sha256": "d0f6e1df47b37bf4940eed1075aa077d796b729aeb903b2e3cfcc28770d49cbb"
+    }
+  ]
+}

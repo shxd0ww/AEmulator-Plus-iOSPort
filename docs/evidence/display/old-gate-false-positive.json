@@ -1,0 +1,26 @@
+[
+  {
+    "source": "/tmp/probe-placeholder/run-01/report.json",
+    "guest": "placeholder-control",
+    "qemu": [
+      "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)"
+    ],
+    "verdict": "placeholder",
+    "non_dark_pixels": 1044,
+    "unique_colors": 2,
+    "ocr": "Guest has not initialized the display (yet).",
+    "old_gate_nonblack_gt_1000": true
+  },
+  {
+    "source": "/tmp/probe-arm/run-01/report.json",
+    "guest": "alpine-aarch64-control",
+    "qemu": [
+      "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)"
+    ],
+    "verdict": "valid",
+    "non_dark_pixels": 52133,
+    "unique_colors": 2,
+    "ocr": "N\n\nNNNNNN\n\nbling\n\ni a \u2014 a ie ee\n\nNNN NANANNNNANNANNNNNNANNN\n\n2\nDevice= 6.06\n2\n\n-169875)\n\n1202761\n-1205471\n-1208511\n1272221\n1288231\n1877751\n\nLPM.\n1894211\n\n1898961\n\n-1902451\n-1904871\n-1907921\n-1939581\n-1949301\n-2419091\n-2431451\n-2431921\n-2482611\n2487231\n-2899261\n-3864261\n-4032221\n-5079631\n-7041931\n-7049931\n-2055241\n-7058511\n-7063961\n-7341471\n-7501251\n-7506771\n-7241881\n-7293481\n\nusb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=\n\n: Product: xHCI Host Controller\n\n: Manufacturer: Linux",
+    "old_gate_nonblack_gt_1000": true
+  }
+]
