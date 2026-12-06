@@ -48,7 +48,7 @@ service netd /system/bin/netd
 
 service debuggerd /system/bin/debuggerd
 
-service zygote /system/bin/app_process -Xzygote /system/bin --zygote --start-system-server
+service zygote /system/bin/app_process -Xmx128m -Xzygote /system/bin --zygote --start-system-server
     class late_start
     socket zygote stream 666
     onrestart restart media

@@ -91,8 +91,9 @@ ROM reaching its own home screen remains unverified.
 - `aemu-init` must create `/data` and `/cache` mount points *before* calling
   `mount(2)`; otherwise the persistent ext4 images silently fail to mount and
   Dalvik re-verifies every framework class on every boot.
-- `/data/dalvik-cache` is symlinked to `/cache/dalvik-cache` to reuse the
-  dexopt cache created by the ROM installer.
+- `/cache/dalvik-cache` is bind-mounted onto `/data/dalvik-cache` to reuse the
+  dexopt cache created by the ROM installer. Dalvik still re-verifies classes
+  under TCG; native iOS runs are much faster.
 - Under QEMU TCG, clearing the framebuffer through mmap is extremely slow
   (~14 KB/s at 1280x800). This is a host-emulation artifact, not a guest bug;
   use a smaller `video=` size for CI proof runs.

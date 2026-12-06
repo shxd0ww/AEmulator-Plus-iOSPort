@@ -251,10 +251,10 @@ static void ensure_dev_aliases(void) {
     (void)chmod("/data/misc/keystore", 0777);
     mkdir_p("/cache/dalvik-cache", 0771);
     (void)chown("/cache/dalvik-cache", 1000, 1000);
-    struct stat dc;
-    if (lstat("/data/dalvik-cache", &dc) == 0 && !S_ISLNK(dc.st_mode))
-        (void)rmdir("/data/dalvik-cache");
-    (void)symlink("/cache/dalvik-cache", "/data/dalvik-cache");
+    mkdir_p("/data/dalvik-cache", 0771);
+    (void)chown("/data/dalvik-cache", 1000, 1000);
+    if (mount("/cache/dalvik-cache", "/data/dalvik-cache", NULL, MS_BIND, NULL) != 0)
+        boot_marker("AEMU: dalvik cache bind failed errno=%d\n", errno);
     mkdir_p("/data/system", 0770);
     (void)chown("/data/system", 1000, 1000);
     mkdir_p("/data/app", 0771);
