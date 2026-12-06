@@ -30,7 +30,7 @@ control_aarch64() {
     ensure_arm_kernel
     python3 "$ROOT/scripts/display_probe.py" \
         --guest alpine-aarch64-control --work "$WORK_ROOT/control-aarch64" \
-        --qmp-port "${QMP_PORT:-4710}" --times 5,15,30 --serial --expect valid -- \
+        --qmp-port "${QMP_PORT:-4710}" --times 1,2,3,5,15,30 --serial --expect valid -- \
         "$QEMU_ARM" -machine virt,gic-version=3 -accel tcg,thread=multi -cpu max \
         -smp 2 -m 1024 -nodefaults -display none -vnc 127.0.0.1:1 \
         -device virtio-gpu-pci,id=video0 -device qemu-xhci -device usb-tablet \
@@ -56,7 +56,7 @@ negative() {
         --guest qemu-placeholder-control --work "$WORK_ROOT/negative" \
         --qmp-port "${QMP_PORT:-4730}" --times 3 --expect valid -- \
         "$QEMU_X86" -machine pc -accel tcg -m 128 -nodefaults -display none \
-        -vnc 127.0.0.1:9 -device VGA,id=video0 -monitor none -no-reboot -S \
+        -vnc 127.0.0.1:21 -device VGA,id=video0 -monitor none -no-reboot -S \
         && { echo "negative gate unexpectedly passed a placeholder" >&2; exit 1; } || true
     python3 - "$WORK_ROOT/negative/run-01/report.json" <<'PY'
 import json, sys
@@ -104,7 +104,7 @@ uefi() {
     test -s "$FIRMWARE"
     python3 "$ROOT/scripts/display_probe.py" \
         --guest alpine-aarch64-uefi-ramfb --work "$WORK_ROOT/uefi" \
-        --qmp-port "${QMP_PORT:-4760}" --times 10,30,60,120 --serial --expect valid -- \
+        --qmp-port "${QMP_PORT:-4760}" --times 10,30,60,120,180,240 --serial --expect valid -- \
         "$QEMU_ARM" -machine virt,gic-version=3 -accel tcg,thread=multi -cpu max \
         -smp 2 -m 2048 -nodefaults -display none -vnc 127.0.0.1:5 \
         -device ramfb -device qemu-xhci -device usb-kbd -device usb-tablet \

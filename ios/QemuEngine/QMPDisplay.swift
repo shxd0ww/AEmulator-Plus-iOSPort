@@ -26,9 +26,18 @@ final class QMPDisplay {
     private var frameNumber = 0
     private var deviceIDs = ["video0"]
     private var head = 0
-    private var lastVerdict: DisplayFrameVerdict?
     private var startedAt = Date()
     private var diagnosticsWritten = Set<Int>()
+    private var pollInterval: TimeInterval = 0.25
+    private var rejectionStreak = 0
+    private var lastFrameWidth = 0
+    private var lastFrameHeight = 0
+    private var lastCaptureDevice: String?
+    private var lastCaptureHead: Int?
+
+    var graphicDeviceCount: Int { deviceIDs.count }
+    var graphicDevices: [String] { deviceIDs }
+    var currentPollInterval: TimeInterval { pollInterval }
 
     init(port: UInt16, directory: URL) {
         self.port = port
@@ -89,23 +98,36 @@ final class QMPDisplay {
             frameNumber += 1
             try? FileManager.default.removeItem(at: url)
 
-            guard let frame = captureFrame(url: url) else {
-                Thread.sleep(forTimeInterval: 0.5)
+            guard let captured = captureFrame(url: url) else {
+                rejectionStreak += 1
+                pollInterval = min(2.0, 0.25 * pow(2, Double(min(rejectionStreak, 3))))
+                Thread.sleep(forTimeInterval: pollInterval)
                 continue
             }
             try? FileManager.default.removeItem(at: url)
-            let report = DisplayFrameClassifier.classify(rgba: frame.rgba,
-                                                         width: frame.width, height: frame.height)
+            let report = captured.report
             onFrameReport?(report)
-            if report.isUsable {
-                width = frame.width
-                height = frame.height
-                onFrame?(frame.image, CGSize(width: width, height: height))
-            } else if lastVerdict != report.verdict {
-                onDiagnostic?("QMP frame rejected: \(report.verdict.rawValue) — \(report.reason)")
+
+            if report.width != lastFrameWidth || report.height != lastFrameHeight {
+                // A resize or new surface is a good reason to poll quickly
+                // again instead of waiting out the rejection backoff.
+                rejectionStreak = 0
+                pollInterval = 0.25
+                lastFrameWidth = report.width
+                lastFrameHeight = report.height
             }
-            lastVerdict = report.verdict
-            Thread.sleep(forTimeInterval: 0.2)
+
+            if report.isUsable {
+                width = captured.frame.width
+                height = captured.frame.height
+                rejectionStreak = 0
+                pollInterval = 0.25
+                onFrame?(captured.frame.image, CGSize(width: width, height: height))
+            } else {
+                rejectionStreak += 1
+                pollInterval = min(2.0, 0.25 * pow(2, Double(min(rejectionStreak, 3))))
+            }
+            Thread.sleep(forTimeInterval: pollInterval)
         }
     }
 
@@ -122,6 +144,10 @@ final class QMPDisplay {
                 "status": status,
                 "display_options": options,
                 "graphic_devices": deviceIDs,
+                "polled_device": lastCaptureDevice ?? "default",
+                "polled_head": lastCaptureHead ?? -1,
+                "poll_interval_seconds": pollInterval,
+                "rejection_streak": rejectionStreak,
                 "qtree": tree,
                 "chardev": chardev,
             ]
@@ -150,24 +176,46 @@ final class QMPDisplay {
         return ids
     }
 
-    private func captureFrame(url: URL) -> PPMFrame? {
-        var candidates: [String?] = deviceIDs.map { Optional($0) }
-        candidates.append(nil)
-        for device in candidates {
-            for candidateHead in [head, 0] {
+    private struct CapturedFrame {
+        let frame: PPMFrame
+        let report: DisplayFrameReport
+        let device: String?
+        let head: Int
+    }
+
+    private func captureFrame(url: URL) -> CapturedFrame? {
+        var devices: [String?] = deviceIDs.map { Optional($0) }
+        devices.append(nil)
+        var heads = [head]
+        for candidate in 0..<4 where !heads.contains(candidate) {
+            heads.append(candidate)
+        }
+
+        var firstNonValid: CapturedFrame?
+        for device in devices {
+            for candidateHead in heads {
                 var arguments: [String: Any] = ["filename": url.path, "head": candidateHead]
                 if let device { arguments["device"] = device }
                 var response = command("screendump", arguments)
-                if response?["error"] != nil {
+                if response?["error"] != nil, candidateHead == 0 {
+                    // Older QEMU builds reject the head argument but still
+                    // support a default screendump. Do not retry a missing
+                    // secondary head: that would duplicate head 0.
                     arguments.removeValue(forKey: "head")
                     response = command("screendump", arguments)
                 }
-                if response?["error"] == nil, let frame = loadPPM(url) {
-                    return frame
-                }
+                guard response?["error"] == nil, let frame = loadPPM(url) else { continue }
+                let report = DisplayFrameClassifier.classify(rgba: frame.rgba,
+                                                             width: frame.width, height: frame.height)
+                let captured = CapturedFrame(frame: frame, report: report,
+                                             device: device, head: candidateHead)
+                lastCaptureDevice = device
+                lastCaptureHead = candidateHead
+                if report.isUsable { return captured }
+                if firstNonValid == nil { firstNonValid = captured }
             }
         }
-        return nil
+        return firstNonValid
     }
 
     // MARK: QMP I/O

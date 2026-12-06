@@ -14,14 +14,30 @@ struct DiagnosticsView: View {
         QEMU state
         running: \(runner.running)
         guest size: \(Int(runner.guestSize.width))×\(Int(runner.guestSize.height))
+        display state: \(runner.displayState.rawValue)
+        display detail: \(runner.displayDetail)
         QMP: \(runner.diagnostic.isEmpty ? "connected / waiting for frames" : runner.diagnostic)
 
         QEMU command
         \(runner.commandLine.isEmpty ? "(not started)" : runner.commandLine)
 
+        Display diagnostics
+        \(runner.displayDiagnostics.isEmpty ? "(none)" : runner.displayDiagnostics.joined(separator: "\n"))
+
+        Display session
+        phase: \(runner.displaySessionSnapshot.phase.rawValue)
+        rejections: \(runner.displaySessionSnapshot.rejectionCount)
+        valid frames: \(runner.displaySessionSnapshot.validFrameCount)
+        first rejection: \(runner.displaySessionSnapshot.firstRejectionAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none")
+        last rejection: \(runner.displaySessionSnapshot.lastRejectionAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none")
+        first valid: \(runner.displaySessionSnapshot.firstValidFrameAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none")
+
         Guest log
         \(runner.log)
         """
+        if let failure = runner.displayFailure {
+            text += "\n\nGraphics failure\n\(failure.reason.rawValue): \(failure.explanation)\nFallback: \(failure.fallback)"
+        }
         if !runner.vncStatus.isEmpty {
             text += "\n\nEngine status\n\(runner.vncStatus)"
         }

@@ -27,6 +27,10 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var displayDetail = "Starting QEMU…"
     @Published private(set) var displayDiagnostics: [String] = []
     @Published private(set) var lastValidFrameAt: Date?
+    @Published private(set) var displayState: DisplaySessionPhase = .waitingForGuestGraphics
+    @Published private(set) var displayFailure: DisplayFailureDiagnosis?
+
+    var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
     private var thread: Thread?
     private var timer: Timer?
@@ -40,6 +44,9 @@ final class QemuRunner: ObservableObject {
     private var qmpFallback: DispatchWorkItem?
     private var displayWatchdog: Timer?
     private var displayStartedAt = Date()
+    private var displaySession = DisplaySessionTracker()
+    private var displayTimeoutSeconds: TimeInterval = 300
+    private var currentIsX86 = true
     private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
 
@@ -96,6 +103,8 @@ final class QemuRunner: ObservableObject {
 
     func startProbe() {
         guard !running else { return }
+        displayTimeoutSeconds = 60
+        currentIsX86 = true
         guard let kernel = Bundle.main.url(forResource: "vmlinuz", withExtension: nil),
               let initrd = Bundle.main.url(forResource: "initramfs", withExtension: nil) else {
             log = "vmlinuz or initramfs is missing from the probe bundle."
@@ -118,6 +127,8 @@ final class QemuRunner: ObservableObject {
         guard !running else { return }
         switch format {
         case .androidX86ISO:
+            displayTimeoutSeconds = 300
+            currentIsX86 = true
             guard let arguments = baseArguments(target: Self.x86Target, memory: "2048", settings: settings) else { return }
             run(
                 arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
@@ -164,6 +175,8 @@ final class QemuRunner: ObservableObject {
             vncStatus = "Unsupported kernel"
             return
         }
+        displayTimeoutSeconds = 300
+        currentIsX86 = target.architecture == .x86 || target.architecture == .x86_64
         guard let arguments = baseArguments(target: target, memory: "1536", settings: settings) else { return }
         var append = boot.commandLine
         if !append.contains("console=tty0") {
@@ -335,10 +348,17 @@ final class QemuRunner: ObservableObject {
         commandLine = arguments.joined(separator: " ")
         log = bootMessage
         displayPhase = .waitingForGraphics
-        displayDetail = "QEMU started; waiting for a real guest scanout…"
+        displayDetail = "Waiting for the guest to start graphics..."
         displayDiagnostics = []
         displayStartedAt = Date()
+        displaySession = DisplaySessionTracker(startedAt: displayStartedAt)
+        displayState = .waitingForGuestGraphics
+        displayFailure = nil
         lastValidFrameAt = nil
+        if let entry = displaySession.begin() {
+            appendDisplayDiagnostic(entry.message)
+        }
+        persistDisplaySession()
         vncStatus = "Waiting for QEMU VNC on 127.0.0.1:\(vncPort)…"
 
         let worker = Thread {
@@ -423,6 +443,7 @@ final class QemuRunner: ObservableObject {
     private func acceptGuestFrame(_ image: UIImage, source: String) {
         frame = image
         lastValidFrameAt = Date()
+        displayState = displaySession.snapshot.phase
         let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
                                    encoding: .utf8)) ?? ""
@@ -439,8 +460,11 @@ final class QemuRunner: ObservableObject {
     }
 
     private func recordFrameReport(_ report: DisplayFrameReport, source: String) {
-        if !report.isUsable {
-            appendDisplayDiagnostic("\(source) rejected \(report.verdict.rawValue): \(report.reason)")
+        guard running else { return }
+        if let entry = displaySession.record(report, source: source) {
+            appendDisplayDiagnostic(entry.message)
+            displayState = displaySession.snapshot.phase
+            persistDisplaySession()
         }
     }
 
@@ -451,30 +475,38 @@ final class QemuRunner: ObservableObject {
         }
     }
 
+    private func persistDisplaySession() {
+        guard let frameDirectory else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(displaySession.snapshot) else { return }
+        try? data.write(to: frameDirectory.appendingPathComponent("display-session.json"))
+    }
+
     private func checkDisplayWatchdog() {
         guard running, frame == nil else { return }
-        let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
+        let elapsed = Date().timeIntervalSince(displayStartedAt)
+        guard elapsed >= displayTimeoutSeconds else { return }
+
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
                                   encoding: .utf8)) ?? ""
-        let lastLine = serial.split(separator: "\n").last.map(String.init) ?? ""
-
-        // TCG on iOS can take several minutes to reach Android's first
-        // framebuffer. Keep waiting while the serial console is moving; an
-        // early "failed" state made a healthy boot look broken.
-        if elapsed == 10 {
-            displayPhase = .waitingForGraphics
-            displayDetail = "Waiting for the guest to initialize a scanout (T+10s). QMP is enumerating display devices."
-            appendDisplayDiagnostic("watchdog T+10s: no valid frame yet")
-        } else if elapsed == 30 {
-            displayPhase = .waitingForGraphics
-            displayDetail = serial.contains("Linux version")
-                ? "Kernel is running; waiting for the first guest framebuffer (T+30s)."
-                : "Waiting for BIOS/kernel output (T+30s)."
-            appendDisplayDiagnostic("watchdog T+30s: \(lastLine.isEmpty ? "no serial output" : lastLine)")
-        } else if elapsed >= 300, displayPhase != .failed {
+        let diagnosis = DisplayFailureClassifier.classify(
+            serial: serial,
+            graphicDeviceCount: qmp?.graphicDeviceCount ?? 0,
+            hadValidFrame: displaySession.snapshot.validFrameCount > 0,
+            isX86: currentIsX86
+        )
+        let reason = "\(diagnosis.reason.rawValue): \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
+        if let entry = displaySession.fail(reason: reason) {
+            appendDisplayDiagnostic(entry.message)
+            displayState = .graphicsFailed
+            displayFailure = diagnosis
             displayPhase = .failed
-            displayDetail = "No guest framebuffer after 5 minutes. Open Diagnostics and share serial.log/qemu-stderr.log."
-            appendDisplayDiagnostic("watchdog T+300s: no valid frame")
+            displayDetail = "No valid guest frame after \(Int(displayTimeoutSeconds))s. \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
+            persistDisplaySession()
+            qmp?.disconnect()
+            qmpActive = false
         }
     }
 

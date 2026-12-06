@@ -100,17 +100,32 @@ struct VmSessionView: View {
             .padding(.horizontal, 12)
         } else if model.qemu.frame == nil {
             VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .tint(.white)
+                if model.qemu.displayState == .graphicsFailed {
+                    Label("Graphics failed", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.red.opacity(0.9))
                     Text(model.qemu.displayDetail)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .multilineTextAlignment(.center)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(.white)
+                        Text("Waiting for the guest to start graphics...")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .multilineTextAlignment(.center)
+                    }
+                    Text(model.qemu.displayDetail)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
-                Text(model.qemu.displayPhase.rawValue)
+                Text(model.qemu.displayState.rawValue)
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.orange.opacity(0.8))
+                    .foregroundStyle(model.qemu.displayState == .graphicsFailed
+                                     ? .red.opacity(0.9) : .orange.opacity(0.8))
                 EngineLogView(runner: model.qemu)
             }
         } else if model.qemu.guestSize.width > 0, model.qemu.guestSize.height > 0 {

@@ -88,7 +88,7 @@ python3 "$ROOT/scripts/display_probe.py" \
     --guest imported-cwm-twrp-zip \
     --work "$WORK/probe" \
     --qmp-port "${QMP_PORT:-4680}" \
-    --times 5,15,30 \
+    --times 1,2,3,5,15,30 \
     --serial \
     --expect valid \
     -- qemu-system-x86_64 \

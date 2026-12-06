@@ -44,6 +44,7 @@ class FrameReport:
     png: str
     device: str | None
     head: int | None
+    at: float
     width: int
     height: int
     verdict: str
@@ -216,7 +217,7 @@ def graphic_devices(qmp: QMP) -> list[str]:
 
 
 def capture(qmp: QMP, out_dir: Path, label: str, devices: list[str | None],
-            heads: list[int | None]) -> list[FrameReport]:
+            heads: list[int | None], at: float) -> list[FrameReport]:
     reports: list[FrameReport] = []
     for device in devices:
         for head in heads:
@@ -244,7 +245,7 @@ def capture(qmp: QMP, out_dir: Path, label: str, devices: list[str | None],
             image.save(png)
             result = classify(image, ocr_text)
             reports.append(FrameReport(path=str(ppm), png=str(png), device=device, head=head,
-                                       **result))
+                                       at=at, **result))
     return reports
 
 
@@ -301,7 +302,7 @@ def run_once(args: argparse.Namespace, index: int, out_root: Path) -> dict[str, 
                 seconds_text, _, key = key_at.partition(":")
                 if abs(float(seconds_text) - at) < 1e-6:
                     qmp.command("send-key", {"keys": [{"type": "qcode", "data": key}]})
-            reports.extend(capture(qmp, frames_dir, f"t{int(at):03d}", devices, heads))
+            reports.extend(capture(qmp, frames_dir, f"t{int(at):03d}", devices, heads, at))
             print(f"[{index:02d}] t+{int(at)}s frames={len(reports)}", flush=True)
     except Exception as error:  # noqa: BLE001 - report every probe failure
         errors.append(f"{type(error).__name__}: {error}")
@@ -329,16 +330,32 @@ def run_once(args: argparse.Namespace, index: int, out_root: Path) -> dict[str, 
     final_valid = any(report.verdict == "valid" for report in final_reports)
     any_placeholder = any(report.verdict == "placeholder" for report in reports)
     any_valid = any(report.verdict == "valid" for report in reports)
+    placeholder_reports = [report for report in reports if report.verdict == "placeholder"]
+    valid_reports = [report for report in reports if report.verdict == "valid"]
+    first_placeholder_at = min((report.at for report in placeholder_reports), default=None)
+    last_placeholder_at = max((report.at for report in placeholder_reports), default=None)
+    first_valid_at = min((report.at for report in valid_reports), default=None)
+    placeholders_after_valid = [
+        report.at for report in placeholder_reports
+        if first_valid_at is not None and report.at > first_valid_at
+    ]
+
     if args.expect == "valid":
-        passed = final_valid and not any_placeholder and not errors
+        # A placeholder before the first valid frame is the normal early-boot
+        # state. It is only a fault if it persists, appears after a valid
+        # frame, or the final checkpoint never becomes valid.
+        passed = (final_valid and first_valid_at is not None
+                  and not placeholders_after_valid and not errors)
     elif args.expect == "placeholder":
         passed = any_placeholder
     else:
         passed = any_valid
-    if args.expect == "valid" and any_placeholder:
-        errors.append("placeholder was captured; treating the run as failed")
     if args.expect == "valid" and not final_valid:
         errors.append(f"no valid frame at final checkpoint t+{int(final_time)}s")
+    if args.expect == "valid" and placeholders_after_valid:
+        errors.append(f"placeholder appeared after first valid frame at {placeholders_after_valid}")
+    if args.expect == "valid" and any_placeholder and first_valid_at is None:
+        errors.append("placeholder persisted and no valid frame ever appeared")
 
     report = {
         "schema": 1,
@@ -355,14 +372,21 @@ def run_once(args: argparse.Namespace, index: int, out_root: Path) -> dict[str, 
         "final_valid": final_valid,
         "any_placeholder": any_placeholder,
         "any_valid": any_valid,
+        "first_placeholder_at": first_placeholder_at,
+        "last_placeholder_at": last_placeholder_at,
+        "first_valid_frame_at": first_valid_at,
+        "placeholder_rejections": len(placeholder_reports),
+        "valid_frames": len(valid_reports),
+        "placeholders_after_valid": placeholders_after_valid,
         "serial_tail": serial_text[-4000:],
         "errors": errors,
         "passed": passed,
     }
     (run_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"run": index, "passed": passed, "final_valid": final_valid,
-                      "placeholder": any_placeholder, "frames": len(reports),
-                      "errors": errors}, indent=2), flush=True)
+                      "placeholder": any_placeholder, "first_valid_frame_at": first_valid_at,
+                      "placeholder_rejections": len(placeholder_reports),
+                      "frames": len(reports), "errors": errors}, indent=2), flush=True)
     return report
 
 
