@@ -12,6 +12,30 @@ enum DisplayPhase: String {
     case failed
 }
 
+/// Ordered boot milestones. A failure names the first milestone that did not
+/// happen, which is much more useful than a generic "no frame" error.
+enum BootStage: String, CaseIterable {
+    case idle
+    case qemuStarted = "QEMU_STARTED"
+    case firstSerialByte = "FIRST_SERIAL_BYTE"
+    case kernelUserspace = "KERNEL_REACHED_USERSPACE"
+    case framebuffer = "FB0_OR_DRM_SCANOUT"
+    case firstFrame = "FIRST_VALID_FRAME"
+    case failed = "FAILED"
+
+    var rank: Int {
+        switch self {
+        case .idle: return 0
+        case .qemuStarted: return 1
+        case .firstSerialByte: return 2
+        case .kernelUserspace: return 3
+        case .framebuffer: return 4
+        case .firstFrame: return 5
+        case .failed: return 6
+        }
+    }
+}
+
 /// Loads the JIT-less QEMU system framework and runs one guest with VNC as
 /// the display. This is the same entry-point contract UTM uses on iOS:
 /// dlopen, qemu_init, qemu_main_loop, qemu_cleanup.
@@ -29,6 +53,11 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var lastValidFrameAt: Date?
     @Published private(set) var displayState: DisplaySessionPhase = .waitingForGuestGraphics
     @Published private(set) var displayFailure: DisplayFailureDiagnosis?
+    @Published private(set) var bootStage: BootStage = .idle
+    @Published private(set) var serialTail = ""
+    @Published private(set) var stderrTail = ""
+    @Published private(set) var firstSerialAt: Date?
+    @Published private(set) var firstSerialTimeoutSeconds: TimeInterval = 60
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -47,6 +76,7 @@ final class QemuRunner: ObservableObject {
     private var displaySession = DisplaySessionTracker()
     private var displayTimeoutSeconds: TimeInterval = 300
     private var currentIsX86 = true
+    private var serialFailureReported = false
     private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
 
@@ -71,7 +101,7 @@ final class QemuRunner: ObservableObject {
     private static let arm64Target = QemuTarget(
         binary: "qemu-system-aarch64",
         framework: "qemu-aarch64-softmmu",
-        machine: "virt",
+        machine: "virt,highmem=off",
         console: "ttyAMA0",
         cpu: "max",
         usesVirtioGPU: true
@@ -82,7 +112,7 @@ final class QemuRunner: ObservableObject {
     private static let armTarget = QemuTarget(
         binary: "qemu-system-aarch64",
         framework: "qemu-aarch64-softmmu",
-        machine: "virt",
+        machine: "virt,highmem=off",
         console: "ttyAMA0",
         cpu: "cortex-a15",
         usesVirtioGPU: true
@@ -103,22 +133,23 @@ final class QemuRunner: ObservableObject {
 
     func startProbe() {
         guard !running else { return }
-        displayTimeoutSeconds = 60
-        currentIsX86 = true
-        guard let kernel = Bundle.main.url(forResource: "vmlinuz", withExtension: nil),
-              let initrd = Bundle.main.url(forResource: "initramfs", withExtension: nil) else {
-            log = "vmlinuz or initramfs is missing from the probe bundle."
+        displayTimeoutSeconds = 120
+        firstSerialTimeoutSeconds = 60
+        currentIsX86 = false
+        guard let kernel = Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil),
+              let initrd = Bundle.main.url(forResource: "initramfs-alpine-arm32", withExtension: nil) else {
+            log = "vmlinuz-arm32 or initramfs-alpine-arm32 is missing from the app bundle."
             return
         }
-        guard let arguments = baseArguments(target: Self.x86Target, memory: "512", settings: RomSettings()) else { return }
+        guard let arguments = baseArguments(target: Self.armTarget, memory: "512", settings: RomSettings()) else { return }
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
                 "-initrd", initrd.path,
-                "-append", "console=tty0 console=ttyS0 panic=-1",
+                "-append", "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1",
             ],
-            framework: Self.x86Target.framework,
-            bootMessage: "Booting the probe kernel…\n"
+            framework: Self.armTarget.framework,
+            bootMessage: "Booting the bundled Alpine ARMv7 probe on QEMU virt…\n"
         )
     }
 
@@ -170,29 +201,63 @@ final class QemuRunner: ObservableObject {
 
     private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL, settings: RomSettings) {
         guard !running else { return }
-        guard let target = Self.target(for: boot.architecture) else {
-            log = "The kernel architecture \(boot.architecture.displayName) is not available in the shipped QEMU frameworks.\n"
-            vncStatus = "Unsupported kernel"
+        guard boot.architecture == .arm else {
+            log = "ROM unsupported: the generic ARM32 virt kernel is the only replacement kernel bundled. This boot image uses \(boot.architecture.displayName); the vendor SoC kernel is deliberately not booted.\n"
+            vncStatus = "Unsupported architecture (generic ARM32 kernel required)"
+            return
+        }
+        guard let kernel = Bundle.main.url(forResource: "vmlinuz-arm32", withExtension: nil),
+              let assets = loadBootAssets() else {
+            log = "The generic ARM32 kernel or boot ramdisk assets are missing from the app bundle."
+            vncStatus = "Generic kernel bundle incomplete"
+            return
+        }
+        let initrd = GenericBootRamdisk.build(vendorInit: boot.vendorInit, assets: assets)
+        let initrdURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aemu-initramfs-\(UUID().uuidString).cpio")
+        do {
+            try initrd.write(to: initrdURL)
+        } catch {
+            log = "Could not write the generic boot ramdisk: \(error.localizedDescription)"
             return
         }
         displayTimeoutSeconds = 300
-        currentIsX86 = !target.usesVirtioGPU
-        guard let arguments = baseArguments(target: target, memory: "1536", settings: settings) else { return }
-        var append = boot.commandLine
-        if !append.contains("console=tty0") {
-            append += (append.isEmpty ? "" : " ") + "console=tty0"
-        }
-        if !append.contains("console=\(target.console)") {
-            append += (append.isEmpty ? "" : " ") + "console=\(target.console)"
-        }
+        firstSerialTimeoutSeconds = 60
+        currentIsX86 = false
+        guard let arguments = baseArguments(
+            target: Self.armTarget,
+            memory: "512",
+            settings: settings,
+            systemImage: boot.systemImageURL
+        ) else { return }
         run(
             arguments: arguments + [
-                "-kernel", boot.kernelURL.path,
-                "-initrd", boot.ramdiskURL.path,
-                "-append", append,
+                "-kernel", kernel.path,
+                "-initrd", initrdURL.path,
+                "-append", "console=ttyAMA0 earlycon=pl011,0x9000000 root=/dev/vda rw init=/init androidboot.hardware=ranchu",
             ],
-            framework: target.framework,
-            bootMessage: "Booting \(romURL.lastPathComponent) (\(boot.architecture.displayName), \(boot.systemFileCount) system files)…\n"
+            framework: Self.armTarget.framework,
+            bootMessage: "Booting \(romURL.lastPathComponent) with the generic ARM32 virt kernel and its own system/ (\(boot.systemFileCount) files)…\n"
+        )
+    }
+
+    private func loadBootAssets() -> BootRamdiskAssets? {
+        let boot = Bundle.main.resourceURL?.appendingPathComponent("boot", isDirectory: true)
+        guard let boot,
+              let init = Bundle.main.url(forResource: "aemu-init", withExtension: nil),
+              let initRC = try? String(contentsOf: boot.appendingPathComponent("init.rc"), encoding: .utf8),
+              let ueventdRC = try? String(contentsOf: boot.appendingPathComponent("ueventd.rc"), encoding: .utf8),
+              let defaultProp = try? String(contentsOf: boot.appendingPathComponent("default.prop"), encoding: .utf8),
+              let goldfishRC = try? String(contentsOf: boot.appendingPathComponent("init.goldfish.rc"), encoding: .utf8),
+              let initBinary = try? Data(contentsOf: init) else {
+            return nil
+        }
+        return BootRamdiskAssets(
+            initBinary: initBinary,
+            initRC: initRC,
+            ueventdRC: ueventdRC,
+            defaultProp: defaultProp,
+            goldfishRC: goldfishRC
         )
     }
 
@@ -209,6 +274,10 @@ final class QemuRunner: ObservableObject {
         displayPhase = .starting
         displayDetail = "Stopped."
         lastValidFrameAt = nil
+        bootStage = .idle
+        firstSerialAt = nil
+        serialTail = ""
+        stderrTail = ""
     }
 
     func sendPointer(x: Int, y: Int, buttons: UInt8) {
@@ -219,7 +288,12 @@ final class QemuRunner: ObservableObject {
         }
     }
 
-    private func baseArguments(target: QemuTarget, memory: String, settings: RomSettings) -> [String]? {
+    private func baseArguments(
+        target: QemuTarget,
+        memory: String,
+        settings: RomSettings,
+        systemImage: URL? = nil
+    ) -> [String]? {
         guard let resources = Bundle.main.resourceURL else {
             log = "The app bundle has no resources directory."
             return nil
@@ -239,7 +313,9 @@ final class QemuRunner: ObservableObject {
         qmpPort = UInt16.random(in: UInt16(20_000)...UInt16(30_000))
         vncPort = UInt16.random(in: UInt16(5_901)...UInt16(5_999))
         let vncDisplay = vncPort - 5_900
-        let ram = settings.ramMB > 0 ? "\(settings.ramMB)" : memory
+        // The imported-ROM path is fixed at 512 MiB and has no vendor
+        // `mem=` command line. x86 ISO users can still override their RAM.
+        let ram = target.usesVirtioGPU ? memory : (settings.ramMB > 0 ? "\(settings.ramMB)" : memory)
         var arguments = [
             target.binary,
             "-machine", target.machine,
@@ -250,7 +326,8 @@ final class QemuRunner: ObservableObject {
             "-display", "none",
             "-vnc", "127.0.0.1:\(vncDisplay)",
             "-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off",
-            "-serial", "file:\(serial.path)",
+            "-chardev", "file,id=serial0,path=\(serial.path)",
+            "-serial", "chardev:serial0",
             "-monitor", "none",
             "-no-reboot",
             "-L", bios.path,
@@ -266,6 +343,12 @@ final class QemuRunner: ObservableObject {
             arguments += ["-device", device]
         } else {
             arguments += ["-device", "VGA,id=video0"]
+        }
+        if let systemImage {
+            arguments += [
+                "-drive", "file=\(systemImage.path),if=none,id=system,format=raw",
+                "-device", "virtio-blk-pci,drive=system",
+            ]
         }
         if let cpu = target.cpu {
             arguments += ["-cpu", cpu]
@@ -355,6 +438,11 @@ final class QemuRunner: ObservableObject {
         displayState = .waitingForGuestGraphics
         displayFailure = nil
         lastValidFrameAt = nil
+        bootStage = .qemuStarted
+        firstSerialAt = nil
+        serialTail = ""
+        stderrTail = ""
+        serialFailureReported = false
         if let entry = displaySession.begin() {
             appendDisplayDiagnostic(entry.message)
         }
@@ -443,6 +531,7 @@ final class QemuRunner: ObservableObject {
     private func acceptGuestFrame(_ image: UIImage, source: String) {
         frame = image
         lastValidFrameAt = Date()
+        advanceBootStage(.firstFrame)
         displayState = displaySession.snapshot.phase
         let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
@@ -485,10 +574,37 @@ final class QemuRunner: ObservableObject {
     }
 
     private func checkDisplayWatchdog() {
-        guard running, frame == nil else { return }
+        guard running, frame == nil, !serialFailureReported else { return }
         let elapsed = Date().timeIntervalSince(displayStartedAt)
-        guard elapsed >= displayTimeoutSeconds else { return }
 
+        // A ROM whose replacement kernel never writes one serial byte is not
+        // going to boot. Fail at 60s instead of waiting the full graphics
+        // watchdog, and say exactly which stage was never reached.
+        if firstSerialAt == nil {
+            guard elapsed >= firstSerialTimeoutSeconds else { return }
+            serialFailureReported = true
+            bootStage = .failed
+            let diagnosis = DisplayFailureDiagnosis(
+                reason: .guestNoScanout,
+                explanation: "ROM unsupported: the generic ARM32 virt kernel produced no serial output within \(Int(firstSerialTimeoutSeconds))s. The vendor kernel was not booted.",
+                fallback: "Check that vmlinuz-arm32 is bundled and that the guest kernel accepts QEMU virt hardware."
+            )
+            let reason = "ROM_UNSUPPORTED_NO_SERIAL: \(diagnosis.explanation)"
+            if let entry = displaySession.fail(reason: reason) {
+                appendDisplayDiagnostic(entry.message)
+            }
+            displayState = .graphicsFailed
+            displayFailure = diagnosis
+            displayPhase = .failed
+            displayDetail = "Boot stage FAILED at FIRST_SERIAL_BYTE after \(Int(firstSerialTimeoutSeconds))s. \(diagnosis.explanation)"
+            persistDisplaySession()
+            qmp?.disconnect()
+            qmpActive = false
+            shutdown?(2)
+            return
+        }
+
+        guard elapsed >= displayTimeoutSeconds else { return }
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
                                   encoding: .utf8)) ?? ""
         let diagnosis = DisplayFailureClassifier.classify(
@@ -497,23 +613,50 @@ final class QemuRunner: ObservableObject {
             hadValidFrame: displaySession.snapshot.validFrameCount > 0,
             isX86: currentIsX86
         )
-        let reason = "\(diagnosis.reason.rawValue): \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
+        let stage = bootStage.rawValue
+        let reason = "GRAPHICS_FAILED at \(stage): \(diagnosis.reason.rawValue): \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
         if let entry = displaySession.fail(reason: reason) {
             appendDisplayDiagnostic(entry.message)
             displayState = .graphicsFailed
             displayFailure = diagnosis
             displayPhase = .failed
-            displayDetail = "No valid guest frame after \(Int(displayTimeoutSeconds))s. \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
+            displayDetail = "No valid guest frame after \(Int(displayTimeoutSeconds))s; last stage \(stage). \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
             persistDisplaySession()
             qmp?.disconnect()
             qmpActive = false
         }
     }
 
+    private func advanceBootStage(_ stage: BootStage) {
+        guard stage.rank > bootStage.rank else { return }
+        bootStage = stage
+        appendDisplayDiagnostic("BOOT_STAGE \(stage.rawValue)")
+    }
+
+    private func tail(_ text: String, lines: Int) -> String {
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        return all.suffix(lines).joined(separator: "\n")
+    }
+
     private func refreshLog() {
         guard let serialURL else { return }
         let serial = (try? String(contentsOf: serialURL, encoding: .utf8)) ?? ""
         let errors = errorURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        serialTail = tail(serial, lines: 50)
+        stderrTail = tail(errors, lines: 50)
+
+        if !serial.isEmpty {
+            if firstSerialAt == nil {
+                firstSerialAt = Date()
+                advanceBootStage(.firstSerialByte)
+            }
+            if serial.contains("aemu-init: stage=userspace") || serial.contains("aemu-init: stage=system-mounted") {
+                advanceBootStage(.kernelUserspace)
+            }
+            if serial.contains("aemu-init: stage=fb0-present") || serial.contains("fb0:") || serial.contains("virtio_gpu") {
+                advanceBootStage(.framebuffer)
+            }
+        }
 
         var text = serial
         if !errors.isEmpty {

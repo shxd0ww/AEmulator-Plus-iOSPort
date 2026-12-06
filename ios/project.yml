@@ -29,6 +29,15 @@ targets:
         buildPhase: resources
       - path: QemuProbe/Resources/initramfs
         buildPhase: resources
+      - path: QemuProbe/Resources/vmlinuz-arm32
+        buildPhase: resources
+      - path: QemuProbe/Resources/initramfs-alpine-arm32
+        buildPhase: resources
+      - path: QemuProbe/Resources/aemu-init
+        buildPhase: resources
+      - path: AEmulatorApp/Resources/boot
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: AEmulatorCore
       - framework: QemuProbe/Frameworks/qemu-x86_64-softmmu.framework

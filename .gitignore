@@ -31,3 +31,6 @@ ios/QemuProbe/QemuProbe.xcodeproj/
 
 framebuffer.ppm
 framebuffer.png
+
+# Local build artifacts
+artifacts/

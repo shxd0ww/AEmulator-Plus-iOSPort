@@ -11,6 +11,8 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var text = """
+        Boot stage: \(runner.bootStage.rawValue)
+        first serial byte: \(runner.firstSerialAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none (60s timeout)")
         QEMU state
         running: \(runner.running)
         guest size: \(Int(runner.guestSize.width))×\(Int(runner.guestSize.height))
@@ -20,6 +22,12 @@ struct DiagnosticsView: View {
 
         QEMU command
         \(runner.commandLine.isEmpty ? "(not started)" : runner.commandLine)
+
+        Serial tail (last 50 lines)
+        \(runner.serialTail.isEmpty ? "(none)" : runner.serialTail)
+
+        QEMU stderr tail (last 50 lines)
+        \(runner.stderrTail.isEmpty ? "(none)" : runner.stderrTail)
 
         Display diagnostics
         \(runner.displayDiagnostics.isEmpty ? "(none)" : runner.displayDiagnostics.joined(separator: "\n"))

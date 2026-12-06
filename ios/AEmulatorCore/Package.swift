@@ -7,13 +7,15 @@ let package = Package(
     products: [
         .library(name: "AEmulatorCore", targets: ["AEmulatorCore"]),
         .executable(name: "RecoveryZipTool", targets: ["RecoveryZipTool"]),
-        .executable(name: "CompatFixtureTool", targets: ["CompatFixtureTool"])
+        .executable(name: "CompatFixtureTool", targets: ["CompatFixtureTool"]),
+        .executable(name: "SystemImageTool", targets: ["SystemImageTool"])
     ],
     targets: [
         .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
         .target(name: "AEmulatorCore", dependencies: ["CZlib"], resources: [.process("Resources")]),
         .executableTarget(name: "RecoveryZipTool", dependencies: ["AEmulatorCore"]),
         .executableTarget(name: "CompatFixtureTool", dependencies: ["AEmulatorCore"]),
+        .executableTarget(name: "SystemImageTool", dependencies: ["AEmulatorCore"]),
         .testTarget(name: "AEmulatorCoreTests", dependencies: ["AEmulatorCore", "CZlib"], exclude: ["Fixtures"])
     ]
 )

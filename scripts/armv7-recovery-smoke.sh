@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# Boots an ARMv7 CWM/TWRP-style ZIP through RecoveryZip.prepare.
-# AArch64 QEMU carries the 32-bit CPU models, so `virt` + cortex-a15 is the
-# same path the iOS app uses for an ARMv7 boot.img.
+# Exercise the imported-ROM path without booting the ROM's vendor kernel.
+# A synthetic boot.img supplies a vendor init binary; the guest is started
+# with our generic ARM32 virt kernel, a generated initramfs and an ext4
+# system.img built from the ZIP's system/ tree.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${RUNNER_TEMP:-/tmp}/armv7-recovery-smoke"
-KERNEL_BASE="${KERNEL_BASE:-https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/armv7/netboot}"
+KERNEL="${ARM32_KERNEL:-$ROOT/ios/QemuProbe/Resources/vmlinuz-arm32}"
+AEMU_INIT="${AEMU_INIT:-$ROOT/ios/QemuProbe/Resources/aemu-init}"
+CROSS="${CROSS_COMPILE:-arm-linux-gnueabihf-}"
 rm -rf "$WORK"
-mkdir -p "$WORK"
+mkdir -p "$WORK/assets" "$WORK/extracted"
 
-echo "Downloading the ARMv7 boot kernel and initramfs…"
-curl -L --fail --retry 3 --max-time 300 -o "$WORK/vmlinuz" "$KERNEL_BASE/vmlinuz-lts"
-curl -L --fail --retry 3 --max-time 300 -o "$WORK/initramfs" "$KERNEL_BASE/initramfs-lts"
+if [ ! -s "$KERNEL" ] || [ ! -s "$AEMU_INIT" ]; then
+    echo "Generic ARM32 kernel/init is missing; run scripts/build-arm32-virt-kernel.sh first." >&2
+    exit 1
+fi
+cp "$AEMU_INIT" "$WORK/assets/aemu-init"
+cp "$ROOT/ios/AEmulatorApp/Resources/boot/init.rc" "$WORK/assets/init.rc"
+cp "$ROOT/ios/AEmulatorApp/Resources/boot/ueventd.rc" "$WORK/assets/ueventd.rc"
+cp "$ROOT/ios/AEmulatorApp/Resources/boot/default.prop" "$WORK/assets/default.prop"
+cp "$ROOT/ios/AEmulatorApp/Resources/boot/init.goldfish.rc" "$WORK/assets/init.goldfish.rc"
+
+"$CROSS"gcc -Os -static -s -o "$WORK/vendor_init" "$ROOT/native/arm32_init/vendor_init.c"
 
 python3 - "$WORK" <<'PY'
 import pathlib
@@ -21,70 +32,78 @@ import sys
 import zipfile
 
 work = pathlib.Path(sys.argv[1])
-kernel = (work / "vmlinuz").read_bytes()
-ramdisk = (work / "initramfs").read_bytes()
+vendor_init = (work / "vendor_init").read_bytes()
 page = 2048
+
+def cpio(entries):
+    out = bytearray()
+    inode = 1
+    for name, mode, data in entries:
+        nameb = name.encode() + b"\0"
+        fields = [inode, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(nameb), 0]
+        out += ("070701" + "".join(f"{x:08X}" for x in fields)).encode()
+        out += nameb
+        out += b"\0" * ((-len(out)) % 4)
+        out += data
+        out += b"\0" * ((-len(out)) % 4)
+        inode += 1
+    out += b"070701" + b"0" * 104 + b"TRAILER!!!\0"
+    out += b"\0" * ((-len(out)) % 4)
+    return bytes(out)
+
+ramdisk = cpio([("init", 0o100755, vendor_init), ("init.rc", 0o100644, b"on boot\n")])
 header = bytearray(page)
 header[0:8] = b"ANDROID!"
-struct.pack_into("<I", header, 8, len(kernel))
+struct.pack_into("<I", header, 8, len(vendor_init))
 struct.pack_into("<I", header, 16, len(ramdisk))
 struct.pack_into("<I", header, 36, page)
 struct.pack_into("<I", header, 40, 0)
-cmdline = b"console=ttyAMA0 console=tty0 panic=-1"
+cmdline = b"console=ttyMSM2,115200n8 androidboot.hardware=thunderg"
 header[64:64 + len(cmdline)] = cmdline
-image = bytes(header) + kernel + b"\0" * ((-len(kernel)) % page)
+image = bytes(header) + vendor_init + b"\0" * ((-len(vendor_init)) % page)
 image += ramdisk + b"\0" * ((-len(ramdisk)) % page)
 
 with zipfile.ZipFile(work / "recovery.zip", "w", zipfile.ZIP_STORED) as archive:
     archive.writestr("boot.img", image)
     archive.writestr("system/build.prop", "ro.build.version.sdk=19\n")
     archive.writestr("system/bin/hello", "#!/system/bin/sh\necho hello\n")
-print("zip bytes", (work / "recovery.zip").stat().st_size)
 PY
 
-echo "Building RecoveryZipTool…"
-swift build --package-path "$ROOT/ios/AEmulatorCore" --product RecoveryZipTool
-TOOL="$ROOT/ios/AEmulatorCore/.build/debug/RecoveryZipTool"
-"$TOOL" "$WORK/recovery.zip" "$WORK/extracted" | tee "$WORK/tool.txt"
+swift build --package-path "$ROOT/ios/AEmulatorCore" --product RecoveryZipTool >/dev/null
+AEMU_BOOT_ASSETS="$WORK/assets" \
+    "$ROOT/ios/AEmulatorCore/.build/debug/RecoveryZipTool" "$WORK/recovery.zip" "$WORK/extracted" \
+    | tee "$WORK/tool.txt"
 
 ARCH=$(sed -n 's/^arch=//p' "$WORK/tool.txt")
-KERNEL=$(sed -n 's/^kernel=//p' "$WORK/tool.txt")
-RAMDISK=$(sed -n 's/^ramdisk=//p' "$WORK/tool.txt")
 SYSTEM=$(sed -n 's/^system=//p' "$WORK/tool.txt")
+INITRAMFS=$(sed -n 's/^initramfs=//p' "$WORK/tool.txt")
+SYSTEM_IMAGE=$(sed -n 's/^system-image=//p' "$WORK/tool.txt")
 test "$ARCH" = "arm"
 test "$SYSTEM" -ge 2
-test -s "$KERNEL"
-test -s "$RAMDISK"
+test -s "$INITRAMFS"
+test -s "$SYSTEM_IMAGE"
 
-echo "Booting the extracted ARMv7 kernel and ramdisk…"
 qemu-system-aarch64 \
-    -M virt \
-    -cpu cortex-a15 \
-    -smp 2 -m 512 \
-    -nodefaults \
-    -device virtio-gpu-pci \
+    -M virt,highmem=off -cpu cortex-a15 -smp 2 -m 512 \
+    -nodefaults -display none \
+    -device virtio-gpu-pci,id=video0 \
+    -device qemu-xhci -device usb-tablet \
+    -drive "file=$SYSTEM_IMAGE,if=none,id=system,format=raw" \
+    -device virtio-blk-pci,drive=system \
     -vnc 127.0.0.1:8 \
-    -serial "file:$WORK/serial.log" \
+    -chardev "file,id=serial0,path=$WORK/serial.log" -serial chardev:serial0 \
     -monitor none -no-reboot \
-    -kernel "$KERNEL" \
-    -initrd "$RAMDISK" \
-    -append "console=ttyAMA0 console=tty0 panic=-1" \
+    -kernel "$KERNEL" -initrd "$INITRAMFS" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 root=/dev/vda rw init=/init androidboot.hardware=ranchu" \
     >"$WORK/qemu.out" 2>&1 &
 QPID=$!
 trap 'kill "$QPID" 2>/dev/null || true' EXIT
 
-for _ in $(seq 1 30); do
-    if grep -q "Linux version" "$WORK/serial.log" 2>/dev/null; then break; fi
+for _ in $(seq 1 40); do
+    if grep -q "vendor-init: stage=userspace" "$WORK/serial.log" 2>/dev/null; then break; fi
     sleep 1
 done
-grep -q "Linux version" "$WORK/serial.log"
-
-# This job proves the ARMv7 boot.img extraction and kernel handoff. The
-# Alpine ARMv7 initramfs does not load virtio-gpu, so QEMU correctly keeps
-# showing its no-scanout placeholder. Pixel proof runs in display-proof for
-# x86 and aarch64 guests; do not treat this placeholder as a display pass.
-if grep -q "fbcon: Taking over console" "$WORK/serial.log"; then
-    echo "ARMv7 guest reached its framebuffer console."
-fi
-
-echo "ARMv7 recovery ZIP smoke passed."
+grep -q "aemu-init: stage=system-mounted" "$WORK/serial.log"
+grep -q "aemu-init: stage=fb0-present" "$WORK/serial.log"
+grep -q "vendor-init: stage=userspace" "$WORK/serial.log"
+echo "ARMv7 imported-ROM path reached KERNEL_REACHED_USERSPACE + FB0_OR_DRM_SCANOUT + vendor init."

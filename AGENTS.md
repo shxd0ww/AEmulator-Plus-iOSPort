@@ -57,3 +57,21 @@ scripts/display-proof.sh android        # Android-x86 setup screen, not home
 Evidence and the honest acceptance table are in `docs/DISPLAY-PROOF.md` and
 `docs/evidence/display/`. Android-x86 reaches its setup wizard; a phone-brand
 ROM reaching its own home screen remains unverified.
+
+## Generic ARM32 imported-ROM path
+
+- Build the kernel and Alpine probe with `scripts/build-arm32-virt-kernel.sh`.
+  It uses the AOSP `android12-5.10-lts` source, `multi_v7_defconfig`, and
+  `compat/kernel-configs/arm32-5.10.config`.
+- The imported ZIP path is: `RecoveryZip.prepare` extracts the vendor init and
+  converts `system/` to `system.img`; `GenericBootRamdisk` combines the vendor
+  init with `aemu-init`; QEMU boots `vmlinuz-arm32` (never the vendor kernel).
+- `aemu-init` mounts the ext4 system image, creates Android IDs and `/data`,
+  `/cache`, `/dev/socket`, then execs the vendor init.
+- Keep `ios/AEmulatorApp/Resources/boot/init.rc` free of `mkdir`/`chown`/
+  `mount` commands. Old vendor init binaries crash while parsing those; the
+  C init does that work before exec instead.
+- Current evidence: `docs/evidence/display/REPORT.md`. Alpine ARM32 scanout is
+  proven. A Novara 2.3 ROM reaches `aemu-init: stage=exec-android-init` and
+  starts its services, but vendor services SIGSEGV on 5.10; home screen is not
+  yet verified.

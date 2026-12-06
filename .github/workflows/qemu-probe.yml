@@ -15,6 +15,9 @@ on:
       - "scripts/qemu-android-smoke.sh"
       - "scripts/recovery-zip-smoke.sh"
       - "scripts/armv7-recovery-smoke.sh"
+      - "scripts/build-arm32-virt-kernel.sh"
+      - "scripts/build-arm32-probe.sh"
+      - "native/arm32_init/**"
       - "scripts/compat-aarch64-smoke.sh"
       - "compat/**"
       - ".github/workflows/qemu-probe.yml"
@@ -159,11 +162,17 @@ jobs:
           if-no-files-found: ignore
 
   armv7-recovery-smoke:
-    name: ARMv7 recovery ZIP boot (Linux, TCG)
+    name: ARMv7 generic-kernel ROM boot (Linux, TCG)
+    needs: arm32-virt-kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Download ARM32 boot bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: ios/QemuProbe/Resources
 
       - name: Set up Swift
         uses: swift-actions/setup-swift@v2
@@ -174,12 +183,12 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-arm python3-pil tesseract-ocr python3-venv
+          sudo apt-get install -y qemu-system-arm gcc-arm-linux-gnueabihf cpio python3-pil tesseract-ocr python3-venv
           python3 -m venv "$RUNNER_TEMP/vnc-venv"
           "$RUNNER_TEMP/vnc-venv/bin/pip" install --quiet vncdotool pillow
           echo "$RUNNER_TEMP/vnc-venv/bin" >> "$GITHUB_PATH"
 
-      - name: Boot a synthetic ARMv7 recovery ZIP
+      - name: Boot the synthetic ARMv7 ROM through the generic kernel
         run: ./scripts/armv7-recovery-smoke.sh
 
       - name: Upload ARMv7 screen
@@ -216,12 +225,41 @@ jobs:
             ${{ runner.temp }}/compat-aarch64-smoke/serial.log
           if-no-files-found: ignore
 
+  arm32-virt-kernel:
+    name: Build generic ARMv7 virt kernel (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM cross compiler and cpio
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf cpio gzip curl
+      - name: Build kernel and Alpine probe
+        run: ./scripts/build-arm32-virt-kernel.sh
+      - name: Upload ARM32 boot bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: |
+            ios/QemuProbe/Resources/vmlinuz-arm32
+            ios/QemuProbe/Resources/aemu-init
+            ios/QemuProbe/Resources/initramfs-alpine-arm32
+          if-no-files-found: error
+          retention-days: 30
+
   build-probe-ipa:
     name: Build probe IPA (device)
+    needs: arm32-virt-kernel
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Download ARM32 boot bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: ios/QemuProbe/Resources
 
       - name: Install XcodeGen
         run: brew install xcodegen

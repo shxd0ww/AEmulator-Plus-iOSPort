@@ -71,7 +71,7 @@ final class RecoveryZipTests: XCTestCase {
         XCTAssertEqual(parsed, entries)
     }
 
-    func testRecoveryZipInjectsSystemAndWritesKernelAndRamdisk() throws {
+    func testRecoveryZipWritesKernelRamdiskAndSystemImage() throws {
         let kernel = makeELF(machine: 62)
         let ramdisk = makeCpio([
             ("init", Data("init".utf8), 0o100755),
@@ -95,14 +95,13 @@ final class RecoveryZipTests: XCTestCase {
         XCTAssertEqual(boot.systemFileCount, 2)
         XCTAssertTrue(FileManager.default.fileExists(atPath: boot.kernelURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: boot.ramdiskURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: boot.systemImageURL.path))
+        XCTAssertEqual(boot.vendorInit, Data("init".utf8))
 
-        let output = try CpioArchive.parse(try Data(contentsOf: boot.ramdiskURL))
-        let byName = Dictionary(uniqueKeysWithValues: output.map { ($0.name, $0) })
-        XCTAssertEqual(byName["init"]?.data, Data("init".utf8))
-        XCTAssertEqual(byName["system/build.prop"]?.data, Data("ro.build.version.sdk=19\n".utf8))
-        XCTAssertEqual(byName["system/bin/app"]?.data, Data("#!/system/bin/sh\n".utf8))
-        XCTAssertEqual(byName["system/bin/app"]?.mode, UInt32(0o100755))
-        XCTAssertEqual(byName["system/build.prop"]?.mode, UInt32(0o100644))
+        let image = try Data(contentsOf: boot.systemImageURL)
+        XCTAssertGreaterThan(image.count, 1024)
+        XCTAssertEqual(image[1024 + 56], 0x53)
+        XCTAssertEqual(image[1024 + 57], 0xEF)
     }
 
     func testGzippedRamdiskStaysGzippedAndContainsSystem() throws {
@@ -124,12 +123,16 @@ final class RecoveryZipTests: XCTestCase {
         XCTAssertEqual(raw[0], 0x1F)
         XCTAssertEqual(raw[1], 0x8B)
         let parsed = try CpioArchive.parse(try Zlib.gunzip(raw))
-        XCTAssertTrue(parsed.contains { $0.name == "system/build.prop" })
+        XCTAssertFalse(parsed.contains { $0.name == "system/build.prop" })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: boot.systemImageURL.path))
     }
 
     func testRecoveryRamdiskSkipsSystemInjection() throws {
         let kernel = makeELF(machine: 62)
-        let ramdisk = makeCpio([("sbin/recovery", Data("recovery".utf8), 0o100755)])
+        let ramdisk = makeCpio([
+            ("init", Data("init".utf8), 0o100755),
+            ("sbin/recovery", Data("recovery".utf8), 0o100755),
+        ])
         let zip = try makeZip([
             ("boot.img", makeBootImage(kernel: kernel, ramdisk: ramdisk)),
             ("system/build.prop", Data("ro.x=1\n".utf8)),
@@ -148,7 +151,9 @@ final class RecoveryZipTests: XCTestCase {
     func testRecoveryZipReportsProgressPhases() throws {
         let kernel = makeELF(machine: 62)
         let zip = try makeZip([
-            ("boot.img", makeBootImage(kernel: kernel, ramdisk: makeCpio([]))),
+            ("boot.img", makeBootImage(kernel: kernel, ramdisk: makeCpio([
+                ("init", Data("init".utf8), 0o100755),
+            ]))),
             ("system/build.prop", Data("ro.x=1\n".utf8)),
         ])
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-progress-\(UUID().uuidString)")
@@ -161,7 +166,7 @@ final class RecoveryZipTests: XCTestCase {
         _ = try RecoveryZip.prepare(zipURL: zipURL, outputDirectory: directory) { phases.append($0) }
         XCTAssertTrue(phases.contains("Reading ZIP…"))
         XCTAssertTrue(phases.contains("Finding the boot image…"))
-        XCTAssertTrue(phases.contains(where: { $0.hasPrefix("Injecting system/") }))
+        XCTAssertTrue(phases.contains(where: { $0.hasPrefix("Converting system/") }))
         XCTAssertTrue(phases.contains("Writing the kernel and ramdisk…"))
     }
 

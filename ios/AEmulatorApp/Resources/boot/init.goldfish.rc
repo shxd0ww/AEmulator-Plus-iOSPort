@@ -1,0 +1,12 @@
+on boot
+    setprop net.eth0.dns1 10.0.2.3
+    setprop net.gprs.local-ip 10.0.2.15
+    setprop ro.radio.use-ppp no
+    setprop ro.build.product generic
+    setprop ro.product.device generic
+    setprop status.battery.state Slow
+    setprop status.battery.level 5
+    setprop status.battery.level_raw 50
+    setprop status.battery.level_scale 9
+    setprop ro.setupwizard.mode EMULATOR
+    setprop ro.com.google.locationfeatures 1

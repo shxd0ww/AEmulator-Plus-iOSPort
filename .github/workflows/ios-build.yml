@@ -18,6 +18,10 @@ on:
       - "native/ios_linux_abi/**"
       - "scripts/build-aemu-ios.sh"
       - "scripts/fetch-utm-qemu.sh"
+      - "scripts/build-arm32-virt-kernel.sh"
+      - "scripts/build-arm32-probe.sh"
+      - "native/arm32_init/**"
+      - "compat/kernel-configs/**"
       - "docs/CI.md"
       - ".github/workflows/ios-build.yml"
   pull_request:
@@ -53,11 +57,14 @@ jobs:
         uses: swift-actions/setup-swift@v2
         with:
           swift-version: "6.0"
-      - name: Install zlib headers
-        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Install zlib headers and e2fsprogs
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev e2fsprogs
 
       - name: swift test
         run: swift test --package-path "$IOS_PROJECT_DIR/AEmulatorCore"
+
+      - name: Validate generated ext2 system image
+        run: ./scripts/system-image-smoke.sh
 
       - name: Validate compat kernel fragments
         run: ./scripts/check-compat-kernel-configs.sh
@@ -77,12 +84,41 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  arm32-virt-kernel:
+    name: Build generic ARMv7 virt kernel (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM cross compiler and cpio
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf cpio gzip curl
+      - name: Build kernel and Alpine probe
+        run: ./scripts/build-arm32-virt-kernel.sh
+      - name: Upload ARM32 boot bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: |
+            ios/QemuProbe/Resources/vmlinuz-arm32
+            ios/QemuProbe/Resources/aemu-init
+            ios/QemuProbe/Resources/initramfs-alpine-arm32
+          if-no-files-found: error
+          retention-days: 30
+
   build-unsigned-ipa:
     name: Build unsigned IPA (macOS)
+    needs: arm32-virt-kernel
     runs-on: ${{ vars.MACOS_RUNNER_LABEL || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Download ARM32 boot bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: ios/QemuProbe/Resources
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -167,11 +203,17 @@ jobs:
 
   build-signed-ipa:
     name: Build signed IPA (manual, needs secrets)
+    needs: arm32-virt-kernel
     if: github.event_name == 'workflow_dispatch' && vars.SIGN_IOS == 'true'
     runs-on: ${{ vars.MACOS_RUNNER_LABEL || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Download ARM32 boot bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: arm32-virt-boot
+          path: ios/QemuProbe/Resources
 
       - name: Install XcodeGen
         run: brew install xcodegen

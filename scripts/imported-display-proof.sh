@@ -1,43 +1,66 @@
 #!/usr/bin/env bash
-# Imports a CWM/TWRP-style ZIP through the same RecoveryZip path the app uses,
-# records the hashes of the imported boot image and extracted kernel/ramdisk,
-# then boots exactly those extracted files and captures real pixels.
+# Imported-ROM proof: build a CWM/TWRP-style ZIP, convert its system/ tree to
+# ext4, then boot it with our generic ARM32 virt kernel. The vendor kernel in
+# boot.img is deliberately never executed. The vendor init in this fixture
+# writes a test pattern to /dev/fb0, so the final VNC frame proves the guest
+# graphics path, not just a Linux console.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK_ROOT="${WORK_ROOT:-${RUNNER_TEMP:-/tmp}/aemu-display}"
-CACHE="${AEMU_CACHE:-$WORK_ROOT/cache}"
-WORK="$WORK_ROOT/imported"
-KERNEL_BASE="${KERNEL_BASE:-https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/netboot}"
-mkdir -p "$WORK" "$CACHE"
+WORK="$WORK_ROOT/imported-arm32"
+KERNEL="$ROOT/ios/QemuProbe/Resources/vmlinuz-arm32"
+AEMU_INIT="$ROOT/ios/QemuProbe/Resources/aemu-init"
+CROSS="${CROSS_COMPILE:-arm-linux-gnueabihf-}"
+mkdir -p "$WORK" "$WORK/assets"
 
-if [ ! -s "$CACHE/vmlinuz-x86_64" ]; then
-    curl -L --fail --retry 3 --max-time 300 -o "$CACHE/vmlinuz-x86_64" "$KERNEL_BASE/vmlinuz-virt"
+if [ ! -s "$KERNEL" ] || [ ! -s "$AEMU_INIT" ]; then
+    echo "Building the generic ARM32 kernel and Alpine probe…"
+    "$ROOT/scripts/build-arm32-virt-kernel.sh"
 fi
-if [ ! -s "$CACHE/initramfs-x86_64" ]; then
-    curl -L --fail --retry 3 --max-time 300 -o "$CACHE/initramfs-x86_64" "$KERNEL_BASE/initramfs-virt"
-fi
+cp "$AEMU_INIT" "$WORK/assets/aemu-init"
+for name in init.rc ueventd.rc default.prop init.goldfish.rc; do
+    cp "$ROOT/ios/AEmulatorApp/Resources/boot/$name" "$WORK/assets/$name"
+done
 
-python3 - "$WORK" "$CACHE" <<'PY'
+"$CROSS"gcc -Os -static -s -o "$WORK/vendor_init" "$ROOT/native/arm32_init/fb_test.c"
+
+python3 - "$WORK" <<'PY'
 import pathlib
 import struct
 import sys
 import zipfile
 
 work = pathlib.Path(sys.argv[1])
-cache = pathlib.Path(sys.argv[2])
-kernel = (cache / "vmlinuz-x86_64").read_bytes()
-ramdisk = (cache / "initramfs-x86_64").read_bytes()
+vendor_init = (work / "vendor_init").read_bytes()
 page = 2048
+
+def cpio(entries):
+    out = bytearray()
+    inode = 1
+    for name, mode, data in entries:
+        nameb = name.encode() + b"\0"
+        fields = [inode, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(nameb), 0]
+        out += ("070701" + "".join(f"{x:08X}" for x in fields)).encode()
+        out += nameb
+        out += b"\0" * ((-len(out)) % 4)
+        out += data
+        out += b"\0" * ((-len(out)) % 4)
+        inode += 1
+    out += b"070701" + b"0" * 104 + b"TRAILER!!!\0"
+    out += b"\0" * ((-len(out)) % 4)
+    return bytes(out)
+
+ramdisk = cpio([("init", 0o100755, vendor_init)])
 header = bytearray(page)
 header[0:8] = b"ANDROID!"
-struct.pack_into("<I", header, 8, len(kernel))
+struct.pack_into("<I", header, 8, len(vendor_init))
 struct.pack_into("<I", header, 16, len(ramdisk))
 struct.pack_into("<I", header, 36, page)
 struct.pack_into("<I", header, 40, 0)
-cmdline = b"console=tty0 console=ttyS0 panic=-1"
+cmdline = b"console=ttyMSM2,115200n8 androidboot.hardware=thunderg"
 header[64:64 + len(cmdline)] = cmdline
-image = bytes(header) + kernel + b"\0" * ((-len(kernel)) % page)
+image = bytes(header) + vendor_init + b"\0" * ((-len(vendor_init)) % page)
 image += ramdisk + b"\0" * ((-len(ramdisk)) % page)
 with zipfile.ZipFile(work / "recovery.zip", "w", zipfile.ZIP_STORED) as archive:
     archive.writestr("boot.img", image)
@@ -45,61 +68,60 @@ with zipfile.ZipFile(work / "recovery.zip", "w", zipfile.ZIP_STORED) as archive:
     archive.writestr("system/bin/hello", "#!/system/bin/sh\necho hello\n")
 PY
 
-"${SWIFT_BIN:-$(command -v swift || echo /usr/libexec/swift/bin/swift)}" build --package-path "$ROOT/ios/AEmulatorCore" --product RecoveryZipTool
-TOOL="$ROOT/ios/AEmulatorCore/.build/debug/RecoveryZipTool"
-"$TOOL" "$WORK/recovery.zip" "$WORK/extracted" | tee "$WORK/tool.txt"
+swift build --package-path "$ROOT/ios/AEmulatorCore" --product RecoveryZipTool >/dev/null
+AEMU_BOOT_ASSETS="$WORK/assets" \
+    "$ROOT/ios/AEmulatorCore/.build/debug/RecoveryZipTool" "$WORK/recovery.zip" "$WORK/extracted" \
+    | tee "$WORK/tool.txt"
 
-ARCH="$(sed -n 's/^arch=//p' "$WORK/tool.txt")"
-KERNEL="$(sed -n 's/^kernel=//p' "$WORK/tool.txt")"
-RAMDISK="$(sed -n 's/^ramdisk=//p' "$WORK/tool.txt")"
-CMDLINE="$(sed -n 's/^cmdline=//p' "$WORK/tool.txt")"
-SYSTEM="$(sed -n 's/^system=//p' "$WORK/tool.txt")"
-test "$ARCH" = "x86"
+ARCH=$(sed -n 's/^arch=//p' "$WORK/tool.txt")
+SYSTEM=$(sed -n 's/^system=//p' "$WORK/tool.txt")
+INITRAMFS=$(sed -n 's/^initramfs=//p' "$WORK/tool.txt")
+SYSTEM_IMAGE=$(sed -n 's/^system-image=//p' "$WORK/tool.txt")
+test "$ARCH" = "arm"
 test "$SYSTEM" -ge 2
-test -s "$KERNEL"
-test -s "$RAMDISK"
+test -s "$INITRAMFS"
+test -s "$SYSTEM_IMAGE"
 
-python3 - "$WORK" "$KERNEL" "$RAMDISK" <<'PY'
+python3 - "$WORK" "$SYSTEM_IMAGE" "$INITRAMFS" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
+import zipfile
 
 work = pathlib.Path(sys.argv[1])
 def digest(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
-imported_zip = work / "recovery.zip"
-with __import__("zipfile").ZipFile(imported_zip) as archive:
+with zipfile.ZipFile(work / "recovery.zip") as archive:
     boot_hash = hashlib.sha256(archive.read("boot.img")).hexdigest()
 manifest = {
-    "source_zip": str(imported_zip),
-    "source_zip_sha256": digest(imported_zip),
+    "source_zip_sha256": digest(work / "recovery.zip"),
     "imported_boot_img_sha256": boot_hash,
-    "extracted_kernel": sys.argv[2],
-    "extracted_kernel_sha256": digest(sys.argv[2]),
-    "extracted_ramdisk": sys.argv[3],
-    "extracted_ramdisk_sha256": digest(sys.argv[3]),
+    "system_image": sys.argv[2],
+    "system_image_sha256": digest(sys.argv[2]),
+    "generic_initramfs": sys.argv[3],
+    "generic_initramfs_sha256": digest(sys.argv[3]),
+    "vendor_kernel_booted": False,
 }
 (work / "provenance.json").write_text(json.dumps(manifest, indent=2) + "\n")
 print(json.dumps(manifest, indent=2))
 PY
 
 python3 "$ROOT/scripts/display_probe.py" \
-    --guest imported-cwm-twrp-zip \
+    --guest imported-arm32-generic-kernel \
     --work "$WORK/probe" \
     --qmp-port "${QMP_PORT:-4680}" \
     --times 1,2,3,5,15,30 \
     --serial \
     --expect valid \
-    -- qemu-system-x86_64 \
-    -machine pc \
-    -accel tcg,thread=multi \
-    -smp 2 -m 512 \
-    -nodefaults \
-    -display none \
-    -vnc 127.0.0.1:7 \
-    -device VGA,id=video0 \
+    -- qemu-system-aarch64 \
+    -machine virt,highmem=off -cpu cortex-a15 -accel tcg,thread=multi -smp 2 -m 512 \
+    -nodefaults -display none -vnc 127.0.0.1:7 \
+    -device virtio-gpu-pci,id=video0 \
+    -device qemu-xhci -device usb-tablet \
+    -drive "file=$SYSTEM_IMAGE,if=none,id=system,format=raw" \
+    -device virtio-blk-pci,drive=system \
     -monitor none -no-reboot \
     -kernel "$KERNEL" \
-    -initrd "$RAMDISK" \
-    -append "$CMDLINE"
+    -initrd "$INITRAMFS" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 root=/dev/vda rw init=/init androidboot.hardware=ranchu"
