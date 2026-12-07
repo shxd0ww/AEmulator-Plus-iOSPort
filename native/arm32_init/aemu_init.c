@@ -1165,9 +1165,9 @@ static void heartbeat_loop(void) {
         }
         fb_pan_tick();
         if (cmdline_has("aemu.evidence=1")) {
+            run_zygote_evidence();
             dump_framebuffer_evidence();
             run_fb_evidence_shell();
-            run_zygote_evidence();
             log_thread_pc("zygote");
             log_thread_pc("surfaceflinger");
             log_thread_pc("system_server");
