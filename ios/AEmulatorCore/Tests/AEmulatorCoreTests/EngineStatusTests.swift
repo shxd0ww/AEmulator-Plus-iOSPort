@@ -6,7 +6,7 @@ final class EngineStatusTests: XCTestCase {
         let report = EngineStatusRegistry.report
         XCTAssertEqual(report.milestones.first?.state, .proven)
         XCTAssertEqual(report.current?.id, "M1")
-        XCTAssertEqual(report.current?.state, .blocked)
+        XCTAssertEqual(report.current?.state, .inProgress)
         XCTAssertTrue(report.diagnosticsText.contains("Blocker:"))
         XCTAssertFalse(report.userModeAvailability.isAvailable)
     }
