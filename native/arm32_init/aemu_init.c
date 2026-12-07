@@ -524,6 +524,11 @@ static void ensure_dev_aliases(void) {
     mkdir_p("/cache", 0755);
     mount_persistent("/dev/vdb", "/data");
     mount_persistent("/dev/vdc", "/cache");
+    /* Devices without a formatted cache partition still need a persistent
+     * dexopt cache, otherwise every boot re-optimizes framework jars. */
+    mkdir_p("/data/cache", 0771);
+    if (mount("/data/cache", "/cache", NULL, MS_BIND, NULL) != 0 && errno != EBUSY)
+        boot_marker("AEMU: cache fallback bind failed errno=%d\n", errno);
     mkdir_p("/dev/log", 0777);
     ensure_fifo("/dev/log/main");
     ensure_fifo("/dev/log/system");

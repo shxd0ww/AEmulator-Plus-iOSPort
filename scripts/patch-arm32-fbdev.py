@@ -18,6 +18,8 @@ def patch(relative, old, new):
         return
     text = path.read_text()
     if old in text:
+        if "info->fix.smem_len = info->fix.line_length" in text and "fill_var" in old:
+            return
         if "static struct fb_ops virtio_gpufb_ops = {" in old and "virtio_gpu_fb_write" in text:
             return
         if "info->screen_base = obj->vmap" in new and "info->screen_base = obj->vmap" in text:
@@ -42,11 +44,16 @@ patch(
     "drivers/gpu/drm/virtio/virtgpu_fb.c",
     """\tinfo->screen_size = obj->gem_base.size;
 \tdrm_fb_helper_fill_fix(info, fb->pitches[0], fb->format->depth);
+\tdrm_fb_helper_fill_var(info, &vfbdev->helper,
+\t                       sizes->fb_width, sizes->fb_height);
 """,
     """\tinfo->screen_size = obj->gem_base.size;
 \tdrm_fb_helper_fill_fix(info, fb->pitches[0], fb->format->depth);
+\tdrm_fb_helper_fill_var(info, &vfbdev->helper,
+\t                       sizes->fb_width, sizes->fb_height);
 \t/* Old Android gralloc mmaps and clears smem_len. Expose only the visible
-\t * scanout so its initial memset does not clear the whole 4 MiB object. */
+\t * scanout so its initial memset does not clear the whole 4 MiB object.
+\t * Set this after fill_var: fill_var is what writes var.yres. */
 \tinfo->fix.smem_len = info->fix.line_length * info->var.yres;
 """,
 )

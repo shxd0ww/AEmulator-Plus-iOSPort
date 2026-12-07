@@ -165,12 +165,18 @@ ROM reaching its own home screen remains unverified.
   sets PATH before evidence shells, and overlays the ROM's `gralloc.default.so`
   as the `gralloc` HAL for `virtio`/`drm` framebuffers. The overlay is generic:
   it preserves every other HAL and does not use a ROM-specific name.
-- The current CM7 failure is
-  `FramebufferNativeWindow: fb buffer 0 allocation failed w=0, h=0, err=Out of memory`,
-  followed by a page fault at `0x0`. The `fb_context` geometry is zero after
-  `fb_device_open`, even though `virtiodrmfb` reports 1280x800/32 bpp. Next
-  target: fix the geometry handoff from `mapFrameBufferLocked` to
-  `FramebufferNativeWindow`, or replace the legacy fb path for virtio.
+- The `w=0, h=0` failure was `fix.smem_len == 0`: `virtio_gpu_fb.c` set
+  `smem_len` before `drm_fb_helper_fill_var()` populated `var.yres`, so generic
+  `fb_mmap()` rejected gralloc's mmap with `EINVAL`. The kernel patch now sets
+  `smem_len` after `fill_var`; `gralloc.default` logs the real geometry, fb0
+  mmap succeeds, and SurfaceFlinger completes EGL init. Keep this ordering in
+  `scripts/patch-arm32-fbdev.py`.
+- Legacy `ActivityManagerService` requires the OOM class properties normally
+  written by the ROM's `init.rc` (`ro.*_ADJ`, `ro.*_MEM`). The generic
+  `ios/AEmulatorApp/Resources/boot/init.rc` now seeds them; without them CM7
+  throws `NumberFormatException: unable to parse '' as integer`.
+- Remaining CM7 gap is not graphics: first-boot dexopt/package scan is slow,
+  and mediaserver SIGSEGVs. SurfaceFlinger stays alive and posts.
 - Proof command:
   `python3 scripts/rom_boot_proof.py --prepared <prepared.json> --rom <cm7.zip> --work /tmp/aemu-cm7/proof --timeout 60 --expected boots-to-launcher`.
   A green result needs `guest_framebuffer_verdict != guest-framebuffer-blank`
