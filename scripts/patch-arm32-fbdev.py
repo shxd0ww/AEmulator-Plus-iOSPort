@@ -101,7 +101,7 @@ patch(
         virtio_gpu_dirty_update(&vfbdev->vgfb, false, 0, 0,
                                 info->var.xres, info->var.yres);
     }
-    pr_info_ratelimited("aemu-fb: write bytes=%zu ret=%zd dur_us=%llu\n",
+    pr_info_ratelimited("aemu-fb: write bytes=%zu ret=%zd dur_us=%llu\\n",
                         count, ret, div_u64(ktime_get_ns() - started, 1000));
     return ret;
 }
@@ -117,7 +117,7 @@ static int virtio_gpu_fb_pan_display(struct fb_var_screeninfo *var,
                                 info->var.xres, info->var.yres);
         schedule_delayed_work(&vfbdev->work, VIRTIO_GPU_FBCON_POLL_PERIOD);
     }
-    pr_info_ratelimited("aemu-fb: pan ret=%d dur_us=%llu\n",
+    pr_info_ratelimited("aemu-fb: pan ret=%d dur_us=%llu\\n",
                         ret, div_u64(ktime_get_ns() - started, 1000));
     return ret;
 }
