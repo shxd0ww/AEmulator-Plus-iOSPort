@@ -12,7 +12,7 @@ Fixtures never count as OEM ROM results.
 | 4. Generic virtual vendor | UNVERIFIED | HALs are manifest-only; no Cuttlefish/GSI vendor image is attached. |
 | 5. Supervisor executes playbook | PARTIAL | `BootSupervisorRunner` retries and persists a winner in tests; the iOS runner is not wired to it. |
 | 6. OEM framework tolerance | UNVERIFIED | Synthetic OEM-trap fixture only. |
-| 7. Unsigned iOS IPA | IN PROGRESS | `ios-build.yml` builds `AEmulator-unsigned.ipa` and validates `Payload/AEmulator.app/AEmulator` plus `Info.plist`; sideload with AltStore, SideStore or Sideloadly. |
+| 7. Unsigned iOS IPA | PASS | `ios-build.yml` run `47731604019` succeeded; artifact `AEmulator-unsigned-ipa` contains `Payload/AEmulator.app/AEmulator` and `Info.plist`; sideload with AltStore, SideStore or Sideloadly. |
 | 8. Legacy/non-Treble | IN PROGRESS | CM7 ace imports and reaches servicemanager/zygote/SurfaceFlinger. SurfaceFlinger opens `gralloc.default.so` against `virtiodrmfb` but `FramebufferNativeWindow` reports `fb buffer 0 allocation failed w=0, h=0, err=Out of memory` and then faults at `0x0`; the guest framebuffer stays blank. Novara still faults in zygote. |
 | 9. Real OEM ROMs | UNVERIFIED | `rom-matrix.yml` is wired; hashes for the full 401-entry manifest and the R2/B2 store still need to be filled. |
 
