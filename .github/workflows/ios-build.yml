@@ -126,95 +126,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  fast-profile-and-snapshot:
-    name: Fast profile and snapshot resume (Linux)
-    needs: arm32-virt-kernel
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download ARM32 boot bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: arm32-virt-boot
-          path: ios/QemuProbe/Resources
-      - name: Set up Swift
-        uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.0"
-      - name: Install QEMU and fixture tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-arm qemu-utils gcc-arm-linux-gnueabihf             libc6-dev-armhf-cross cpio gzip curl python3
-      - name: Fetch optional CM7 fixture
-        env:
-          CM7_ROM_URL: ${{ vars.CM7_ROM_URL }}
-        run: |
-          if [ -n "${CM7_ROM_URL:-}" ]; then
-            curl -L --fail --retry 3 "$CM7_ROM_URL" -o "$RUNNER_TEMP/cm7.zip"
-            echo "AEMU_ROM_ZIP=$RUNNER_TEMP/cm7.zip" >> "$GITHUB_ENV"
-          else
-            echo "No CM7_ROM_URL variable; the benchmark uses the synthetic CWM fixture."
-          fi
-      - name: Run fast-profile boot and snapshot resume
-        run: ./scripts/fastboot-ci.sh
-      - name: Upload benchmark evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: fast-profile-snapshot
-          path: |
-            ${{ runner.temp }}/aemu-fastboot/summary.json
-            ${{ runner.temp }}/aemu-fastboot/first/report.json
-            ${{ runner.temp }}/aemu-fastboot/resume/report.json
-            ${{ runner.temp }}/aemu-fastboot/qcow2-info.txt
-          if-no-files-found: error
-          retention-days: 30
-
-  armv7-rom-boot-gate:
-    name: ARMv7 ROM service-liveness gate (Linux)
-    needs: arm32-virt-kernel
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download ARM32 boot bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: arm32-virt-boot
-          path: ios/QemuProbe/Resources
-      - name: Install QEMU, Swift and kernel headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-arm qemu-utils gcc-arm-linux-gnueabihf \
-            libc6-dev-armhf-cross cpio gzip curl zlib1g-dev e2fsprogs
-      - name: Set up Swift
-        uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.0"
-      - name: Fetch the Novara/CM7 regression ROM
-        env:
-          NOVARA_ROM_URL: ${{ vars.NOVARA_ROM_URL }}
-          CM7_ROM_URL: ${{ vars.CM7_ROM_URL }}
-        run: |
-          set -euo pipefail
-          URL="${NOVARA_ROM_URL:-${CM7_ROM_URL:-}}"
-          if [ -n "$URL" ]; then
-            curl -L --fail --retry 3 "$URL" -o "$RUNNER_TEMP/armv7-rom.zip"
-            echo "AEMU_ROM_ZIP=$RUNNER_TEMP/armv7-rom.zip" >> "$GITHUB_ENV"
-          else
-            echo "No NOVARA_ROM_URL/CM7_ROM_URL variable; the gate will skip the real-ROM boot."
-          fi
-      - name: Assert servicemanager survives init
-        run: ./scripts/armv7-rom-boot-gate.sh
-      - name: Upload serial evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: armv7-rom-serial
-          path: ${{ runner.temp }}/aemu-armv7-rom-gate/serial.log
-          if-no-files-found: warn
-          retention-days: 30
-
   build-unsigned-ipa:
     name: Build unsigned IPA (macOS)
     needs: arm32-virt-kernel
@@ -312,7 +223,7 @@ jobs:
   build-signed-ipa:
     name: Build signed IPA (manual, needs secrets)
     needs: arm32-virt-kernel
-    if: github.event_name == 'workflow_dispatch' && (vars.SIGN_IOS == 'true' || inputs.sign)
+    if: github.event_name == 'workflow_dispatch' && inputs.sign
     runs-on: ${{ vars.MACOS_RUNNER_LABEL || 'macos-latest' }}
     timeout-minutes: 45
     steps:

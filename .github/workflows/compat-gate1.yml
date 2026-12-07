@@ -42,8 +42,10 @@ jobs:
         run: |
           set -euo pipefail
           OUT="${{ runner.temp }}/gate1/out"
-          test -f "$OUT/serial.log" && tail -120 "$OUT/serial.log" || true
-          test -f "$OUT/SHA256SUMS" && cat "$OUT/SHA256SUMS" || true
+          test -f "$OUT/serial.log"
+          tail -120 "$OUT/serial.log"
+          test -f "$OUT/SHA256SUMS"
+          cat "$OUT/SHA256SUMS"
 
       - name: Upload kernel and boot evidence
         if: always()
@@ -51,7 +53,7 @@ jobs:
         with:
           name: compat-gate1-kernel
           path: ${{ runner.temp }}/gate1/out
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
   gate2-image-mount:
@@ -86,7 +88,7 @@ jobs:
         with:
           name: compat-gate2-images
           path: ${{ runner.temp }}/gate2/out
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
   gate3-first-stage:
@@ -121,5 +123,5 @@ jobs:
         with:
           name: compat-gate3-first-stage
           path: ${{ runner.temp }}/gate3/out
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30

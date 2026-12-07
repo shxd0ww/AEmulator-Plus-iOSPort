@@ -93,6 +93,8 @@ public struct RomSettings: Codable, Equatable, Sendable {
     public var kernelFamilyOverride: String?
     /// Walk the compatibility ladder once per failed native-service boot.
     public var autoFallback: Bool?
+    /// Last graphics bring-up step. Kept optional for older saved settings.
+    public var graphicsBringupStage: GraphicsBringupStage?
 
     public var keyboard: Bool
     public var mouse: Bool
@@ -123,6 +125,7 @@ public struct RomSettings: Codable, Equatable, Sendable {
         cpuModelOverride = nil
         kernelFamilyOverride = nil
         autoFallback = true
+        graphicsBringupStage = nil
         keyboard = false
         mouse = false
         trackball = false
@@ -167,6 +170,88 @@ public struct RomSettings: Codable, Equatable, Sendable {
             case .alternateKernel: return "cortex-a7"
             }
         }()
+    }
+
+    public var activeGraphicsStage: GraphicsBringupStage {
+        graphicsBringupStage ?? .baseline
+    }
+
+    /// Properties consumed by Android's surface flinger, gralloc and Dalvik.
+    /// They are appended to the generated default.prop; the ROM's own values
+    /// never override a selected ladder step.
+    public var graphicsDefaultProperties: [String] {
+        var values: [String] = []
+        switch activeGraphicsStage {
+        case .baseline:
+            break
+        case .softwareGralloc, .hwcDisabled, .fbRGB565, .fbRGBA8888, .fbBGRA,
+             .lowerResolution, .moreGuestRAM, .dalvikJITOff, .armv6GraphicsCompat, .alternateKernelCPU:
+            values += [
+                "ro.hardware.gralloc=default",
+                "debug.sf.hw=0",
+                "debug.egl.hw=0",
+                "ro.kernel.qemu.gles=0",
+            ]
+        }
+        switch activeGraphicsStage {
+        case .hwcDisabled, .fbRGB565, .fbRGBA8888, .fbBGRA, .lowerResolution,
+             .moreGuestRAM, .dalvikJITOff, .armv6GraphicsCompat, .alternateKernelCPU:
+            values += [
+                "debug.sf.disable_hwc=1",
+                "persist.sys.disable_hwc=1",
+                "debug.sf.no_hw_vsync=1",
+            ]
+        default:
+            break
+        }
+        switch activeGraphicsStage {
+        case .fbRGB565:
+            values += ["debug.sf.fb.format=RGB_565"]
+        case .fbRGBA8888:
+            values += ["debug.sf.fb.format=RGBA_8888"]
+        case .fbBGRA:
+            values += ["debug.sf.fb.format=BGRA_8888"]
+        default:
+            break
+        }
+        if activeGraphicsStage == .dalvikJITOff {
+            values += [
+                "dalvik.vm.usejit=false",
+                "dalvik.vm.execution-mode=int:portable",
+                "dalvik.vm.jit.codecachesize=0",
+            ]
+        }
+        return values
+    }
+
+    public var videoBitsPerPixel: Int? {
+        switch activeGraphicsStage {
+        case .fbRGB565: return 16
+        case .fbRGBA8888, .fbBGRA: return 32
+        default: return nil
+        }
+    }
+
+    public func applying(_ stage: GraphicsBringupStage) -> RomSettings {
+        var value = self
+        value.graphicsBringupStage = stage
+        switch stage {
+        case .lowerResolution:
+            value.width = value.width > 0 ? min(value.width, 640) : 640
+            value.height = value.height > 0 ? min(value.height, 480) : 480
+            value.density = value.density > 0 ? min(value.density, 120) : 120
+        case .moreGuestRAM:
+            value.ramMB = max(2048, value.ramMB)
+        case .dalvikJITOff:
+            value.jit = false
+        case .armv6GraphicsCompat:
+            value.bootFallbackStage = .armv6Compat
+        case .alternateKernelCPU:
+            value.bootFallbackStage = .cpuCortexA7
+        default:
+            break
+        }
+        return value
     }
 
     public func applying(_ stage: BootFallbackStage) -> RomSettings {

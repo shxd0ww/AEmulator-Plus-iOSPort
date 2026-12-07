@@ -324,19 +324,27 @@ public enum SystemImageBuilder {
             var blocks: [UInt32] = []
             var block = Data(count: blockSize)
             var offset = 0
+            var previousOffset = -1
+            func closePreviousRecord() {
+                guard previousOffset >= 0, previousOffset < blockSize else { return }
+                let tail = blockSize - previousOffset
+                block[previousOffset + 4] = UInt8(tail & 0xFF)
+                block[previousOffset + 5] = UInt8((tail >> 8) & 0xFF)
+            }
             for item in items {
                 let nameBytes = Array(item.0.utf8)
                 let recordLength = (8 + nameBytes.count + 3) & ~3
+                guard recordLength <= blockSize, 8 + nameBytes.count <= blockSize else {
+                    throw SystemImageError.fileTooLarge(item.0)
+                }
                 if offset + recordLength > blockSize {
-                    if offset < blockSize {
-                        block[offset + 4] = UInt8((blockSize - offset) & 0xFF)
-                        block[offset + 5] = UInt8(((blockSize - offset) >> 8) & 0xFF)
-                    }
+                    closePreviousRecord()
                     let blockNumber = try allocateBlock()
                     try write(block, at: Int(blockNumber) * blockSize)
                     blocks.append(blockNumber)
                     block = Data(count: blockSize)
                     offset = 0
+                    previousOffset = -1
                 }
                 block.replaceSubrange(offset..<offset + 4, with: le32(item.1))
                 block[offset + 4] = UInt8(recordLength & 0xFF)
@@ -344,12 +352,10 @@ public enum SystemImageBuilder {
                 block[offset + 6] = UInt8(nameBytes.count)
                 block[offset + 7] = item.2
                 block.replaceSubrange(offset + 8..<offset + 8 + nameBytes.count, with: Data(nameBytes))
+                previousOffset = offset
                 offset += recordLength
             }
-            if offset < blockSize {
-                block[offset + 4] = UInt8((blockSize - offset) & 0xFF)
-                block[offset + 5] = UInt8(((blockSize - offset) >> 8) & 0xFF)
-            }
+            closePreviousRecord()
             let blockNumber = try allocateBlock()
             try write(block, at: Int(blockNumber) * blockSize)
             blocks.append(blockNumber)

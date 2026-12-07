@@ -36,6 +36,25 @@ final class SystemImageBuilderTests: XCTestCase {
         XCTAssertEqual(image[1024 + 24], 2)
     }
 
+
+    func testLargeDirectorySpillsAcrossBlocksWithoutCrashing() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("system-image-large-dir-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        var entries = [SystemImageEntry(path: "xbin", mode: 0o040755, size: 0, isDirectory: true, isSymlink: false)]
+        for index in 0..<400 {
+            entries.append(SystemImageEntry(
+                path: String(format: "xbin/tool-%03d", index),
+                mode: 0o100755, size: 0, isDirectory: false, isSymlink: false
+            ))
+        }
+        let imageURL = directory.appendingPathComponent("system.img")
+        try SystemImageBuilder.build(entries: entries, read: { _ in Data() }, to: imageURL)
+        XCTAssertGreaterThan(try Data(contentsOf: imageURL).count, 0)
+    }
+
     func testVendorInitIsExtractedFromBootRamdisk() throws {
         let ramdisk = CpioArchive.write([
             CpioEntry(name: "init", mode: 0o100755, data: Data("vendor-init".utf8)),

@@ -109,7 +109,7 @@ public enum GenericBootPipeline {
             let empty = Userland(entries: [], read: { _ in Data() }, directImage: nil,
                                  vendorInit: nil, ramdiskEntries: [], bootCommandLine: "", hardware: hardware)
             let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: empty, assets: assets,
-                                        hardware: hardware, tuning: tuning,
+                                        hardware: hardware, tuning: tuning, settings: settings,
                                         nonFatalCriticalServices: settings.nonFatalCriticalServices ?? true)
             let data = try makeDataImage(outputDirectory: outputDirectory)
             return PreparedGuest(format: report.format, report: report, profile: profile, kernel: kernel,
@@ -135,7 +135,7 @@ public enum GenericBootPipeline {
             systemImage = image
         }
         let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: userland, assets: assets,
-                                    hardware: hardware, tuning: tuning,
+                                    hardware: hardware, tuning: tuning, settings: settings,
                                     nonFatalCriticalServices: settings.nonFatalCriticalServices ?? true)
         let data = try makeDataImage(outputDirectory: outputDirectory)
         let cmdline = commandLine(for: profile, hardware: hardware, settings: settings)
@@ -413,7 +413,7 @@ public enum GenericBootPipeline {
     }
 
     private static func makeInitrd(outputDirectory: URL, userland: Userland, assets: BootRamdiskAssets,
-                                   hardware: String, tuning: BootTuning,
+                                   hardware: String, tuning: BootTuning, settings: RomSettings,
                                    nonFatalCriticalServices: Bool) throws -> URL {
         var extra = userland.ramdiskEntries.filter { entry in
             let name = entry.name
@@ -437,12 +437,13 @@ public enum GenericBootPipeline {
         // Keep the ROM's own default.prop out of the way; it would override
         // this property and select the vendor module again.
         var properties = assets.defaultProp
-        let managed = Set(tuning.defaultPropOverrides.map { $0.split(separator: "=").first.map(String.init) ?? "" })
+        let overrides = tuning.defaultPropOverrides + settings.graphicsDefaultProperties
+        let managed = Set(overrides.map { $0.split(separator: "=").first.map(String.init) ?? "" })
         properties = properties.split(separator: "\n").filter { line in
             let key = line.split(separator: "=").first.map(String.init) ?? ""
             return !managed.contains(key)
         }.joined(separator: "\n")
-        properties += "\n" + tuning.defaultPropOverrides.joined(separator: "\n") + "\n"
+        properties += "\n" + overrides.joined(separator: "\n") + "\n"
         extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(properties.utf8)))
         if let ueventd = userland.vendorUeventd {
             extra.append(CpioEntry(name: "sbin/ueventd", mode: 0o100750, data: ueventd))
@@ -480,8 +481,9 @@ public enum GenericBootPipeline {
         let console = profile.consoleDevice
         let early = profile.architecture == .x86 || profile.architecture == .x86_64
             ? "earlycon=uart8250,io,0x3f8" : "earlycon=pl011,0x9000000"
-        let video = settings.width > 0 && settings.height > 0
+        var video = settings.width > 0 && settings.height > 0
             ? "video=\(settings.width)x\(settings.height)" : "video=1280x800"
+        if let bpp = settings.videoBitsPerPixel { video += "-\(bpp)" }
         // The serial console is deliberately last: Linux makes the last
         // console= the /dev/console target, so init and our heartbeat keep
         // writing to the captured UART after Android takes over.
@@ -502,8 +504,9 @@ public enum GenericBootPipeline {
     }
 
     private static func x86CommandLine(hardware: String, settings: RomSettings) -> String {
-        let video = settings.width > 0 && settings.height > 0
+        var video = settings.width > 0 && settings.height > 0
             ? "video=\(settings.width)x\(settings.height)" : "video=1280x800"
+        if let bpp = settings.videoBitsPerPixel { video += "-\(bpp)" }
         var pieces = "console=tty0 earlycon=uart8250,io,0x3f8 ignore_loglevel loglevel=8 printk.devkmsg=on print-fatal-signals=1 user_debug=31 root=/dev/ram0 rw androidboot.hardware=\(hardware) androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.logcat=*:V androidboot.init_log_level=debug \(video) console=ttyS0"
         if settings.debugBoot == true { pieces += " aemu.debug=1" }
         if settings.aslrDisabled { pieces += " aemu.noaslr=1" }

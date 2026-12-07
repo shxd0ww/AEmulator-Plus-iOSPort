@@ -26,7 +26,7 @@ public enum RomInspector {
         do { data = try Data(contentsOf: url, options: .mappedIfSafe) }
         catch { throw RomInspectorError.unreadable(error.localizedDescription) }
 
-        let magic = Array(data.prefix(512))
+        let magic = Array(data.prefix(2048))
         let detected = format ?? FirmwareFormat.detect(fileName: url.lastPathComponent, magic: magic)
         let name = url.lastPathComponent
         var report = RomReport(sourceName: name, format: detected)

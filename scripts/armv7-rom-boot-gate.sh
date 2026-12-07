@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Boot a caller-supplied ARMv7 CWM/TWRP ROM and fail if init is stuck in the
 # native-service SIGSEGV loop. This is the regression gate for the Novara_OS
-# class of ROMs; set AEMU_ROM_ZIP (or NOVARA_ROM_URL in CI) to the ZIP.
+# class of ROMs; set AEMU_ROM_ZIP or AEMU_ROM_ID; missing input fails.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="${WORK_ROOT:-${RUNNER_TEMP:-/tmp}/aemu-armv7-rom-gate}"
 ROM="${AEMU_ROM_ZIP:-}"
+if [ -z "$ROM" ] && [ -n "${AEMU_ROM_ID:-}" ]; then
+    ROM="$WORK/real-rom.bin"
+    mkdir -p "$WORK"
+    "$ROOT/scripts/fetch-rom.sh" --id "$AEMU_ROM_ID" --dest "$ROM" >/dev/null
+fi
 if [ -z "$ROM" ] || [ ! -s "$ROM" ]; then
-    echo "AEMU_ROM_ZIP is not set; skipping the real-ROM liveness gate."
-    exit 0
+    echo "FAIL: AEMU_ROM_ZIP or AEMU_ROM_ID must name a real ROM; this gate never skips." >&2
+    exit 1
 fi
 
-WORK="${WORK_ROOT:-${RUNNER_TEMP:-/tmp}/aemu-armv7-rom-gate}"
 KERNEL="$ROOT/ios/QemuProbe/Resources/vmlinuz-arm32"
 AEMU_INIT="$ROOT/ios/QemuProbe/Resources/aemu-init"
 ASSETS="$WORK/assets"
@@ -50,10 +55,16 @@ timeout "${AEMU_GATE_TIMEOUT:-240}" qemu-system-aarch64 \
     -drive "file=$DATA_IMAGE,if=none,id=data,format=raw" \
     -device virtio-blk-pci,drive=data \
     -kernel "$KERNEL" -initrd "$INITRAMFS" -append "$CMDLINE" >/dev/null 2>&1
+STATUS=$?
 set -e
+if [ "$STATUS" -ne 0 ] && [ "$STATUS" -ne 124 ]; then
+    echo "FAIL: QEMU exited with status $STATUS" >&2
+    exit 1
+fi
 
 echo "--- last serial lines ---"
-tail -80 "$SERIAL" || true
+test -s "$SERIAL"
+tail -80 "$SERIAL"
 if grep -qE 'property-area create failed:.*(Is a directory|File exists)' "$SERIAL"; then
     echo "FAIL: /dev/__properties__ has the wrong type for this Android SDK" >&2
     exit 1

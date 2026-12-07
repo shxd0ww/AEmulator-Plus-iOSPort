@@ -242,25 +242,48 @@ private struct QemuScreen: View {
                                 }
                         )
                 } else {
-                    ProgressView()
-                        .tint(.white)
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .tint(.white)
+                        Text(runner.serialTail.isEmpty ? "Waiting for the first serial/logcat line..." : runner.serialTail.split(separator: "\n").suffix(15).joined(separator: "\n"))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.white.opacity(0.7))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(15)
+                    }
                 }
 
-                if runner.frame == nil, let crash = runner.crashLoop {
+                if runner.frame == nil,
+                   runner.crashLoop != nil || runner.graphicsDiagnosis != nil || runner.displayState == .graphicsFailed {
                     VStack(spacing: 6) {
-                        Label("Android graphics not started", systemImage: "exclamationmark.triangle.fill")
+                        Label(runner.graphicsDiagnosis?.title
+                              ?? runner.bootDiagnosis?.title
+                              ?? runner.crashLoop?.summary
+                              ?? "Guest display has not produced a frame",
+                              systemImage: "exclamationmark.triangle.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.red.opacity(0.95))
-                        Text(crash.summary)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.white.opacity(0.85))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(4)
-                        Text(runner.serialTail.split(separator: "\n").suffix(5).joined(separator: "\n"))
+                        if let diagnosis = runner.graphicsDiagnosis {
+                            Text(diagnosis.detail)
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(5)
+                            Text("Stage: \(diagnosis.stage) · step: \(diagnosis.ladderStage ?? "baseline")")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.orange.opacity(0.9))
+                        } else if let crash = runner.crashLoop {
+                            Text(crash.summary)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.white.opacity(0.85))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(4)
+                        }
+                        Text(runner.serialTail.split(separator: "\n").suffix(15).joined(separator: "\n"))
                             .font(.caption2.monospaced())
                             .foregroundStyle(.white.opacity(0.65))
                             .multilineTextAlignment(.leading)
-                            .lineLimit(5)
+                            .lineLimit(15)
                     }
                     .padding(12)
                     .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))

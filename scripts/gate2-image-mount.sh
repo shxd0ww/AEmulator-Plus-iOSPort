@@ -80,7 +80,7 @@ timeout 120 qemu-system-aarch64 \
     -drive "file=$F2FS,if=virtio,format=raw,readonly=on" \
     -drive "file=$OUT/images/system.sparse.raw,if=virtio,format=raw,readonly=on" \
     -kernel "$KERNEL" -initrd "$OUT/initramfs-gate2.cpio.gz" \
-    -append "console=ttyAMA0 rdinit=/init panic=-1" || true
+    -append "console=ttyAMA0 rdinit=/init panic=-1"
 
 test -s "$OUT/serial.log" || { echo "no serial log" >&2; exit 1; }
 grep -q "AEMU_GATE2_BOOT_OK" "$OUT/serial.log" || { tail -100 "$OUT/serial.log"; exit 1; }

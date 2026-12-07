@@ -115,3 +115,42 @@ ROM reaching its own home screen remains unverified.
 - The generic ARM32 cmdline now carries `print-fatal-signals=1 user_debug=31`;
   the app parses `Fatal signal`, `fault addr`, `pc`/`lr` and init restart
   batches in `LegacyABI.swift` / `BootFailureDiagnostics.swift`.
+
+## Real-ROM matrix and no-skip CI (Dec 2026)
+
+- `ci/roms.manifest.json` is the only ROM list CI trusts: one entry per
+  `ios/AEmulatorApp/Resources/rom-catalog.json` ROM plus `legacy-novara-os-p500`
+  and `legacy-htc-desire-hd-cm7`. It stores metadata only, never binaries.
+- `.github/workflows/rom-matrix.yml` boots **every** manifest ROM on every push,
+  pull request, nightly and dispatch run. It uses `[self-hosted, aemu-roms]`
+  because the full manifest needs the local ROM store and more disk than a
+  hosted runner provides. The matrix is sharded 12 ways per category.
+- No `continue-on-error`, `|| true`, `if: vars.X != ''`, or missing-ROM skip is
+  allowed. `scripts/rom_matrix.py gate` and `scripts/ci_gate_integrity.py`
+  compare result count with the plan and fail on missing, skipped, cancelled or
+  regressed results.
+- `scripts/fetch-rom.sh` resolves `public`, `store` (R2/B2) or `local` sources,
+  verifies sha256/size, decompresses zstd/xz/gzip/lz4 and extracts 7z on the
+  fly, and deletes the working ROM after the proof. The runner needs `zstd`,
+  `xz-utils`, `lz4` and `p7zip-full`. `scripts/prepare-rom-store.sh` builds the
+  store.
+- `scripts/rom_boot_proof.py` records every stage and captures a PNG every 15 s.
+  It removes `console=tty0` from the proof cmdline so kernel printk cannot paint
+  over a real SurfaceFlinger frame; ttyAMA0 still captures the serial evidence.
+  A pass needs `sys.boot_completed=1` or a launcher activity, plus a classified
+  real UI frame. Kernel text consoles, placeholders and low-information frames
+  do not count.
+- Failures are classified (`zygote-died`, `surfaceflinger-died`,
+  `gralloc-hwc-egl-init-failure`, etc.) in `BootFailureAnalyzer` and
+  `rom_boot_proof.py`. The generic "Android graphics not started" label is
+  gone.
+- `GraphicsBringupStage` is the shared ladder: software gralloc, HWC off,
+  RGB565/RGBA8888/BGRA, lower resolution, more RAM, JIT off, ARMv6 sysctls,
+  alternate kernel/CPU. The app retries it automatically; CI records each step.
+- Update hashes with `scripts/update-rom-manifest.py`; validate with
+  `scripts/validate-rom-manifest.py --mode all`. A null hash is a red job.
+- `SystemImageBuilder` closes the previous ext2 directory record before
+  spilling to a new block. The old code wrote padding at the start of the
+  *next* record, which is out of range when the record starts at byte 4092;
+  CM7's 1000-entry `/system/xbin` hit that and crashed the import tool. A
+  400-entry regression test now covers it.

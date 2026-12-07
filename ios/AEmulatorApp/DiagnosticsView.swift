@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 
@@ -63,6 +64,15 @@ struct DiagnosticsView: View {
         }
         if let failure = runner.displayFailure {
             text += "\n\nGraphics failure\n\(failure.reason.rawValue): \(failure.explanation)\nFallback: \(failure.fallback)"
+        }
+        if let diagnosis = runner.graphicsDiagnosis {
+            text += "\n\nClassified display failure\n\(diagnosis.cause.rawValue): \(diagnosis.title)\n\(diagnosis.detail)\nStage: \(diagnosis.stage) ladder: \(diagnosis.ladderStage ?? "baseline")"
+            if let pc = diagnosis.faultPC { text += String(format: "\nFault PC: 0x%08x", pc) }
+            if let mapping = diagnosis.faultMapping { text += "\nFault mapping: \(mapping)" }
+            if let reason = diagnosis.unsupportedReason { text += "\nUnsupported: \(reason)" }
+            if !diagnosis.evidence.isEmpty {
+                text += "\nEvidence:\n" + diagnosis.evidence.joined(separator: "\n")
+            }
         }
         if !runner.vncStatus.isEmpty {
             text += "\n\nEngine status\n\(runner.vncStatus)"

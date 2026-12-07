@@ -169,6 +169,13 @@ def classify(image: Image.Image, ocr_text: str = "") -> dict[str, Any]:
     centre_y = (bounds[1] + bounds[3]) / 2 if bounds else height / 2
     lower_ocr = ocr_text.lower()
     ocr_placeholder = any(phrase in lower_ocr for phrase in PLACEHOLDER_PHRASES)
+    kernel_markers = (
+        "unhandled page fault", "kernel panic", "pc is at", "lr is at",
+        "aemu: alive", "init: starting service", "binder:", "zygote",
+        "surfaceflinger", "servicemanager", "freeing unused kernel memory",
+        "run /init as init process", "random: crng init done",
+    )
+    ocr_kernel = any(marker in lower_ocr for marker in kernel_markers)
 
     if non_dark == 0:
         verdict, reason = "blank", "frame is uniformly dark"
@@ -176,6 +183,10 @@ def classify(image: Image.Image, ocr_text: str = "") -> dict[str, Any]:
         verdict, reason = "uniform", "frame is a single flat colour"
     elif ocr_placeholder:
         verdict, reason = "placeholder", f"OCR matched QEMU placeholder text: {ocr_text[:160]!r}"
+    elif ocr_kernel and (len(colours) <= 16 or text_rows > height // 2):
+        verdict, reason = "kernelConsole", f"OCR matched kernel/init text: {ocr_text[:160]!r}"
+    elif non_dark < count * 0.35 and len(colours) <= 8 and text_rows > height // 2:
+        verdict, reason = "kernelConsole", "sparse full-height low-colour text matches the kernel console"
     elif (
         len(colours) <= 4
         and non_dark > 20
@@ -186,6 +197,8 @@ def classify(image: Image.Image, ocr_text: str = "") -> dict[str, Any]:
         and abs(centre_y - height / 2) <= height / 10
     ):
         verdict, reason = "placeholder", "single centred low-colour text line matches QEMU no-scanout placeholder"
+    elif len(colours) < 3 or variance < 0.001:
+        verdict, reason = "low-information", "frame has too few colours or too little variance for an Android UI"
     else:
         verdict, reason = "valid", "frame contains guest-drawn pixels"
 

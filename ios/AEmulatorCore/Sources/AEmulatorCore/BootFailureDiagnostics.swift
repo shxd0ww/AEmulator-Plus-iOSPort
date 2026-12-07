@@ -169,6 +169,199 @@ public enum BootFailureClassifier {
     }
 }
 
+public enum BootFailureCause: String, Codable, Equatable, Sendable {
+    case kernelNeverStarted = "kernel-never-started"
+    case kernelPanic = "kernel-panic"
+    case initCrashLoop = "init-crash-loop"
+    case nativeServicesSegfault = "native-services-segfault"
+    case zygoteDied = "zygote-died"
+    case surfaceFlingerDied = "surfaceflinger-died"
+    case graphicsInitFailure = "gralloc-hwc-egl-init-failure"
+    case framebufferIoctlFailure = "fb-ioctl-failure"
+    case outOfMemory = "out-of-memory"
+    case guestReboot = "guest-requested-reboot"
+    case kernelConsoleOnly = "kernel-console-only"
+    case bootTimeout = "boot-timeout"
+    case unsupported = "unsupported"
+}
+
+public struct BootFailureDiagnosis: Codable, Equatable, Sendable {
+    public var cause: BootFailureCause
+    public var title: String
+    public var detail: String
+    public var stage: String
+    public var evidence: [String]
+    public var faultPC: UInt32?
+    public var faultMapping: String?
+    public var unsupportedReason: String?
+    public var ladderStage: String?
+
+    public init(cause: BootFailureCause, title: String, detail: String, stage: String,
+                evidence: [String] = [], faultPC: UInt32? = nil,
+                faultMapping: String? = nil, unsupportedReason: String? = nil,
+                ladderStage: String? = nil) {
+        self.cause = cause
+        self.title = title
+        self.detail = detail
+        self.stage = stage
+        self.evidence = evidence
+        self.faultPC = faultPC
+        self.faultMapping = faultMapping
+        self.unsupportedReason = unsupportedReason
+        self.ladderStage = ladderStage
+    }
+}
+
+/// Classifies a stalled or dead boot from serial/logcat/QEMU evidence. Every
+/// branch names a concrete cause; there is no generic "graphics not started".
+public enum BootFailureAnalyzer {
+    private static func firstHex(in text: String) -> UInt32? {
+        guard let match = text.range(of: #"0x[0-9a-fA-F]+|[0-9a-fA-F]{8}"#, options: .regularExpression) else { return nil }
+        let token = String(text[match]).replacingOccurrences(of: "0x", with: "")
+        return UInt32(token, radix: 16)
+    }
+
+    private static func firstPC(in text: String) -> UInt32? {
+        guard let match = text.range(of: #"(?i)PC is at (0x[0-9a-f]+|[0-9a-f]{8})"#, options: .regularExpression) else { return nil }
+        return firstHex(in: String(text[match]))
+    }
+
+    private static func mappingPath(in text: String) -> String? {
+        guard let match = text.range(of: #"/system/(bin|lib)/[^\s()]+|/[^\s()]+\.so"#, options: .regularExpression) else { return nil }
+        return String(text[match])
+    }
+
+    public static func analyze(serial: String, stderr: String = "", stage: String,
+                               elapsed: TimeInterval, frameVerdict: DisplayFrameVerdict? = nil,
+                               ladderStage: String? = nil,
+                               previousAttempts: [GraphicsBringupAttempt] = []) -> BootFailureDiagnosis {
+        let lines = serial.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lower = serial.lowercased()
+        let evidence = Array(lines.suffix(15))
+
+        if serial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return BootFailureDiagnosis(
+                cause: .kernelNeverStarted,
+                title: "Kernel never started",
+                detail: "QEMU produced no serial byte in \(Int(elapsed))s. Check the bundled kernel, architecture and machine profile.",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("kernel panic") || lower.contains("panic - not syncing") {
+            return BootFailureDiagnosis(
+                cause: .kernelPanic,
+                title: "Kernel panic",
+                detail: "The replacement kernel panicked before Android init: \(evidence.last ?? "no panic line")",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("zygote") && (lower.contains("unhandled page fault") || lower.contains("fatal signal") || lower.contains("sigsegv")) {
+            return BootFailureDiagnosis(
+                cause: .zygoteDied,
+                title: "Zygote died",
+                detail: "Zygote/app_process faulted before the launcher: \(evidence.last ?? "no fault line"). Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
+                stage: stage, evidence: evidence,
+                faultPC: firstPC(in: serial), faultMapping: mappingPath(in: serial),
+                ladderStage: ladderStage
+            )
+        }
+        if lower.contains("surfaceflinger") && (lower.contains("unhandled page fault") || lower.contains("fatal signal") || lower.contains("sigsegv")) {
+            return BootFailureDiagnosis(
+                cause: .surfaceFlingerDied,
+                title: "SurfaceFlinger died",
+                detail: "SurfaceFlinger faulted before drawing a frame: \(evidence.last ?? "no fault line"). Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
+                stage: stage, evidence: evidence,
+                faultPC: firstPC(in: serial), faultMapping: mappingPath(in: serial),
+                ladderStage: ladderStage
+            )
+        }
+        if let loop = BootCrashLoopClassifier.classify(serial: serial), loop.crashes.isEmpty {
+            return BootFailureDiagnosis(
+                cause: .initCrashLoop,
+                title: "Init service crash loop",
+                detail: "\(loop.summary). The kernel reached userspace but init kept restarting services. Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if let loop = BootCrashLoopClassifier.classify(serial: serial), !loop.crashes.isEmpty {
+            let first = loop.firstFault
+            let mapping = first?.faultMapping ?? "unknown mapping"
+            let pc = first.map { String(format: "0x%08x", $0.faultPC ?? 0) } ?? "unknown"
+            return BootFailureDiagnosis(
+                cause: .nativeServicesSegfault,
+                title: "Native service SIGSEGV",
+                detail: "\(loop.summary). Fault PC \(pc), mapping \(mapping). Last init lines: \(evidence.suffix(4).joined(separator: " | "))",
+                stage: stage, evidence: evidence,
+                faultPC: first?.faultPC, faultMapping: first?.faultMapping,
+                ladderStage: ladderStage
+            )
+        }
+        if lower.contains("zygote") && (lower.contains("fatal signal") || lower.contains("exited") || lower.contains("died") || lower.contains("waitpid returned pid")) {
+            return BootFailureDiagnosis(
+                cause: .zygoteDied,
+                title: "Zygote died",
+                detail: "Zygote/app_process exited before the launcher. Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("surfaceflinger") && (lower.contains("fatal signal") || lower.contains("exited") || lower.contains("died") || lower.contains("waitpid returned pid")) {
+            return BootFailureDiagnosis(
+                cause: .surfaceFlingerDied,
+                title: "SurfaceFlinger died",
+                detail: "SurfaceFlinger exited before drawing a frame. Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("gralloc") || lower.contains("hwc") || lower.contains("egl") || lower.contains("pmem") || lower.contains("ion_alloc") {
+            return BootFailureDiagnosis(
+                cause: .graphicsInitFailure,
+                title: "Graphics init failed (gralloc/HWC/EGL)",
+                detail: "Android's graphics stack reported an initialisation failure: \(evidence.last ?? "no line")",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("fbio") || lower.contains("fb0") && (lower.contains("ioctl") || lower.contains("invalid argument") || lower.contains("cannot")) {
+            return BootFailureDiagnosis(
+                cause: .framebufferIoctlFailure,
+                title: "Framebuffer ioctl failed",
+                detail: "The kernel framebuffer rejected Android's ioctl: \(evidence.last ?? "no line")",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("out of memory") || lower.contains("lowmemorykiller") || lower.contains("oom-kill") || lower.contains("killed process") {
+            return BootFailureDiagnosis(
+                cause: .outOfMemory,
+                title: "Guest ran out of memory",
+                detail: "The guest OOM killer acted before the launcher: \(evidence.last ?? "no line")",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if lower.contains("restarting system") || lower.contains("reboot: restarting") || lower.contains("sys.powerctl") {
+            return BootFailureDiagnosis(
+                cause: .guestReboot,
+                title: "Guest requested reboot",
+                detail: "The guest requested a reboot before the launcher: \(evidence.last ?? "no line")",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        if frameVerdict == .kernelConsole {
+            return BootFailureDiagnosis(
+                cause: .kernelConsoleOnly,
+                title: "Kernel console only",
+                detail: "The framebuffer contains only kernel text; SurfaceFlinger never drew an Android frame. Last stage \(stage).",
+                stage: stage, evidence: evidence, ladderStage: ladderStage
+            )
+        }
+        let attempted = previousAttempts.map(\.stage.rawValue).joined(separator: ", ")
+        return BootFailureDiagnosis(
+            cause: .bootTimeout,
+            title: "Boot timeout in \(stage)",
+            detail: "No launcher frame after \(Int(elapsed))s. Phase stalled at \(stage). Ladder tried: \(attempted.isEmpty ? (ladderStage ?? "baseline") : attempted). Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
+            stage: stage, evidence: evidence, ladderStage: ladderStage
+        )
+    }
+}
+
 /// Both `console=tty0` and `console=ttyAMA0` mirror the same init output.
 /// Collapse consecutive identical lines; the primary console keeps the line.
 public enum BootLogDeduplicator {

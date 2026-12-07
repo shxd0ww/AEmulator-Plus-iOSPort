@@ -22,8 +22,17 @@ if [ ! -d "$UNICORN/.git" ]; then
 fi
 
 # Xcode's SDK already provides __int128_t; Unicorn's fallback typedef clashes on iOS.
-patch -d "$UNICORN" -p1 -N < "$ROOT/native/ios_linux_abi/patches/unicorn-ios-int128.patch" >/dev/null 2>&1 || true
-patch -d "$UNICORN" -p1 -N < "$ROOT/native/ios_linux_abi/patches/unicorn-ios-cmake.patch" >/dev/null 2>&1 || true
+for patch_file in unicorn-ios-int128.patch unicorn-ios-cmake.patch; do
+    patch_path="$ROOT/native/ios_linux_abi/patches/$patch_file"
+    if patch -d "$UNICORN" -p1 -N --dry-run < "$patch_path" >/dev/null 2>&1; then
+        patch -d "$UNICORN" -p1 -N < "$patch_path" >/dev/null
+    elif patch -d "$UNICORN" -p1 -N --reverse --dry-run < "$patch_path" >/dev/null 2>&1; then
+        echo "$patch_file is already applied"
+    else
+        echo "failed to apply $patch_file" >&2
+        exit 1
+    fi
+done
 
 COMMON=(
     -DUNICORN_ARCH=arm

@@ -180,6 +180,13 @@ final class FirmwareFormatTests: XCTestCase {
         XCTAssertEqual(FirmwareFormat.detect(fileName: "payload", magic: gzip), .googleFactoryTgz)
     }
 
+    func testExtensionlessExt4ImageIsSystemImage() {
+        var b = [UInt8](repeating: 0, count: 2048)
+        b[1080] = 0x53
+        b[1081] = 0xEF
+        XCTAssertEqual(FirmwareFormat.detect(fileName: "cached.rom", magic: b), .systemImage)
+    }
+
     func testTarMagic() {
         var b = [UInt8](repeating: 0, count: 300)
         let ustar = Array("ustar".utf8)

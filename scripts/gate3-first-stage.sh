@@ -57,7 +57,7 @@ timeout 120 qemu-system-aarch64 \
     -serial "file:$OUT/serial.log" \
     -drive "file=$SYSTEM_IMG,if=virtio,format=raw,readonly=on" \
     -kernel "$KERNEL" -initrd "$OUT/initramfs-gate3.cpio.gz" \
-    -append "console=ttyAMA0 rdinit=/init panic=-1" || true
+    -append "console=ttyAMA0 rdinit=/init panic=-1"
 
 test -s "$OUT/serial.log" || { echo "no serial log" >&2; exit 1; }
 for marker in AEMU_GATE3_FIRST_STAGE AEMU_GATE3_SYSTEM_MOUNT_OK AEMU_GATE3_OVERLAY_OK AEMU_GATE3_SECOND_STAGE; do

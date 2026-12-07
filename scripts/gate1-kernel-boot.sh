@@ -27,9 +27,9 @@ fi
 
 echo "== configuring $FAMILY =="
 make -C "$SRC" ARCH=arm64 CROSS_COMPILE="$CROSS" defconfig
-"$SRC/scripts/kconfig/merge_config.sh" -m -O "$SRC" "$SRC/.config" "$ROOT/compat/kernel-configs/$FAMILY.config" || true
+"$SRC/scripts/kconfig/merge_config.sh" -m -O "$SRC" "$SRC/.config" "$ROOT/compat/kernel-configs/$FAMILY.config"
 make -C "$SRC" ARCH=arm64 CROSS_COMPILE="$CROSS" olddefconfig
-grep -E '^CONFIG_(ANDROID_BINDER|ANDROID_BINDERFS|DMABUF_HEAPS|VIRTIO|DRM_VIRTIO_GPU|FUSE_FS|OVERLAY_FS|EROFS_FS|F2FS_FS|EXT4_FS|SECURITY_SELINUX|CGROUPS|ZRAM|PSI|9P_FS|IKCONFIG)' "$SRC/.config" > "$OUT/kernel-config-checks.txt" || true
+grep -E '^CONFIG_(ANDROID_BINDER|ANDROID_BINDERFS|DMABUF_HEAPS|VIRTIO|DRM_VIRTIO_GPU|FUSE_FS|OVERLAY_FS|EROFS_FS|F2FS_FS|EXT4_FS|SECURITY_SELINUX|CGROUPS|ZRAM|PSI|9P_FS|IKCONFIG)' "$SRC/.config" > "$OUT/kernel-config-checks.txt"
 
 echo "== building Image =="
 make -C "$SRC" ARCH=arm64 CROSS_COMPILE="$CROSS" -j"$(nproc)" Image
@@ -86,7 +86,7 @@ timeout 120 qemu-system-aarch64 \
     -serial "file:$OUT/serial.log" \
     -kernel "$OUT/Image" \
     -initrd "$OUT/initramfs.cpio.gz" \
-    -append "console=ttyAMA0 rdinit=/init panic=-1" || true
+    -append "console=ttyAMA0 rdinit=/init panic=-1"
 
 test -s "$OUT/serial.log" || { echo "no serial log" >&2; exit 1; }
 for marker in AEMU_GATE1_BOOT_OK AEMU_GATE1_SHELL_READY; do

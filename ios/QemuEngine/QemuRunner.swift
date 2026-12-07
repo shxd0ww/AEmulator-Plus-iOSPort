@@ -85,6 +85,9 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var bootAttempt = 0
     @Published private(set) var bootLogHistory = ""
     @Published private(set) var crashLoop: NativeServiceCrashLoop?
+    @Published private(set) var graphicsDiagnosis: BootFailureDiagnosis?
+    @Published private(set) var graphicsLadderStage: GraphicsBringupStage?
+    @Published private(set) var graphicsLadderAttempts: [GraphicsBringupAttempt] = []
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -126,6 +129,7 @@ final class QemuRunner: ObservableObject {
     private var serialHistory = ""
     private var bootPreamble = ""
     private var fallbackRetryScheduled = false
+    private var graphicsRetryScheduled = false
 
     private struct QemuTarget {
         let binary: String
@@ -214,6 +218,12 @@ final class QemuRunner: ObservableObject {
         lastSettings = settings
         bootAttempt += 1
         fallbackRetryScheduled = false
+        graphicsRetryScheduled = false
+        graphicsLadderStage = settings.activeGraphicsStage
+        if settings.activeGraphicsStage == .baseline {
+            graphicsLadderAttempts = []
+            graphicsDiagnosis = nil
+        }
         bootDiagnosis = nil
         powerDiagnosis = nil
         crashLoop = nil
@@ -515,8 +525,17 @@ final class QemuRunner: ObservableObject {
                 : "The guest requested \(request.rawValue). The run was stopped instead of looping."
         )
         powerDiagnosis = power
+        if graphicsDiagnosis == nil {
+            graphicsDiagnosis = BootFailureAnalyzer.analyze(
+                serial: serialTail, stderr: stderrTail, stage: bootStage.rawValue,
+                elapsed: Date().timeIntervalSince(displayStartedAt),
+                frameVerdict: displaySession.snapshot.lastVerdict,
+                ladderStage: lastSettings.activeGraphicsStage.rawValue,
+                previousAttempts: graphicsLadderAttempts
+            )
+        }
         bootDiagnosis = diagnosis ?? BootDiagnosis(
-            title: request == .recovery ? "Guest rebooted into recovery" : "Guest requested \(request.rawValue)",
+            title: graphicsDiagnosis?.title ?? (request == .recovery ? "Guest rebooted into recovery" : "Guest requested \(request.rawValue)"),
             detail: power.explanation,
             power: power
         )
@@ -884,6 +903,8 @@ final class QemuRunner: ObservableObject {
     private func acceptGuestFrame(_ image: UIImage, source: String) {
         frame = image
         lastValidFrameAt = Date()
+        graphicsDiagnosis = nil
+        graphicsLadderStage = lastSettings.activeGraphicsStage
         advanceBootStage(.firstFrame)
         displayState = displaySession.snapshot.phase
         let elapsed = Int(Date().timeIntervalSince(displayStartedAt))
@@ -907,6 +928,11 @@ final class QemuRunner: ObservableObject {
             displayPhase = .kernelConsole
             displayDetail = "Kernel text console is visible; waiting for Android SurfaceFlinger."
             advanceBootStage(.kernelConsole)
+        }
+        if report.isUsable {
+            graphicsDiagnosis = nil
+            graphicsLadderStage = lastSettings.activeGraphicsStage
+            displayDetail = "Real guest frame via \(source); graphics step \(lastSettings.activeGraphicsStage.rawValue) worked."
         }
         if let entry = displaySession.record(report, source: source) {
             appendDisplayDiagnostic(entry.message)
@@ -940,22 +966,21 @@ final class QemuRunner: ObservableObject {
         // watchdog, and say exactly which stage was never reached.
         if firstSerialAt == nil {
             guard elapsed >= firstSerialTimeoutSeconds else { return }
+            let diagnosis = BootFailureAnalyzer.analyze(
+                serial: "", stderr: stderrTail, stage: "FIRST_SERIAL_BYTE",
+                elapsed: elapsed, frameVerdict: displaySession.snapshot.lastVerdict,
+                ladderStage: lastSettings.activeGraphicsStage.rawValue,
+                previousAttempts: graphicsLadderAttempts
+            )
+            if scheduleGraphicsLadderRetry(diagnosis) { return }
             serialFailureReported = true
             bootStage = .failed
-            let diagnosis = DisplayFailureDiagnosis(
+            displayFailure = DisplayFailureDiagnosis(
                 reason: .guestNoScanout,
-                explanation: "ROM unsupported: the generic ARM32 virt kernel produced no serial output within \(Int(firstSerialTimeoutSeconds))s. The vendor kernel was not booted.",
-                fallback: "Check that vmlinuz-arm32 is bundled and that the guest kernel accepts QEMU virt hardware."
+                explanation: diagnosis.detail,
+                fallback: "Check that the bundled kernel and QEMU machine profile match the ROM architecture."
             )
-            let reason = "ROM_UNSUPPORTED_NO_SERIAL: \(diagnosis.explanation)"
-            if let entry = displaySession.fail(reason: reason) {
-                appendDisplayDiagnostic(entry.message)
-            }
-            displayState = .graphicsFailed
-            displayFailure = diagnosis
-            displayPhase = .failed
-            displayDetail = "Boot stage FAILED at FIRST_SERIAL_BYTE after \(Int(firstSerialTimeoutSeconds))s. \(diagnosis.explanation)"
-            persistDisplaySession()
+            recordGraphicsFailure(stage: "FIRST_SERIAL_BYTE", serial: "", elapsed: elapsed)
             qmp?.disconnect()
             qmpActive = false
             shutdown?(2)
@@ -1014,24 +1039,22 @@ final class QemuRunner: ObservableObject {
         }
         let serial = (try? String(contentsOf: serialURL ?? URL(fileURLWithPath: "/dev/null"),
                                   encoding: .utf8)) ?? ""
-        let diagnosis = DisplayFailureClassifier.classify(
-            serial: serial,
-            graphicDeviceCount: qmp?.graphicDeviceCount ?? 0,
-            hadValidFrame: displaySession.snapshot.validFrameCount > 0,
-            isX86: currentIsX86
+        let classified = BootFailureAnalyzer.analyze(
+            serial: serial, stderr: stderrTail, stage: bootStage.rawValue,
+            elapsed: elapsed, frameVerdict: displaySession.snapshot.lastVerdict,
+            ladderStage: lastSettings.activeGraphicsStage.rawValue,
+            previousAttempts: graphicsLadderAttempts
         )
-        let stage = bootStage.rawValue
-        let reason = "GRAPHICS_FAILED at \(stage): \(diagnosis.reason.rawValue): \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
-        if let entry = displaySession.fail(reason: reason) {
-            appendDisplayDiagnostic(entry.message)
-            displayState = .graphicsFailed
-            displayFailure = diagnosis
-            displayPhase = .failed
-            displayDetail = "No valid guest frame after \(Int(displayTimeoutSeconds))s; last stage \(stage). \(diagnosis.explanation) Fallback: \(diagnosis.fallback)."
-            persistDisplaySession()
-            qmp?.disconnect()
-            qmpActive = false
-        }
+        if scheduleGraphicsLadderRetry(classified) { return }
+        let diagnosis = DisplayFailureDiagnosis(
+            reason: .guestNoScanout,
+            explanation: classified.detail,
+            fallback: "Graphics ladder exhausted at \(lastSettings.activeGraphicsStage.rawValue)."
+        )
+        recordGraphicsFailure(stage: bootStage.rawValue, serial: serial, elapsed: elapsed)
+        displayFailure = diagnosis
+        qmp?.disconnect()
+        qmpActive = false
     }
 
     private func advanceBootStage(_ stage: BootStage) {
@@ -1046,6 +1069,57 @@ final class QemuRunner: ObservableObject {
               !text.isEmpty else { return }
         serialHistory += "\n===== previous boot \(max(1, bootAttempt - 1)) =====\n" + text
         bootLogHistory = serialHistory
+    }
+
+    /// Moves to the next graphics step, preserving all evidence. Returns false
+    /// when the ladder is exhausted so the caller can publish the classified
+    /// unsupported/timeout diagnosis instead of a generic message.
+    @discardableResult
+    private func scheduleGraphicsLadderRetry(_ diagnosis: BootFailureDiagnosis) -> Bool {
+        guard !graphicsRetryScheduled,
+              lastSettings.autoFallback != false,
+              let rom = lastRomURL, let format = lastFormat else { return false }
+        graphicsRetryScheduled = true
+        let current = lastSettings.activeGraphicsStage
+        guard let next = GraphicsBringupLadder().next(after: current) else { return false }
+        graphicsLadderAttempts.append(GraphicsBringupAttempt(
+            stage: current, result: "failed", cause: diagnosis.cause.rawValue,
+            detail: diagnosis.detail
+        ))
+        graphicsDiagnosis = diagnosis
+        let settings = lastSettings.applying(next)
+        let message = "\(diagnosis.title). Retrying with graphics step \(next.title)."
+        bootDiagnosis = BootDiagnosis(title: "Graphics bring-up: \(next.title)", detail: message)
+        displayDetail = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.finishStop()
+            self.lastSettings = settings
+            self.start(romURL: rom, format: format, settings: settings)
+            self.graphicsRetryScheduled = false
+        }
+        return true
+    }
+
+    private func recordGraphicsFailure(stage: String, serial: String, elapsed: TimeInterval) {
+        let diagnosis = BootFailureAnalyzer.analyze(
+            serial: serial,
+            stderr: stderrTail,
+            stage: stage,
+            elapsed: elapsed,
+            frameVerdict: displaySession.snapshot.lastVerdict,
+            ladderStage: lastSettings.activeGraphicsStage.rawValue,
+            previousAttempts: graphicsLadderAttempts
+        )
+        graphicsDiagnosis = diagnosis
+        bootDiagnosis = BootDiagnosis(title: diagnosis.title, detail: diagnosis.detail)
+        displayDetail = "\(diagnosis.title): \(diagnosis.detail)"
+        if let entry = displaySession.fail(reason: "\(diagnosis.cause.rawValue): \(diagnosis.detail)") {
+            appendDisplayDiagnostic(entry.message)
+        }
+        displayState = .graphicsFailed
+        displayPhase = .failed
+        persistDisplaySession()
     }
 
     private func scheduleFallbackRetry(_ loop: NativeServiceCrashLoop) {
@@ -1127,15 +1201,29 @@ final class QemuRunner: ObservableObject {
         if let loop = BootCrashLoopClassifier.classify(serial: serial) {
             if loop != crashLoop {
                 crashLoop = loop
+                graphicsDiagnosis = BootFailureAnalyzer.analyze(
+                    serial: serial, stderr: stderrTail, stage: bootStage.rawValue,
+                    elapsed: Date().timeIntervalSince(displayStartedAt),
+                    frameVerdict: displaySession.snapshot.lastVerdict,
+                    ladderStage: lastSettings.activeGraphicsStage.rawValue,
+                    previousAttempts: graphicsLadderAttempts
+                )
                 bootDiagnosis = BootDiagnosis(
-                    title: loop.crashes.isEmpty ? "Native services are restarting" : "Native services are crashing (SIGSEGV)",
+                    title: graphicsDiagnosis?.title ?? "Native services are restarting",
                     detail: "\(loop.summary). The property area and legacy ABI are the first checks; the compatibility ladder will retry automatically."
                 )
                 advanceBootStage(.initStarted)
                 displayPhase = .failed
                 displayDetail = bootDiagnosis?.detail ?? loop.summary
             }
-            if running { scheduleFallbackRetry(loop) }
+            if running {
+                if let diagnosis = graphicsDiagnosis,
+                   [.nativeServicesSegfault, .graphicsInitFailure, .surfaceFlingerDied, .zygoteDied].contains(diagnosis.cause),
+                   scheduleGraphicsLadderRetry(diagnosis) {
+                    return
+                }
+                scheduleFallbackRetry(loop)
+            }
         }
 
         if let diagnosis = BootFailureClassifier.classify(serial: serial) {

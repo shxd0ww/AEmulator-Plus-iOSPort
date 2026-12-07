@@ -57,7 +57,7 @@ negative() {
         --qmp-port "${QMP_PORT:-4730}" --times 3 --expect valid -- \
         "$QEMU_X86" -machine pc -accel tcg -m 128 -nodefaults -display none \
         -vnc 127.0.0.1:21 -device VGA,id=video0 -monitor none -no-reboot -S \
-        && { echo "negative gate unexpectedly passed a placeholder" >&2; exit 1; } || true
+        && { echo "negative gate unexpectedly passed a placeholder" >&2; exit 1; }
     python3 - "$WORK_ROOT/negative/run-01/report.json" <<'PY'
 import json, sys
 report = json.load(open(sys.argv[1]))

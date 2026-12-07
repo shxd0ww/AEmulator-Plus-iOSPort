@@ -1,0 +1,173 @@
+name: Real ROM matrix
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: rom-matrix-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MODE: all
+  AEMU_ROM_CACHE: ${{ github.workspace }}/.rom-cache
+
+jobs:
+  manifest:
+    name: Manifest and ROM-store policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate manifest (all hashes required)
+        run: python3 scripts/validate-rom-manifest.py --mode all
+
+  plan:
+    name: Plan matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      expected: ${{ steps.plan.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build shard plan
+        id: plan
+        run: |
+          python3 scripts/rom_matrix.py plan --mode "$MODE" --shards 12 > plan.json
+          jq -c '.include |= map(. + {runs_on: "aemu-roms"}) | {include: .include}' plan.json > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "expected=$(jq -r .expected_count plan.json)" >> "$GITHUB_OUTPUT"
+          cat plan.json
+
+  boot:
+    name: Boot ${{ matrix.category }} shard ${{ matrix.shard }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space on hosted runners
+        if: matrix.runs_on == 'ubuntu-latest'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
+          df -h
+      - name: Install QEMU, zstd, Pillow and AWS CLI
+        if: matrix.runs_on == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm qemu-system-x86 qemu-utils zstd xz-utils lz4 p7zip-full python3-pil tesseract-ocr unzip awscli
+      - name: Verify self-hosted toolchain
+        if: matrix.runs_on == 'aemu-roms'
+        run: |
+          for tool in qemu-system-aarch64 qemu-system-x86_64 qemu-img zstd python3 aws swift; do command -v "$tool"; done
+          python3 -c 'import PIL; print(PIL.__version__)'
+      - name: Cache ROM artifacts
+        if: matrix.runs_on == 'ubuntu-latest'
+        uses: actions/cache@v4
+        with:
+          path: .rom-cache
+          key: aemu-roms-${{ hashFiles('ci/roms.manifest.json') }}
+      - name: Build generic boot tool
+        run: swift build --package-path ios/AEmulatorCore --product GenericBootTool
+      - name: Boot every ROM in this shard
+        env:
+          ROM_STORE_ENDPOINT: ${{ secrets.ROM_STORE_ENDPOINT }}
+          ROM_STORE_BUCKET: ${{ secrets.ROM_STORE_BUCKET }}
+          ROM_STORE_KEY_ID: ${{ secrets.ROM_STORE_KEY_ID }}
+          ROM_STORE_SECRET: ${{ secrets.ROM_STORE_SECRET }}
+        run: |
+          python3 scripts/rom_matrix.py run \
+            --mode "$MODE" --category "${{ matrix.category }}" \
+            --shard-index "${{ matrix.shard }}" --shard-count "${{ matrix.shard_count }}" \
+            --results "$GITHUB_WORKSPACE/results" --work-root "$RUNNER_TEMP/rom-work" \
+            --kernel "$GITHUB_WORKSPACE/ios/QemuProbe/Resources/vmlinuz-arm32" \
+            --kernel-x86 "$GITHUB_WORKSPACE/ios/QemuProbe/Resources/vmlinuz"
+      - name: Upload logs and frames (never ROM data)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rom-results-${{ matrix.category }}-${{ matrix.shard }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 30
+
+  gate:
+    name: ROM boot gate
+    needs: boot
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rom-results-*
+          merge-multiple: true
+          path: results
+      - name: Fail if any ROM regressed or is missing
+        run: |
+          test "${{ needs.boot.result }}" = "success"
+          python3 scripts/rom_matrix.py gate --mode "$MODE" --results results
+
+  report:
+    name: Per-ROM report
+    needs: gate
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rom-results-*
+          merge-multiple: true
+          path: results
+      - name: Generate STATUS.md and PR comment
+        run: |
+          python3 scripts/rom_matrix.py report --mode "$MODE" --results results \
+            --output STATUS.md --pr-comment results/pr-comment.md
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: rom-report
+          path: |
+            STATUS.md
+            results/pr-comment.md
+          if-no-files-found: error
+      - name: Comment on pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file results/pr-comment.md
+
+  gate-integrity:
+    name: Gate integrity (no skips)
+    needs: [manifest, plan, boot, gate]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rom-results-*
+          merge-multiple: true
+          path: results
+      - name: Refuse skipped, cancelled or incomplete boot jobs
+        env:
+          MANIFEST_RESULT: ${{ needs.manifest.result }}
+          BOOT_RESULT: ${{ needs.boot.result }}
+          GATE_RESULT: ${{ needs.gate.result }}
+        run: |
+          python3 scripts/ci_gate_integrity.py --results results \
+            --expected "${{ needs.plan.outputs.expected }}" \
+            --manifest-result "$MANIFEST_RESULT" --boot-result "$BOOT_RESULT" \
+            --gate-result "$GATE_RESULT" --mode "$MODE"
