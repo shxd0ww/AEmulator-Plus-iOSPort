@@ -24,7 +24,7 @@ final class BootFailureAnalyzerTests: XCTestCase {
         [ 16.7] PC is at 0xa82163ff
         """
         let diagnosis = BootFailureAnalyzer.analyze(serial: serial, stage: "SURFACEFLINGER", elapsed: 90)
-        XCTAssertEqual(diagnosis.cause, .zygoteDied)
+        XCTAssertEqual(diagnosis.cause, .zygoteSegv)
         XCTAssertEqual(diagnosis.faultPC, 0xa82163ff)
         XCTAssertFalse(diagnosis.title.lowercased().contains("graphics not started"))
     }

@@ -119,7 +119,7 @@ public enum GenericBootPipeline {
         }
 
         var userland = try extractUserland(romURL: romURL, report: report, outputDirectory: outputDirectory)
-        applyBootTuning(&userland, tuning: tuning)
+        applyBootTuning(&userland, tuning: tuning, settings: settings)
         let systemImage: URL
         if let direct = userland.directImage {
             systemImage = direct
@@ -399,10 +399,13 @@ public enum GenericBootPipeline {
 
     // MARK: Initramfs and cmdline
 
-    private static func applyBootTuning(_ userland: inout Userland, tuning: BootTuning) {
+    private static func applyBootTuning(_ userland: inout Userland, tuning: BootTuning,
+                                       settings: RomSettings) {
         guard userland.directImage == nil else { return }
         let path = "etc/preloaded-classes"
-        let data = Data((tuning.preloadedClasses.joined(separator: "\n") + "\n").utf8)
+        let classes = settings.activeZygoteStage == .leanPreload
+            ? BootTuning.leanPreloadedClasses : tuning.preloadedClasses
+        let data = Data((classes.joined(separator: "\n") + "\n").utf8)
         userland.entries.removeAll { $0.path == path }
         userland.entries.append(SystemImageEntry(path: path, mode: 0o100644, size: data.count,
                                                  isDirectory: false, isSymlink: false))
@@ -437,7 +440,7 @@ public enum GenericBootPipeline {
         // Keep the ROM's own default.prop out of the way; it would override
         // this property and select the vendor module again.
         var properties = assets.defaultProp
-        let overrides = tuning.defaultPropOverrides + settings.graphicsDefaultProperties
+        let overrides = tuning.defaultPropOverrides + settings.graphicsDefaultProperties + settings.zygoteRecoveryProperties
         let managed = Set(overrides.map { $0.split(separator: "=").first.map(String.init) ?? "" })
         properties = properties.split(separator: "\n").filter { line in
             let key = line.split(separator: "=").first.map(String.init) ?? ""
@@ -500,6 +503,9 @@ public enum GenericBootPipeline {
         if settings.debugBoot == true { pieces.append("aemu.debug=1") }
         if settings.aslrDisabled { pieces.append("aemu.noaslr=1") }
         if settings.armv6CompatibilitySysctls { pieces.append("aemu.legacy_abi=1") }
+        for flag in settings.zygoteRecoveryCommandLineFlags where !pieces.contains(flag) {
+            pieces.append(flag)
+        }
         return pieces.joined(separator: " ")
     }
 
@@ -511,6 +517,9 @@ public enum GenericBootPipeline {
         if settings.debugBoot == true { pieces += " aemu.debug=1" }
         if settings.aslrDisabled { pieces += " aemu.noaslr=1" }
         if settings.armv6CompatibilitySysctls { pieces += " aemu.legacy_abi=1" }
+        for flag in settings.zygoteRecoveryCommandLineFlags where !pieces.contains(flag) {
+            pieces += " \(flag)"
+        }
         return pieces
     }
 

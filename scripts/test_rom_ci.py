@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from display_probe import classify  # noqa: E402
 from framebuffer_evidence import HEADER, HEADER_SIZE, SLOT_SIZE, read_evidence  # noqa: E402
-from rom_boot_proof import qemu_command  # noqa: E402
+from rom_boot_proof import classify_zygote, parse_zygote_evidence, qemu_command  # noqa: E402
 from rom_matrix import load_manifest, plan, selected  # noqa: E402
 
 
@@ -103,6 +103,36 @@ class FramebufferEvidenceTests(unittest.TestCase):
             result = read_evidence(evidence)
             self.assertEqual(result["valid_slots"], 0)
             self.assertIn("no AEMUFB1 slot", result["error"])
+
+
+class ZygoteEvidenceTests(unittest.TestCase):
+    def test_wait_status_and_fatal_signal_are_decoded(self) -> None:
+        serial = "\n".join([
+            "init: starting 'zygote'",
+            "Preloading classes...",
+            "Preloaded 1200 classes",
+            "init: waitpid returned pid 104, status = 0000000b",
+            "Fatal signal 11 (SIGSEGV) at 0x00000008, thread 104 (zygote)",
+            "PC is at 0x40001234",
+            "/system/lib/libc.so",
+        ])
+        evidence = parse_zygote_evidence(serial)
+        self.assertIsNotNone(evidence)
+        self.assertEqual(evidence["signal"], 11)
+        self.assertEqual(evidence["phase"], "after-preload")
+        self.assertEqual(evidence["fault_pc"], 0x40001234)
+        self.assertEqual(classify_zygote(evidence, serial)[0], "zygote-segv")
+
+    def test_exec_failure_is_exit_127(self) -> None:
+        serial = "\n".join([
+            "init: starting 'zygote'",
+            "init: cannot execve('/system/bin/app_process'): Permission denied",
+            "init: waitpid returned pid 101, status = 00007f00",
+        ])
+        evidence = parse_zygote_evidence(serial)
+        self.assertEqual(evidence["exit_code"], 127)
+        self.assertTrue(evidence["exec_failure"])
+        self.assertEqual(classify_zygote(evidence, serial)[0], "zygote-exec-failure")
 
 
 class ProofHarnessTests(unittest.TestCase):

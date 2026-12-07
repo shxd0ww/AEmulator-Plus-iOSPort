@@ -175,6 +175,14 @@ public enum BootFailureCause: String, Codable, Equatable, Sendable {
     case initCrashLoop = "init-crash-loop"
     case nativeServicesSegfault = "native-services-segfault"
     case zygoteDied = "zygote-died"
+    case zygoteSegv = "zygote-segv"
+    case zygoteAbort = "zygote-abort"
+    case zygoteExit = "zygote-exit"
+    case zygoteExecFailure = "zygote-exec-failure"
+    case zygoteDalvikHeap = "zygote-dalvik-heap"
+    case zygoteDexoptFailure = "zygote-dexopt-failure"
+    case zygoteBinderFailure = "zygote-binder-failure"
+    case zygoteOom = "zygote-oom"
     case surfaceFlingerDied = "surfaceflinger-died"
     case graphicsInitFailure = "gralloc-hwc-egl-init-failure"
     case framebufferIoctlFailure = "fb-ioctl-failure"
@@ -195,11 +203,12 @@ public struct BootFailureDiagnosis: Codable, Equatable, Sendable {
     public var faultMapping: String?
     public var unsupportedReason: String?
     public var ladderStage: String?
+    public var zygoteEvidence: ZygoteEvidence?
 
     public init(cause: BootFailureCause, title: String, detail: String, stage: String,
                 evidence: [String] = [], faultPC: UInt32? = nil,
                 faultMapping: String? = nil, unsupportedReason: String? = nil,
-                ladderStage: String? = nil) {
+                ladderStage: String? = nil, zygoteEvidence: ZygoteEvidence? = nil) {
         self.cause = cause
         self.title = title
         self.detail = detail
@@ -209,6 +218,7 @@ public struct BootFailureDiagnosis: Codable, Equatable, Sendable {
         self.faultMapping = faultMapping
         self.unsupportedReason = unsupportedReason
         self.ladderStage = ladderStage
+        self.zygoteEvidence = zygoteEvidence
     }
 }
 
@@ -229,6 +239,20 @@ public enum BootFailureAnalyzer {
     private static func mappingPath(in text: String) -> String? {
         guard let match = text.range(of: #"/system/(bin|lib)/[^\s()]+|/[^\s()]+\.so"#, options: .regularExpression) else { return nil }
         return String(text[match])
+    }
+
+    private static func zygoteTitle(_ cause: BootFailureCause) -> String {
+        switch cause {
+        case .zygoteSegv: return "Zygote SIGSEGV"
+        case .zygoteAbort: return "Zygote aborted"
+        case .zygoteExit: return "Zygote exited"
+        case .zygoteExecFailure: return "Zygote exec failed"
+        case .zygoteDalvikHeap: return "Zygote ran out of Dalvik heap"
+        case .zygoteDexoptFailure: return "Zygote dexopt failed"
+        case .zygoteBinderFailure: return "Zygote binder setup failed"
+        case .zygoteOom: return "Zygote killed by the guest OOM killer"
+        default: return "Zygote died"
+        }
     }
 
     public static func analyze(serial: String, stderr: String = "", stage: String,
@@ -255,10 +279,30 @@ public enum BootFailureAnalyzer {
                 stage: stage, evidence: evidence, ladderStage: ladderStage
             )
         }
+        if let zygote = ZygoteEvidenceParser.parse(serial: serial), zygote.failed {
+            let cause = ZygoteFailureClassifier.classify(zygote, serial: serial)
+            let environment = zygote.environment.keys.sorted().compactMap { key in
+                zygote.environment[key].map { "\(key): \($0)" }
+            }
+            let detail = "\(cause.rawValue): \(zygote.summary). "
+                + "Last logcat: \(zygote.lastLogcat.suffix(6).joined(separator: " | ")). "
+                + (environment.isEmpty ? "" : environment.joined(separator: " | "))
+            return BootFailureDiagnosis(
+                cause: cause,
+                title: zygoteTitle(cause),
+                detail: detail,
+                stage: stage,
+                evidence: Array((zygote.lastLogcat + environment).suffix(15)),
+                faultPC: zygote.faultPC ?? firstPC(in: serial),
+                faultMapping: zygote.faultMapping ?? mappingPath(in: serial),
+                ladderStage: ladderStage,
+                zygoteEvidence: zygote
+            )
+        }
         if lower.contains("zygote") && (lower.contains("unhandled page fault") || lower.contains("fatal signal") || lower.contains("sigsegv")) {
             return BootFailureDiagnosis(
-                cause: .zygoteDied,
-                title: "Zygote died",
+                cause: .zygoteSegv,
+                title: "Zygote SIGSEGV",
                 detail: "Zygote/app_process faulted before the launcher: \(evidence.last ?? "no fault line"). Last logcat: \(evidence.suffix(6).joined(separator: " | "))",
                 stage: stage, evidence: evidence,
                 faultPC: firstPC(in: serial), faultMapping: mappingPath(in: serial),

@@ -83,6 +83,18 @@ public struct BootTuning: Codable, Equatable, Sendable {
         "android.widget.TextView",
     ]
 
+    /// Used only by the zygote lean-preload recovery step.
+    public static let leanPreloadedClasses = [
+        "java.lang.Object",
+        "java.lang.String",
+        "java.lang.Class",
+        "java.lang.System",
+        "java.lang.Throwable",
+        "java.lang.Thread",
+        "android.app.Activity",
+        "android.content.Context",
+    ]
+
     public var defaultPropOverrides: [String] {
         [
             "dalvik.vm.dexopt-flags=\(dexoptFlags)",

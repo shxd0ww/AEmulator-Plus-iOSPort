@@ -119,6 +119,8 @@ def qemu_command(prepared: dict[str, Any], rom: Path, work: Path, qmp_port: int,
         cmdline = re.sub(r"\s+", " ", cmdline).strip()
         if "aemu.fb.pan=1" not in cmdline:
             cmdline = (cmdline + " aemu.fb.pan=1").strip()
+        if "aemu.evidence=1" not in cmdline:
+            cmdline = (cmdline + " aemu.evidence=1").strip()
         command += ["-append", cmdline]
     return command
 
@@ -156,6 +158,115 @@ def progress_marker(line: str) -> str | None:
     return None
 
 
+
+def parse_zygote_evidence(serial: str) -> dict[str, Any] | None:
+    """Decode init wait status and the fatal-signal block for zygote/app_process."""
+    lines = serial.splitlines()
+    status_re = re.compile(r"(?i)(?:waitpid returned pid\s*(\d+),?\s*)?status\s*=\s*([0-9a-f]{4,8})")
+    status_index = None
+    raw_status = None
+    pid = None
+    for index, line in enumerate(lines):
+        match = status_re.search(line)
+        if not match:
+            continue
+        window = "\n".join(lines[max(0, index - 8):index + 4])
+        if not re.search(r"(?i)zygote|app_process", window):
+            continue
+        status_index = index
+        pid = int(match.group(1)) if match.group(1) else None
+        raw_status = match.group(2)
+        break
+    exec_failure = any("app_process" in line.lower() and ("cannot execve" in line.lower() or "exec failed" in line.lower())
+                       for line in lines)
+    if status_index is None and not exec_failure:
+        return None
+
+    evidence: dict[str, Any] = {
+        "process_name": "zygote", "pid": pid, "raw_status": raw_status,
+        "signal": None, "exit_code": None, "core_dumped": False,
+        "exec_failure": exec_failure, "phase": "unknown",
+        "fault_signal": None, "fault_address": None, "fault_pc": None,
+        "fault_lr": None, "fault_mapping": None, "last_logcat": [], "environment": {},
+    }
+    if raw_status:
+        value = int(raw_status, 16)
+        if value & 0x7F == 0:
+            evidence["exit_code"] = (value >> 8) & 0xFF
+        else:
+            evidence["signal"] = value & 0x7F
+            evidence["core_dumped"] = bool(value & 0x80)
+        if evidence["exit_code"] == 127:
+            evidence["exec_failure"] = True
+    if status_index is not None:
+        before = "\n".join(lines[:status_index])
+        if re.search(r"(?i)Preloaded|preloaded", before):
+            evidence["phase"] = "after-preload"
+        elif re.search(r"(?i)Preloading classes", before):
+            evidence["phase"] = "during-preload"
+        else:
+            evidence["phase"] = "before-preload"
+
+    for line in lines:
+        fatal = re.search(r"(?i)Fatal signal\s+(\d+)\s*\(([^)]+)\)", line)
+        if fatal:
+            evidence["fault_signal"] = fatal.group(2)
+            break
+    def first_hex(pattern: str):
+        for line in lines:
+            match = re.search(pattern, line, re.I)
+            if match:
+                return int(match.group(1).replace("0x", ""), 16)
+        return None
+    evidence["fault_address"] = first_hex(r"(?:fault addr|fault address)\s*[:=]?\s*(0x[0-9a-f]+|[0-9a-f]{8})")
+    evidence["fault_pc"] = first_hex(r"(?:PC is at|pc\s*[:=])\s*(0x[0-9a-f]+|[0-9a-f]{8})")
+    evidence["fault_lr"] = first_hex(r"(?:LR is at|lr\s*[:=])\s*(0x[0-9a-f]+|[0-9a-f]{8})")
+    mapping = re.search(r"(/system/(?:bin|lib)/[^\s()]+|/[^\s()]+\.so)", serial)
+    evidence["fault_mapping"] = mapping.group(1) if mapping else None
+
+    start = None
+    for index, line in enumerate(lines):
+        if re.search(r"(?i)starting\s+['\"]?(zygote|app_process[0-9]*)['\"]?", line):
+            start = index
+    selected = lines[start:] if start is not None else lines[-120:]
+    evidence["last_logcat"] = [line for line in selected if re.search(
+        r"(?i)fatal signal|zygote|dalvik|androidruntime|binder|debug|backtrace|tombstone", line)][-80:]
+    for line in lines:
+        lower = line.lower()
+        if "/dev/socket" in lower:
+            evidence["environment"]["sockets"] = line
+        if "/data/dalvik-cache" in lower:
+            evidence["environment"]["dalvik-cache"] = line
+        if "memtotal" in lower or "memavailable" in lower:
+            evidence["environment"]["meminfo"] = line
+        if "dalvik.vm." in lower or "ro.build.version.sdk" in lower:
+            evidence["environment"]["property"] = line
+    return evidence
+
+
+def classify_zygote(evidence: dict[str, Any], serial: str) -> tuple[str, str]:
+    lower = serial.lower()
+    tail = " | ".join(evidence.get("last_logcat", [])[-6:])
+    if evidence.get("exec_failure") or evidence.get("exit_code") == 127:
+        return "zygote-exec-failure", f"app_process could not be executed (exit 127). {tail}"
+    if evidence.get("signal") == 9 and any(token in lower for token in (
+            "lowmemorykiller", "oom-kill", "killed process", "out of memory")):
+        return "zygote-oom", f"Zygote was killed by the guest OOM killer. {tail}"
+    if any(token in lower for token in ("linearalloc", "dalvikvm-heap")) or (
+            "ashmem" in lower and "mmap" in lower) or ("dalvik" in lower and "out of memory" in lower):
+        return "zygote-dalvik-heap", f"Zygote failed in Dalvik heap setup. {tail}"
+    if "dalvik-cache" in lower and any(token in lower for token in ("dexopt", "dex2oat", "failed", "corrupt")):
+        return "zygote-dexopt-failure", f"Zygote failed while using /data/dalvik-cache. {tail}"
+    if "/dev/socket/zygote" in lower or "binder_transaction" in lower or ("binder" in lower and "failed" in lower):
+        return "zygote-binder-failure", f"Zygote failed while setting up binder/sockets. {tail}"
+    if evidence.get("signal") == 6:
+        return "zygote-abort", f"Zygote aborted (SIGABRT). {tail}"
+    if evidence.get("signal") in (7, 11):
+        return "zygote-segv", f"Zygote faulted (signal {evidence.get('signal')}). {tail}"
+    if evidence.get("exit_code") is not None:
+        return "zygote-exit", f"Zygote exited with status {evidence.get('exit_code')}. {tail}"
+    return "zygote-died", f"Zygote stopped without a decodable status. {tail}"
+
 def classify_failure(serial: str, stage: str, frame_verdict: str | None,
                      elapsed: float, frames: list[dict[str, Any]]) -> tuple[str, str]:
     lower = serial.lower()
@@ -165,6 +276,10 @@ def classify_failure(serial: str, stage: str, frame_verdict: str | None,
         return "kernel-never-started", "No serial byte appeared before the timeout."
     if "kernel panic" in lower or "panic - not syncing" in lower:
         return "kernel-panic", f"Kernel panic: {lines[-1] if lines else 'no panic line'}"
+    zygote_evidence = parse_zygote_evidence(serial)
+    if zygote_evidence and (zygote_evidence.get("exec_failure") or zygote_evidence.get("signal") is not None
+                            or (zygote_evidence.get("exit_code") not in (None, 0))):
+        return classify_zygote(zygote_evidence, serial)
     zygote_fault = re.search(r"(zygote|app_process)[^\n]*(unhandled page fault|fatal signal|SIGSEGV)|Comm: zygote[^\n]*", serial, re.I)
     if zygote_fault:
         return "zygote-died", f"Zygote/app_process faulted before the launcher: {zygote_fault.group(0).strip()}. Last: {tail}"
@@ -443,6 +558,7 @@ def main() -> int:
         "cause": cause,
         "detail": detail,
         "graphics_stage": args.graphics_stage,
+        "zygote_evidence": parse_zygote_evidence(serial),
         "error": error,
         "serial_tail": serial[-4000:],
     }

@@ -435,6 +435,24 @@ static int copy_file(const char *source, const char *target) {
     return n < 0 ? -1 : 0;
 }
 
+
+static void reset_dalvik_cache_if_requested(void) {
+    if (!cmdline_has("aemu.dalvik.regen=1")) return;
+    const char *paths[] = {"/data/dalvik-cache", "/cache/dalvik-cache"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        char backup[160];
+        snprintf(backup, sizeof(backup), "%s.aemu-regen-%d", paths[i], read_uptime());
+        if (rename(paths[i], backup) == 0) {
+            klog("aemu-init: dalvik-cache regen moved %s -> %s\n", paths[i], backup);
+        } else if (errno != ENOENT) {
+            klog("aemu-init: dalvik-cache regen rename %s failed: %s\n", paths[i], strerror(errno));
+        }
+        mkdir_p(paths[i], 0771);
+        (void)chown(paths[i], 1000, 1000);
+        (void)chmod(paths[i], 0771);
+    }
+}
+
 static void install_virtual_hal_overlay(void) {
     char fbname[64] = {0};
     FILE *f = fopen("/sys/class/graphics/fb0/name", "r");
@@ -788,6 +806,35 @@ static void run_fb_evidence_shell(void) {
         "ls -l /data/local/tmp/fb.raw 2>&1");
 }
 
+static void run_zygote_evidence(void) {
+    static int last_uptime = -1;
+    int uptime = read_uptime();
+    if (uptime < 25 || (last_uptime >= 0 && uptime - last_uptime < 30)) return;
+    last_uptime = uptime;
+    run_evidence_shell("zygote-status",
+        "getprop init.svc.zygote; getprop init.svc.app_process; "
+        "getprop sys.boot_completed; getprop ro.build.version.sdk; "
+        "getprop dalvik.vm.heapsize; getprop dalvik.vm.heapgrowthlimit; "
+        "getprop dalvik.vm.execution-mode; getprop ro.build.type");
+    run_evidence_shell("zygote-sockets",
+        "ps; cat /proc/net/unix; cat /proc/mounts; cat /proc/meminfo");
+    run_evidence_shell("zygote-logcat",
+        "logcat -d -b main -b system -b crash -t 300 2>&1");
+    run_evidence_shell("zygote-maps",
+        "echo zygote=$(pidof zygote) app_process=$(pidof app_process) surfaceflinger=$(pidof surfaceflinger); "
+        "cat /proc/$(pidof zygote)/maps");
+}
+
+static void run_zygote_strace(void) {
+    static int done;
+    if (done || read_uptime() < 30) return;
+    done = 1;
+    run_evidence_shell("zygote-strace",
+        "if command -v strace >/dev/null 2>&1; then "
+        "timeout 3 strace -f -tt -s 200 -p $(pidof zygote) 2>&1 | tail -200; "
+        "else echo strace-unavailable; fi");
+}
+
 static void run_boot_evidence(void) {
     static int done;
     if (done) return;
@@ -1039,10 +1086,13 @@ static void log_proc_state(const char *name) {
 }
 
 static void log_thread_pc(const char *name) {
-    static int last;
+    static int last_zygote, last_surfaceflinger, last_system_server;
+    int *last = &last_zygote;
+    if (strcmp(name, "surfaceflinger") == 0) last = &last_surfaceflinger;
+    else if (strcmp(name, "system_server") == 0) last = &last_system_server;
     int uptime = read_uptime();
-    if (uptime - last < 15) return;
-    last = uptime;
+    if (uptime - *last < 15) return;
+    *last = uptime;
     DIR *dir = opendir("/proc");
     if (!dir) return;
     struct dirent *de;
@@ -1065,14 +1115,13 @@ static void log_thread_pc(const char *name) {
             snprintf(path, sizeof(path), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
             f = fopen(path, "r");
             if (f) { if (fgets(tcomm, sizeof(tcomm), f)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(f); }
-            if (strcmp(tcomm, "SurfaceFlinger") != 0) continue;
             snprintf(path, sizeof(path), "/proc/%s/task/%s/stat", de->d_name, te->d_name);
             f = fopen(path, "r");
             if (f) { (void)fgets(stat, sizeof(stat), f); fclose(f); }
             snprintf(path, sizeof(path), "/proc/%s/task/%s/syscall", de->d_name, te->d_name);
             f = fopen(path, "r");
             if (f) { (void)fgets(syscall, sizeof(syscall), f); fclose(f); }
-            klog("aemu-sfpc: tid=%s stat=%s syscall=%s\n", te->d_name, stat, syscall);
+            klog("aemu-thread-pc: comm=%s tid=%s stat=%s syscall=%s\n", tcomm, te->d_name, stat, syscall);
         }
         closedir(td);
     }
@@ -1096,11 +1145,18 @@ static void heartbeat_loop(void) {
             boot_announced = 1;
         }
         raise_printk();
-        if (cmdline_has("aemu.debug=1")) log_thread_pc("surfaceflinger");
+        if (cmdline_has("aemu.debug=1")) {
+            log_thread_pc("surfaceflinger");
+            run_zygote_strace();
+        }
         fb_pan_tick();
         if (cmdline_has("aemu.evidence=1")) {
             dump_framebuffer_evidence();
             run_fb_evidence_shell();
+            run_zygote_evidence();
+            log_thread_pc("zygote");
+            log_thread_pc("surfaceflinger");
+            log_thread_pc("system_server");
         }
         // Never start a second servicemanager next to init's child. It can
         // race for the binder context and make the crash evidence ambiguous.
@@ -1270,6 +1326,7 @@ int main(int argc, char **argv) {
     mkdir_p("/dev/log", 0777);
     (void)chmod("/dev/kmsg", 0666);
     ensure_dev_aliases();
+    reset_dalvik_cache_if_requested();
     install_virtual_hal_overlay();
     check_binder();
     start_log_readers();

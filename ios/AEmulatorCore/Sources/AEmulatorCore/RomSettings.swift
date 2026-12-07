@@ -95,6 +95,8 @@ public struct RomSettings: Codable, Equatable, Sendable {
     public var autoFallback: Bool?
     /// Last graphics bring-up step. Kept optional for older saved settings.
     public var graphicsBringupStage: GraphicsBringupStage?
+    /// Last zygote recovery step. Kept optional for older saved settings.
+    public var zygoteRecoveryStage: ZygoteRecoveryStage?
 
     public var keyboard: Bool
     public var mouse: Bool
@@ -126,6 +128,7 @@ public struct RomSettings: Codable, Equatable, Sendable {
         kernelFamilyOverride = nil
         autoFallback = true
         graphicsBringupStage = nil
+        zygoteRecoveryStage = nil
         keyboard = false
         mouse = false
         trackball = false
@@ -174,6 +177,18 @@ public struct RomSettings: Codable, Equatable, Sendable {
 
     public var activeGraphicsStage: GraphicsBringupStage {
         graphicsBringupStage ?? .baseline
+    }
+
+    public var activeZygoteStage: ZygoteRecoveryStage {
+        zygoteRecoveryStage ?? .baseline
+    }
+
+    public var zygoteRecoveryProperties: [String] {
+        activeZygoteStage.properties
+    }
+
+    public var zygoteRecoveryCommandLineFlags: [String] {
+        activeZygoteStage.commandLineFlags
     }
 
     /// Properties consumed by Android's surface flinger, gralloc and Dalvik.
@@ -248,6 +263,20 @@ public struct RomSettings: Codable, Equatable, Sendable {
             value.bootFallbackStage = .armv6Compat
         case .alternateKernelCPU:
             value.bootFallbackStage = .cpuCortexA7
+        default:
+            break
+        }
+        return value
+    }
+
+    public func applying(_ stage: ZygoteRecoveryStage) -> RomSettings {
+        var value = self
+        value.zygoteRecoveryStage = stage
+        switch stage {
+        case .jitOff:
+            value.jit = false
+        case .biggerHeap:
+            value.ramMB = max(2048, value.ramMB)
         default:
             break
         }

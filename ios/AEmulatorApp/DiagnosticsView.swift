@@ -74,6 +74,20 @@ struct DiagnosticsView: View {
             if let pc = diagnosis.faultPC { text += String(format: "\nFault PC: 0x%08x", pc) }
             if let mapping = diagnosis.faultMapping { text += "\nFault mapping: \(mapping)" }
             if let reason = diagnosis.unsupportedReason { text += "\nUnsupported: \(reason)" }
+            if let zygote = diagnosis.zygoteEvidence {
+                text += "\nZygote: \(zygote.summary)"
+                if let raw = zygote.rawStatus { text += "\nWait status: 0x\(raw)" }
+                if let address = zygote.faultAddress { text += String(format: "\nFault address: 0x%08x", address) }
+                if let lr = zygote.faultLR { text += String(format: "\nFault LR: 0x%08x", lr) }
+                if !zygote.lastLogcat.isEmpty {
+                    text += "\nZygote log:\n" + zygote.lastLogcat.suffix(20).joined(separator: "\n")
+                }
+                if !zygote.environment.isEmpty {
+                    text += "\nZygote environment:\n" + zygote.environment.keys.sorted().compactMap { key in
+                        zygote.environment[key].map { "\(key): \($0)" }
+                    }.joined(separator: "\n")
+                }
+            }
             if !diagnosis.evidence.isEmpty {
                 text += "\nEvidence:\n" + diagnosis.evidence.joined(separator: "\n")
             }

@@ -131,6 +131,8 @@ final class QemuRunner: ObservableObject {
     private var bootPreamble = ""
     private var fallbackRetryScheduled = false
     private var graphicsRetryScheduled = false
+    private var zygoteRetryScheduled = false
+    private(set) var zygoteLadderAttempts: [ZygoteRecoveryAttempt] = []
 
     private struct QemuTarget {
         let binary: String
@@ -1097,6 +1099,9 @@ final class QemuRunner: ObservableObject {
         guard !graphicsRetryScheduled,
               lastSettings.autoFallback != false,
               let rom = lastRomURL, let format = lastFormat else { return false }
+        if isZygoteCause(diagnosis.cause), scheduleZygoteLadderRetry(diagnosis) {
+            return true
+        }
         graphicsRetryScheduled = true
         let current = lastSettings.activeGraphicsStage
         guard let next = GraphicsBringupLadder().next(after: current) else { return false }
@@ -1115,6 +1120,41 @@ final class QemuRunner: ObservableObject {
             self.lastSettings = settings
             self.start(romURL: rom, format: format, settings: settings)
             self.graphicsRetryScheduled = false
+        }
+        return true
+    }
+
+    private func isZygoteCause(_ cause: BootFailureCause) -> Bool {
+        [.zygoteDied, .zygoteSegv, .zygoteAbort, .zygoteExit, .zygoteExecFailure,
+         .zygoteDalvikHeap, .zygoteDexoptFailure, .zygoteBinderFailure, .zygoteOom].contains(cause)
+    }
+
+    /// A zygote failure is retried through its own ordered ladder before the
+    /// graphics ladder. Each attempt changes one data-driven property or data
+    /// directory, never a per-ROM patch.
+    @discardableResult
+    private func scheduleZygoteLadderRetry(_ diagnosis: BootFailureDiagnosis) -> Bool {
+        guard !zygoteRetryScheduled,
+              lastSettings.autoFallback != false,
+              let rom = lastRomURL, let format = lastFormat else { return false }
+        let current = lastSettings.activeZygoteStage
+        guard let next = ZygoteRecoveryLadder().next(after: current) else { return false }
+        zygoteRetryScheduled = true
+        zygoteLadderAttempts.append(ZygoteRecoveryAttempt(
+            stage: current, result: "failed", cause: diagnosis.cause.rawValue,
+            detail: diagnosis.detail
+        ))
+        graphicsDiagnosis = diagnosis
+        let settings = lastSettings.applying(next)
+        let message = "\(diagnosis.title). Retrying with zygote step \(next.title)."
+        bootDiagnosis = BootDiagnosis(title: "Zygote recovery: \(next.title)", detail: message)
+        displayDetail = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.finishStop()
+            self.lastSettings = settings
+            self.start(romURL: rom, format: format, settings: settings)
+            self.zygoteRetryScheduled = false
         }
         return true
     }
@@ -1236,7 +1276,10 @@ final class QemuRunner: ObservableObject {
             }
             if running {
                 if let diagnosis = graphicsDiagnosis,
-                   [.nativeServicesSegfault, .graphicsInitFailure, .surfaceFlingerDied, .zygoteDied].contains(diagnosis.cause),
+                   ([.nativeServicesSegfault, .graphicsInitFailure, .surfaceFlingerDied] + [
+                       .zygoteDied, .zygoteSegv, .zygoteAbort, .zygoteExit, .zygoteExecFailure,
+                       .zygoteDalvikHeap, .zygoteDexoptFailure, .zygoteBinderFailure, .zygoteOom
+                   ]).contains(diagnosis.cause),
                    scheduleGraphicsLadderRetry(diagnosis) {
                     return
                 }
