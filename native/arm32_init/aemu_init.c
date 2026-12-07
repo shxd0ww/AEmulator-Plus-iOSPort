@@ -801,9 +801,22 @@ static void run_fb_evidence_shell(void) {
         "getprop ro.product.cpu.abi; getprop ro.hardware");
     run_evidence_shell("fb-processes",
         "ps | grep -E 'system_server|bootanimation|surfaceflinger|zygote|servicemanager'");
-    run_evidence_shell("fb-raw",
-        "dd if=/dev/graphics/fb0 of=/data/local/tmp/fb.raw bs=4096 count=1024 2>&1; "
-        "ls -l /data/local/tmp/fb.raw 2>&1");
+}
+
+static void probe_software_tls(void) {
+#ifdef __arm__
+    volatile unsigned *slot = (volatile unsigned *)0xffff0ff0;
+    unsigned before = *slot;
+    register unsigned r0 asm("r0") = 0x12345678;
+    register unsigned r7 asm("r7") = 0x0f0005;
+    asm volatile("svc 0" : : "r"(r0), "r"(r7) : "memory");
+    unsigned after = *slot;
+    klog("aemu-tls: software-slot before=%08x after=%08x", before, after);
+    r0 = 0;
+    asm volatile("svc 0" : : "r"(r0), "r"(r7) : "memory");
+#else
+    klog("aemu-tls: not arm");
+#endif
 }
 
 static void run_zygote_evidence(void) {
@@ -811,6 +824,7 @@ static void run_zygote_evidence(void) {
     int uptime = read_uptime();
     if (uptime < 25 || (last_uptime >= 0 && uptime - last_uptime < 30)) return;
     last_uptime = uptime;
+    probe_software_tls();
     run_evidence_shell("zygote-status",
         "getprop init.svc.zygote; getprop init.svc.app_process; "
         "getprop sys.boot_completed; getprop ro.build.version.sdk; "
