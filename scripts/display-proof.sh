@@ -35,8 +35,8 @@ control_aarch64() {
         -smp 2 -m 1024 -nodefaults -display none -vnc 127.0.0.1:1 \
         -device virtio-gpu-pci,id=video0 -device qemu-xhci -device usb-tablet \
         -device virtio-rng-pci -monitor none -no-reboot \
-        -kernel "$CACHE/vmlinuz-aarch64" -initrd "$CACHE/initramfs-aarch64" \
-        -append "console=tty0 console=ttyAMA0 panic=-1"
+        -kernel "$CACHE/vmlinuz-aarch64" -initrd "$ROOT/ios/QemuProbe/Resources/initramfs-control-aarch64" \
+        -append "console=ttyAMA0 panic=-1"
 }
 
 control_x86() {
@@ -45,10 +45,10 @@ control_x86() {
         --guest alpine-x86_64-control --work "$WORK_ROOT/control-x86" \
         --qmp-port "${QMP_PORT:-4720}" --times 5,15,30 --serial --expect valid -- \
         "$QEMU_X86" -machine pc -accel tcg,thread=multi -smp 2 -cpu max -m 1024 \
-        -nodefaults -display none -vnc 127.0.0.1:2 -device VGA,id=video0 \
+        -nodefaults -display none -vnc 127.0.0.1:2 -device virtio-gpu-pci,id=video0 \
         -device qemu-xhci -device usb-tablet -monitor none -no-reboot \
-        -kernel "$CACHE/vmlinuz-x86_64" -initrd "$CACHE/initramfs-x86_64" \
-        -append "console=tty0 console=ttyS0 panic=-1"
+        -kernel "$CACHE/vmlinuz-x86_64" -initrd "$ROOT/ios/QemuProbe/Resources/initramfs-control-x86_64" \
+        -append "console=ttyS0 panic=-1"
 }
 
 negative() {
@@ -76,8 +76,8 @@ cold_boots() {
         -smp 2 -m 1024 -nodefaults -display none -vnc 127.0.0.1:6 \
         -device virtio-gpu-pci,id=video0 -device qemu-xhci -device usb-tablet \
         -device virtio-rng-pci -monitor none -no-reboot \
-        -kernel "$CACHE/vmlinuz-aarch64" -initrd "$CACHE/initramfs-aarch64" \
-        -append "console=tty0 console=ttyAMA0 panic=-1"
+        -kernel "$CACHE/vmlinuz-aarch64" -initrd "$ROOT/ios/QemuProbe/Resources/initramfs-control-aarch64" \
+        -append "console=ttyAMA0 panic=-1"
 }
 
 android() {
@@ -96,10 +96,7 @@ android() {
 }
 
 uefi() {
-    if [ ! -s "$CACHE/alpine-virt-aarch64.iso" ]; then
-        curl -L --fail --retry 3 --max-time 600 -o "$CACHE/alpine-virt-aarch64.iso" "$ALPINE_ARM_ISO_URL"
-    fi
-    test -s "$CACHE/alpine-virt-aarch64.iso"
+    ensure_arm_kernel
     FIRMWARE="${AAVMF_CODE:-/usr/share/AAVMF/AAVMF_CODE.fd}"
     test -s "$FIRMWARE"
     python3 "$ROOT/scripts/display_probe.py" \
@@ -108,8 +105,9 @@ uefi() {
         "$QEMU_ARM" -machine virt,gic-version=3 -accel tcg,thread=multi -cpu max \
         -smp 2 -m 2048 -nodefaults -display none -vnc 127.0.0.1:5 \
         -device ramfb -device qemu-xhci -device usb-kbd -device usb-tablet \
-        -bios "$FIRMWARE" -cdrom "$CACHE/alpine-virt-aarch64.iso" -boot d \
-        -monitor none -no-reboot
+        -bios "$FIRMWARE" -kernel "$CACHE/vmlinuz-aarch64" \
+        -initrd "$ROOT/ios/QemuProbe/Resources/initramfs-control-aarch64" \
+        -append "console=ttyAMA0 panic=-1" -monitor none -no-reboot
 }
 
 imported() {
