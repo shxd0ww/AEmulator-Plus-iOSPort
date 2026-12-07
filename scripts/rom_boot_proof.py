@@ -58,11 +58,11 @@ def qemu_command(prepared: dict[str, Any], rom: Path, work: Path, qmp_port: int,
         machine += ",highmem=off"
     cpu = prepared.get("cpu") or ("cortex-a15" if arch == "arm" else "max")
     memory = max(256, int(prepared.get("memory_mb") or 1024))
-    cores = max(1, int(prepared.get("cpu_cores") or 2))
+    cores = max(1, int(prepared.get("cpu_cores") or 4))
     command = [
         binary,
         "-machine", machine,
-        "-accel", "tcg,thread=multi,tb-size=128",
+        "-accel", "tcg,thread=multi,tb-size=256",
         "-cpu", cpu,
         "-smp", str(cores),
         "-m", str(memory),
@@ -95,7 +95,7 @@ def qemu_command(prepared: dict[str, Any], rom: Path, work: Path, qmp_port: int,
     data = prepared.get("data_image")
     if data:
         command += [
-            "-drive", f"file={data},if=none,id=data,format=raw",
+            "-drive", f"file={data},if=none,id=data,format=raw,cache=writethrough",
             "-device", "virtio-blk-pci,drive=data",
         ]
     evidence = work / "evidence.raw"
@@ -117,15 +117,15 @@ def qemu_command(prepared: dict[str, Any], rom: Path, work: Path, qmp_port: int,
         # frame. Serial output stays on ttyAMA0 for the evidence log.
         cmdline = re.sub(r"\bconsole=tty0\b", "", prepared["cmdline"])
         cmdline = re.sub(r"\s+", " ", cmdline).strip()
-        if "aemu.evidence=1" not in cmdline:
-            cmdline = (cmdline + " aemu.evidence=1 aemu.fb.pan=1").strip()
+        if "aemu.fb.pan=1" not in cmdline:
+            cmdline = (cmdline + " aemu.fb.pan=1").strip()
         command += ["-append", cmdline]
     return command
 
 
 def parse_heartbeat(line: str) -> dict[str, Any] | None:
     match = re.search(
-        r"AEMU: alive uptime=(\d+).*?zygote=(\w+).*?servicemanager=(\w+).*?surfaceflinger=(\w+)",
+        r"AEMU: alive uptime=(\d+).*?zygote=(\w+).*?servicemanager=(\w+).*?surfaceflinger=(\w+)(?:.*?media=(\w+))?",
         line,
     )
     if not match:
@@ -135,7 +135,25 @@ def parse_heartbeat(line: str) -> dict[str, Any] | None:
         "zygote": match.group(2) == "up",
         "servicemanager": match.group(3) == "up",
         "surfaceflinger": match.group(4) == "up",
+        "media": (match.group(5) or "down") == "up",
     }
+
+
+def progress_marker(line: str) -> str | None:
+    patterns = (
+        (r"dexopt|dex2oat|DexOpt", "dexopt"),
+        (r"Scanning package|PackageManager.*scan|scanning .*apk", "package-scan"),
+        (r"package count|packages:|Installed .*packages", "package-count"),
+        (r"system_server|system server", "system-server"),
+        (r"AudioFlinger|AudioPolicyService|mediaserver", "audio"),
+        (r"bootanim|boot animation", "boot-animation"),
+        (r"Displayed .*launcher|mCurrentFocus.*launcher|launcher.*Displayed", "launcher"),
+        (r"sys.boot_completed=1", "boot-completed"),
+    )
+    for pattern, name in patterns:
+        if re.search(pattern, line, re.I):
+            return name
+    return None
 
 
 def classify_failure(serial: str, stage: str, frame_verdict: str | None,
@@ -184,6 +202,8 @@ def main() -> int:
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--timeout", type=float, default=900)
+    parser.add_argument("--stall-seconds", type=float, default=300)
+    parser.add_argument("--progress-interval", type=float, default=15)
     parser.add_argument("--expected", default="boots-to-launcher")
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", "local"))
     parser.add_argument("--graphics-stage", default="baseline")
@@ -212,6 +232,15 @@ def main() -> int:
     qmp: QMP | None = None
     next_capture = 0.0
     last_stage = "serial"
+    progress_at = started
+    last_serial_len = 0
+    last_progress_print = 0.0
+    last_marker: str | None = None
+    markers: list[dict[str, Any]] = []
+    marker_seen: set[str] = set()
+    phase_timings: dict[str, float] = {}
+    stalled = False
+    hard_timeout = False
 
     try:
         qmp = QMP("127.0.0.1", qmp_port, timeout=30)
@@ -220,6 +249,17 @@ def main() -> int:
             elapsed = time.monotonic() - started
             serial = serial_path.read_text("utf-8", "replace") if serial_path.exists() else ""
             lower = serial.lower()
+            if len(serial) > last_serial_len:
+                progress_at = elapsed
+                last_serial_len = len(serial)
+            for line in serial.splitlines()[-40:]:
+                marker = progress_marker(line)
+                if marker and marker not in marker_seen:
+                    marker_seen.add(marker)
+                    last_marker = marker
+                    phase_timings.setdefault(marker, round(elapsed, 3))
+                    markers.append({"name": marker, "at": round(elapsed, 3), "line": line[:300]})
+                    progress_at = elapsed
             if serial.strip() and "serial" not in stages:
                 stages["serial"] = round(elapsed, 3)
             if ("linux version" in lower or "aemu-init: stage=userspace" in lower) and "kernel" not in stages:
@@ -232,7 +272,7 @@ def main() -> int:
                 heartbeat = parse_heartbeat(line)
                 if heartbeat:
                     last_heartbeat = heartbeat
-                    for name in ("zygote", "surfaceflinger"):
+                    for name in ("zygote", "surfaceflinger", "media"):
                         if heartbeat[name] and name not in alive_since:
                             alive_since[name] = elapsed
                         if heartbeat[name]:
@@ -261,6 +301,8 @@ def main() -> int:
                 last_stage = "init"
             elif "kernel" in stages:
                 last_stage = "kernel"
+            if last_stage != "serial" and last_stage not in phase_timings:
+                phase_timings[last_stage] = round(elapsed, 3)
 
             if elapsed >= next_capture:
                 next_capture = elapsed + 15
@@ -278,8 +320,21 @@ def main() -> int:
                     })
                     if report.verdict == "valid":
                         hashes.append(sha256(Path(report.png)))
+                        progress_at = elapsed
 
+            if elapsed - last_progress_print >= args.progress_interval:
+                last_progress_print = elapsed
+                print(
+                    f"AEMU progress t={elapsed:.0f}s stage={last_stage} "
+                    f"serial_bytes={len(serial)} marker={last_marker or 'none'}",
+                    flush=True,
+                )
             if boot_completed and alive_seconds.get("zygote", 0) >= 60 and alive_seconds.get("surfaceflinger", 0) >= 60 and len(set(hashes)) >= 2:
+                break
+            if elapsed - progress_at > args.stall_seconds:
+                stalled = True
+                error = (f"progress stalled for {elapsed - progress_at:.0f}s "
+                         f"(limit {args.stall_seconds:.0f}s), last marker={last_marker or 'none'}")
                 break
             if process.poll() is not None:
                 break
@@ -322,6 +377,7 @@ def main() -> int:
     proof = (boot_completed or launcher) and len(valid_frames) >= 1 and (frame_changed or launcher)
     stages["zygote_alive_60s"] = round(alive_seconds.get("zygote", 0), 3)
     stages["surfaceflinger_alive_60s"] = round(alive_seconds.get("surfaceflinger", 0), 3)
+    stages["mediaserver_alive_60s"] = round(alive_seconds.get("media", 0), 3)
     vnc_valid = bool(valid_frames)
     guest_valid = bool(guest_valid_frames)
     if guest_valid and not vnc_valid:
@@ -338,9 +394,12 @@ def main() -> int:
         status, cause, detail = "unsupported", args.expected.split(":", 1)[1], "Expected unsupported ROM did not boot."
     else:
         status = "failed"
-        cause, detail = classify_failure(
-            serial, last_stage, frames[-1]["verdict"] if frames else None, elapsed, frames
-        )
+        if stalled:
+            cause, detail = "progress-stalled", error or "Boot progress stopped advancing."
+        else:
+            cause, detail = classify_failure(
+                serial, last_stage, frames[-1]["verdict"] if frames else None, elapsed, frames
+            )
         if cause in ("boot-timeout", "low-information-frame", "kernel-console-only"):
             if framebuffer_verdict == "guest-has-pixels-vnc-blank":
                 cause = "display-flush-path-broken"
@@ -360,11 +419,21 @@ def main() -> int:
         "status": status,
         "stage": last_stage,
         "stages": stages,
+        "phase_timings": phase_timings,
+        "progress": {
+            "last_marker": last_marker,
+            "markers": markers,
+            "last_progress_seconds": round(progress_at - started, 3),
+            "stalled": stalled,
+            "stall_limit_seconds": args.stall_seconds,
+            "hard_timeout": hard_timeout,
+        },
         "elapsed_seconds": round(elapsed, 3),
         "boot_completed": boot_completed,
         "launcher_activity": launcher,
         "zygote_alive_seconds": round(alive_seconds.get("zygote", 0), 3),
         "surfaceflinger_alive_seconds": round(alive_seconds.get("surfaceflinger", 0), 3),
+        "mediaserver_alive_seconds": round(alive_seconds.get("media", 0), 3),
         "frames": frames,
         "guest_framebuffer": guest_fb,
         "guest_framebuffer_verdict": framebuffer_verdict,

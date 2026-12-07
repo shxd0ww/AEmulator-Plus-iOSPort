@@ -18,6 +18,7 @@
 #include <dirent.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -345,6 +346,7 @@ static void check_binder(void) {
     int rc = ioctl(fd, _IOWR('b', 9, int), &version);
     klog("aemu-binder: version ioctl=%d errno=%d version=%d\n", rc, errno, version);
     close(fd);
+
 }
 
 static void ensure_binder_nodes(void) {
@@ -503,7 +505,20 @@ static void install_virtual_hal_overlay(void) {
         klog("aemu-hal: overlay active for %s\n", hardware[0] ? hardware : "(empty)");
 }
 
+static void ensure_std_fds(void) {
+    for (int fd = 0; fd <= 2; fd++) {
+        if (fcntl(fd, F_GETFD) >= 0) continue;
+        int n = open("/dev/null", O_RDWR);
+        if (n < 0) continue;
+        if (n != fd) {
+            (void)dup2(n, fd);
+            (void)close(n);
+        }
+    }
+}
+
 static void ensure_dev_aliases(void) {
+    ensure_std_fds();
     ensure_binder_nodes();
     ensure_block_nodes();
     ensure_input_nodes();
@@ -768,8 +783,6 @@ static void run_fb_evidence_shell(void) {
         "getprop ro.product.cpu.abi; getprop ro.hardware");
     run_evidence_shell("fb-processes",
         "ps | grep -E 'system_server|bootanimation|surfaceflinger|zygote|servicemanager'");
-    run_evidence_shell("fb-logcat",
-        "logcat -d -t 200 -s SurfaceFlinger bootanimation ActivityManager WindowManager system_server 2>&1");
     run_evidence_shell("fb-raw",
         "dd if=/dev/graphics/fb0 of=/data/local/tmp/fb.raw bs=4096 count=1024 2>&1; "
         "ls -l /data/local/tmp/fb.raw 2>&1");
@@ -1025,8 +1038,48 @@ static void log_proc_state(const char *name) {
     closedir(dir);
 }
 
+static void log_thread_pc(const char *name) {
+    static int last;
+    int uptime = read_uptime();
+    if (uptime - last < 15) return;
+    last = uptime;
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[160], comm[64] = {0};
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) { char *nl = strchr(comm, '\n'); if (nl) *nl = 0; }
+        fclose(f);
+        if (strcmp(comm, name) != 0) continue;
+        snprintf(path, sizeof(path), "/proc/%s/task", de->d_name);
+        DIR *td = opendir(path);
+        if (!td) continue;
+        struct dirent *te;
+        while ((te = readdir(td)) != NULL) {
+            if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
+            char tcomm[64] = {0}, stat[512] = {0}, syscall[256] = {0};
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { if (fgets(tcomm, sizeof(tcomm), f)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(f); }
+            if (strcmp(tcomm, "SurfaceFlinger") != 0) continue;
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/stat", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { (void)fgets(stat, sizeof(stat), f); fclose(f); }
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/syscall", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { (void)fgets(syscall, sizeof(syscall), f); fclose(f); }
+            klog("aemu-sfpc: tid=%s stat=%s syscall=%s\n", te->d_name, stat, syscall);
+        }
+        closedir(td);
+    }
+    closedir(dir);
+}
+
 static void heartbeat_loop(void) {
-    int logcat_started = 0;
     int dmesg_started = 0;
     int display_restarted = 0;
     int boot_announced = 0;
@@ -1043,37 +1096,26 @@ static void heartbeat_loop(void) {
             boot_announced = 1;
         }
         raise_printk();
-        log_proc_state("surfaceflinger");
-        sample_thread_regs("surfaceflinger");
-        sample_thread_regs("system_server");
-        log_proc_state("system_server");
+        if (cmdline_has("aemu.debug=1")) log_thread_pc("surfaceflinger");
         fb_pan_tick();
-        if (cmdline_has("aemu.debug=1") || cmdline_has("aemu.evidence=1")) {
+        if (cmdline_has("aemu.evidence=1")) {
             dump_framebuffer_evidence();
             run_fb_evidence_shell();
         }
         // Never start a second servicemanager next to init's child. It can
         // race for the binder context and make the crash evidence ambiguous.
         if (cmdline_has("aemu.debug=1")) run_sm_probe();
-        if (read_uptime() >= 40) run_service_list();
+        if (cmdline_has("aemu.debug=1") && read_uptime() >= 40) run_service_list();
         int zygote = process_zygote();
         int servicemanager = process_named("servicemanager");
         int surfaceflinger = process_named("surfaceflinger");
-        boot_marker("AEMU: alive uptime=%d procs=%d zygote=%s servicemanager=%s surfaceflinger=%s\n",
+        int media = process_named("mediaserver");
+        boot_marker("AEMU: alive uptime=%d procs=%d zygote=%s servicemanager=%s surfaceflinger=%s media=%s\n",
                     read_uptime(), process_count(),
                     zygote ? "up" : "down",
                     servicemanager ? "up" : "down",
-                    surfaceflinger ? "up" : "down");
-        if (!logcat_started) {
-            const char *paths[] = {"/system/bin/logcat", "/bin/logcat", "/sbin/logcat"};
-            for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-                if (access(paths[i], X_OK) != 0) continue;
-                char *args[] = {(char *)paths[i], "-v", "threadtime", NULL};
-                spawn_to_console(paths[i], args);
-                logcat_started = 1;
-                break;
-            }
-        }
+                    surfaceflinger ? "up" : "down",
+                    media ? "up" : "down");
         if (!dmesg_started) {
             const char *paths[] = {"/system/bin/dmesg", "/bin/dmesg", "/sbin/dmesg"};
             for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {

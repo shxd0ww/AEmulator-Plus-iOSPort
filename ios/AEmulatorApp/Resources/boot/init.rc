@@ -51,7 +51,6 @@ service ueventd /sbin/ueventd
     critical
 
 service servicemanager /system/bin/servicemanager
-    user system
     critical
 
 service vold /system/bin/vold
