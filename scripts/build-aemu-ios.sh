@@ -118,6 +118,7 @@ fi
 "$CC" "${CFLAGS[@]}" -I"$UNICORN/include" -I"$ROOT/native/ios_linux_abi" -c "$ROOT/native/ios_linux_abi/aemu_ios.c" -o "$OUT/aemu_ios.o"
 "$CC" "${CFLAGS[@]}" -I"$UNICORN/include" -I"$ROOT/native/ios_linux_abi" -c "$ROOT/native/ios_linux_abi/aemu_syscall.c" -o "$OUT/aemu_syscall.o"
 "$CC" "${CFLAGS[@]}" -I"$UNICORN/include" -I"$ROOT/native/ios_linux_abi" -c "$ROOT/native/ios_linux_abi/aemu_binder.c" -o "$OUT/aemu_binder.o"
+"$CC" "${CFLAGS[@]}" -I"$ROOT/native/ios_linux_abi" -c "$ROOT/native/ios_linux_abi/aemu_process.c" -o "$OUT/aemu_process.o"
 
 # The three archives are produced by Unicorn's CMake build. libtool is the
 # macOS/iOS static-archive tool and preserves all object files.
@@ -137,7 +138,7 @@ fi
 for archive in "${ARCHIVES[@]}"; do
     [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
 done
-libtool -static -o "$OUT/libaemu_ios.a" "$OUT/aemu_ios.o" "$OUT/aemu_syscall.o" "$OUT/aemu_binder.o" "${ARCHIVES[@]}"
+libtool -static -o "$OUT/libaemu_ios.a" "$OUT/aemu_ios.o" "$OUT/aemu_syscall.o" "$OUT/aemu_binder.o" "$OUT/aemu_process.o" "${ARCHIVES[@]}"
 mkdir -p "$OUT/include"
 cp "$ROOT/native/ios_linux_abi/aemu_ios.h" "$OUT/include/"
 cp -R "$UNICORN/include/unicorn" "$OUT/include/"
@@ -148,4 +149,8 @@ if [ "$TARGET" = "macos" ]; then
         "$ROOT/native/ios_linux_abi/tests/aemu_test.c" \
         "$OUT/libaemu_ios.a" -lpthread -lm -o "$OUT/aemu_test"
     "$OUT/aemu_test" "$ROOT/native/ios_linux_abi/tests/hello_arm.elf"
+    "$CC" "${CFLAGS[@]}" -I"$ROOT/native/ios_linux_abi" \
+        "$ROOT/native/ios_linux_abi/tests/process_test.c" \
+        "$OUT/aemu_process.o" -o "$OUT/process_test"
+    "$OUT/process_test" "$ROOT/native/ios_linux_abi/tests/hello_arm.elf"
 fi

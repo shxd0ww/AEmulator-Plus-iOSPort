@@ -1,0 +1,40 @@
+name: Pin public ROM hashes
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Optional entry limit for a smoke run
+        required: false
+        default: "0"
+      workers:
+        description: Parallel downloads
+        required: false
+        default: "8"
+
+permissions:
+  contents: read
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download and pin public ROMs
+        run: |
+          python3 scripts/pin_public_hashes.py --apply \
+            --limit "${{ inputs.limit }}" --workers "${{ inputs.workers }}" \
+            --report pin-report.json
+      - name: Upload pin report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pin-report
+          path: pin-report.json
+      - name: Show diff
+        if: always()
+        run: git diff --stat

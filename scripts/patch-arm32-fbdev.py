@@ -29,6 +29,22 @@ def patch(relative, old, new):
         path.write_text(text.replace(old, new, 1))
 
 
+# A plain fork must inherit the parent's TLS pointer. ARM's copy_thread()
+# only sets tp_value[0] for CLONE_SETTLS, so a forked child otherwise runs
+# with a NULL TLS pointer and crashes on the first errno-setting libc path.
+patch(
+    "arch/arm/kernel/process.c",
+    """\tif (clone_flags & CLONE_SETTLS)
+\t\tthread->tp_value[0] = childregs->ARM_r3;
+\tthread->tp_value[1] = get_tpuser();""",
+    """\tif (clone_flags & CLONE_SETTLS)
+\t\tthread->tp_value[0] = childregs->ARM_r3;
+\telse
+\t\tthread->tp_value[0] = current_thread_info()->tp_value[0];
+\tthread->tp_value[1] = get_tpuser();""",
+)
+
+
 patch(
     "drivers/gpu/drm/drm_fb_helper.c",
     """\tif (var->bits_per_pixel > fb->format->cpp[0] * 8 ||

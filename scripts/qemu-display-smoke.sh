@@ -75,6 +75,10 @@ client.captureScreen(sys.argv[1])
 client.disconnect()
 PY
 
-python3 "$(cd "$(dirname "$0")" && pwd)/check-frame.py" "$WORK/screen.png"
+# This probe proves the VNC/RFB path, not Android UI. Alpine has no Android
+# launcher, so a real kernel console is the expected guest-drawn frame.
+# check-frame.py still rejects blank, uniform, placeholder and low-information
+# frames. The Android display proof keeps the strict valid-UI requirement.
+python3 "$(cd "$(dirname "$0")" && pwd)/check-frame.py" --allow-console "$WORK/screen.png"
 
 echo "display smoke OK"

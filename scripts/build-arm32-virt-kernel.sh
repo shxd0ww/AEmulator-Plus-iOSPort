@@ -27,6 +27,9 @@ fi
 python3 "$ROOT/scripts/patch-arm32-fbdev.py" "$SOURCE"
 ./scripts/config --disable HIGHMEM
 make ARCH=arm CROSS_COMPILE="$CROSS" olddefconfig
+# Host OpenSSL headers are not required to boot Android. The system trusted
+# keyring only builds the certificate helper, so disable it for hermetic CI.
+./scripts/config --disable SYSTEM_TRUSTED_KEYRING
 make ARCH=arm CROSS_COMPILE="$CROSS" -j"$JOBS" zImage
 
 cp arch/arm/boot/zImage "$RESOURCES/vmlinuz-arm32"

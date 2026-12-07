@@ -604,9 +604,23 @@ static void ensure_dev_aliases(void) {
 static void run_evidence_shell(const char *label, const char *command) {
     pid_t pid = fork();
     if (pid != 0) {
-        if (pid > 0) (void)waitpid(pid, NULL, 0);
+        if (pid < 0) return;
+        /* A dumpsys or logcat call can block forever when a guest binder
+         * service is dead. Evidence must never stall the boot loop. */
+        for (int waited = 0; waited < 200; waited++) {
+            int status = 0;
+            pid_t done = waitpid(pid, &status, WNOHANG);
+            if (done == pid) return;
+            if (done < 0 && errno != EINTR) return;
+            usleep(100000);
+        }
+        klog("aemu-evidence: %s timed out; killing pid %d\n", label, pid);
+        (void)kill(-pid, SIGKILL);
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, NULL, 0);
         return;
     }
+    (void)setpgid(0, 0);
     int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
     if (fd >= 0) {
         (void)dup2(fd, STDOUT_FILENO);
@@ -615,6 +629,11 @@ static void run_evidence_shell(const char *label, const char *command) {
     }
     dprintf(STDOUT_FILENO, "aemu-evidence: %s\n", label);
     setenv("PATH", "/system/bin:/sbin:/bin:/usr/bin", 1);
+    setenv("BOOTCLASSPATH",
+           "/system/framework/core.jar:/system/framework/bouncycastle.jar:"
+           "/system/framework/ext.jar:/system/framework/framework.jar:"
+           "/system/framework/android.policy.jar:/system/framework/services.jar:"
+           "/system/framework/core-junit.jar", 1);
     execl("/system/bin/sh", "sh", "-c", command, (char *)NULL);
     dprintf(STDOUT_FILENO, "aemu-evidence: %s: /system/bin/sh unavailable errno=%d\n", label, errno);
     _exit(127);
@@ -737,17 +756,10 @@ static void dump_framebuffer_evidence(void) {
         close(fb);
         return;
     }
-    unsigned char *pixels = malloc(bytes);
-    if (!pixels) {
-        klog("AEMU_FB_DUMP skipped allocation=%u\n", bytes);
-        close(fb);
-        return;
-    }
-    ssize_t got = pread(fb, pixels, bytes, 0);
-    if (got != (ssize_t)bytes) {
-        klog("AEMU_FB_READ path=%s got=%zd wanted=%u errno=%d %s\n",
-             path, got, bytes, errno, strerror(errno));
-        free(pixels);
+    unsigned char *pixels = mmap(NULL, bytes, PROT_READ, MAP_SHARED, fb, 0);
+    if (pixels == MAP_FAILED) {
+        klog("AEMU_FB_MMAP path=%s bytes=%u errno=%d %s\n",
+             path, bytes, errno, strerror(errno));
         close(fb);
         return;
     }
@@ -787,7 +799,7 @@ static void dump_framebuffer_evidence(void) {
     close(out);
     klog("AEMU_FB_DUMP device=%s slot=%u header=%zd pixels=%zd bytes=%u uptime=%d\n",
          device, slot, hw, pw, bytes, uptime);
-    free(pixels);
+    munmap(pixels, bytes);
 }
 
 static void run_fb_evidence_shell(void) {
@@ -803,6 +815,40 @@ static void run_fb_evidence_shell(void) {
         "ps | grep -E 'system_server|bootanimation|surfaceflinger|zygote|servicemanager'");
 }
 
+static void run_display_state_evidence(void) {
+    static int last_uptime = -1;
+    int uptime = read_uptime();
+    if (uptime < 40 || (last_uptime >= 0 && uptime - last_uptime < 30)) return;
+    last_uptime = uptime;
+
+    /* Keep the display awake and dismiss a keyguard. `settings` is not
+     * present on older SDKs, so fall back to the settings provider database
+     * and the legacy svc command. All failures are logged, never fatal. */
+    run_evidence_shell("display-awake",
+        "if command -v settings >/dev/null 2>&1; then "
+        "settings put system screen_off_timeout 2147483647; "
+        "settings put global stay_on_while_plugged_in 7; "
+        "settings put secure stay_on_while_plugged_in 7; "
+        "else echo settings-command-absent; fi; "
+        "if command -v sqlite3 >/dev/null 2>&1; then "
+        "sqlite3 /data/data/com.android.providers.settings/databases/settings.db "
+        "\"update system set value='2147483647' where name='screen_off_timeout';"
+        "update system set value='7' where name='stay_on_while_plugged_in';\"; "
+        "else echo sqlite3-absent; fi; "
+        "svc power stayon true 2>&1; "
+        "input keyevent 82 2>&1; input keyevent 3 2>&1; "
+        "setprop persist.sys.stay_on 1 2>&1; echo awake-done");
+    run_evidence_shell("display-power", "dumpsys power 2>&1");
+    run_evidence_shell("display-surfaceflinger", "dumpsys SurfaceFlinger 2>&1");
+    run_evidence_shell("display-window", "dumpsys window 2>&1; dumpsys window policy 2>&1");
+    run_evidence_shell("display-activity", "dumpsys activity 2>&1");
+    run_evidence_shell("display-props",
+        "getprop 2>&1; "
+        "cat /sys/class/leds/lcd-backlight/brightness 2>&1; "
+        "cat /sys/class/leds/lcd-backlight/max_brightness 2>&1");
+    run_evidence_shell("display-logcat",
+        "logcat -d -b main -b system -b events -t 300 2>&1");
+}
 static void probe_software_tls(void) {
 #ifdef __arm__
     volatile unsigned *slot = (volatile unsigned *)0xffff0ff0;
@@ -824,7 +870,6 @@ static void run_zygote_evidence(void) {
     int uptime = read_uptime();
     if (uptime < 25 || (last_uptime >= 0 && uptime - last_uptime < 30)) return;
     last_uptime = uptime;
-    probe_software_tls();
     run_evidence_shell("zygote-status",
         "getprop init.svc.zygote; getprop init.svc.app_process; "
         "getprop sys.boot_completed; getprop ro.build.version.sdk; "
@@ -1168,6 +1213,7 @@ static void heartbeat_loop(void) {
             run_zygote_evidence();
             dump_framebuffer_evidence();
             run_fb_evidence_shell();
+            run_display_state_evidence();
             log_thread_pc("zygote");
             log_thread_pc("surfaceflinger");
             log_thread_pc("system_server");
@@ -1224,16 +1270,23 @@ static void prepare_property_area(void) {
         klog("aemu-init: property-area sdk=%d left to init\n", sdk);
         return;
     }
-    int fd = open("/dev/__properties__", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0444);
+    int fd = open("/dev/__properties__", O_RDWR | O_CREAT, 0666);
     if (fd < 0) {
         klog("aemu-init: property-area create failed: %s\n", strerror(errno));
         return;
     }
     if (ftruncate(fd, 128 * 1024) != 0)
         klog("aemu-init: property-area ftruncate failed: %s\n", strerror(errno));
-    close(fd);
-    (void)chmod("/dev/__properties__", 0444);
-    klog("aemu-init: property-area sdk=%d created as regular file\n", sdk);
+    (void)chmod("/dev/__properties__", 0666);
+    /* Android 7 and older bionic inherits the property area as an open fd.
+     * The vendor init still owns property_service, but its children expect
+     * this workspace variable. Keep the fd across exec and pass its number. */
+    char workspace[64];
+    snprintf(workspace, sizeof(workspace), "%d,%d", fd, 128 * 1024);
+    if (setenv("ANDROID_PROPERTY_WORKSPACE", workspace, 1) != 0)
+        klog("aemu-init: property-area setenv failed: %s\n", strerror(errno));
+    else
+        klog("aemu-init: property-area sdk=%d fd=%d workspace=%s\n", sdk, fd, workspace);
 }
 
 static int run_ueventd(void) {

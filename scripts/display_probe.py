@@ -216,6 +216,17 @@ def classify(image: Image.Image, ocr_text: str = "") -> dict[str, Any]:
     }
 
 
+def frame_acceptable(verdict: str, allow_console: bool = False) -> bool:
+    """Strict Android proof accepts only a real UI frame.
+
+    The VNC transport smoke boots Alpine, whose only output is a kernel
+    console. It may accept kernelConsole because it is proving the RFB/VNC
+    capture path, not Android UI. Placeholder, blank, uniform and
+    low-information frames are never accepted.
+    """
+    return verdict == "valid" or (allow_console and verdict == "kernelConsole")
+
+
 def graphic_devices(qmp: QMP) -> list[str]:
     tree = qmp.hmp("info qtree")
     devices: list[str] = []

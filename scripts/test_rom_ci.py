@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from display_probe import classify  # noqa: E402
+from display_probe import classify, frame_acceptable  # noqa: E402
 from framebuffer_evidence import HEADER, HEADER_SIZE, SLOT_SIZE, read_evidence  # noqa: E402
 from rom_boot_proof import classify_zygote, parse_zygote_evidence, qemu_command  # noqa: E402
 from rom_matrix import load_manifest, plan, selected  # noqa: E402
@@ -62,6 +62,13 @@ class FrameTests(unittest.TestCase):
             draw.text((4, y), "unhandled page fault  PC is at 0xafd12180", fill="white")
         report = classify(image, "unhandled page fault PC is at 0xafd12180")
         self.assertEqual(report["verdict"], "kernelConsole")
+
+    def test_vnc_transport_smoke_accepts_console_but_android_gate_does_not(self) -> None:
+        self.assertTrue(frame_acceptable("valid"))
+        self.assertFalse(frame_acceptable("kernelConsole"))
+        self.assertTrue(frame_acceptable("kernelConsole", allow_console=True))
+        for verdict in ("blank", "uniform", "placeholder", "low-information"):
+            self.assertFalse(frame_acceptable(verdict, allow_console=True))
 
     def test_colourful_ui_is_a_valid_frame(self) -> None:
         from PIL import Image, ImageDraw
@@ -166,6 +173,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("Payload/AEmulator.app/Info.plist", text)
         self.assertIn("AEmulator-unsigned.ipa", text)
         self.assertNotIn("BUILD_CERTIFICATE_BASE64", text)
+
+
+class ArmForkTLSTest(unittest.TestCase):
+    def test_patch_and_fixture(self):
+        source = (ROOT / "scripts/patch-arm32-fbdev.py").read_text()
+        self.assertIn("current_thread_info()->tp_value[0]", source)
+        self.assertIn("CLONE_SETTLS", source)
+        fixture = ROOT / "native/arm32_init/tls_fork_fixture.c"
+        self.assertTrue(fixture.exists())
+        self.assertIn("errno = ENOENT", fixture.read_text())
 
 
 if __name__ == "__main__":

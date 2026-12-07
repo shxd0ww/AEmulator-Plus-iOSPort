@@ -89,10 +89,10 @@ public enum EngineStatusRegistry {
             EngineMilestone(
                 id: "M1",
                 title: "Process model and complete syscall surface",
-                state: .blocked,
-                evidence: "No fork/exec/wait/threads or guest signal delivery is implemented.",
-                blocker: "aemu_run executes one ELF with a fixed 16 MiB window and about 30 syscalls.",
-                nextStep: "Add a process table, fork/exec/wait4/clone, shared file descriptors and guest signals."
+                state: .inProgress,
+                evidence: "native/ios_linux_abi/aemu_process.c and process_test cover fork, copy-on-write pages, exec image replacement, exit and wait4 status. The Phase 0 job runs the test.",
+                blocker: "The Unicorn runner still executes one process; aemu_syscall_dispatch does not yet route fork/exec/wait/clone through the process table.",
+                nextStep: "Connect the process table to syscall dispatch and schedule runnable guests, then add threads and guest signals."
             ),
             EngineMilestone(
                 id: "M2",
