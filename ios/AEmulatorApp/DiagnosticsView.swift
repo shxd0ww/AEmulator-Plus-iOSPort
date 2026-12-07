@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import AEmulatorCore
 
 /// Shows the real QEMU command, guest size and serial/stderr logs so a ROM
 /// that never initializes its framebuffer can be diagnosed without Xcode.
