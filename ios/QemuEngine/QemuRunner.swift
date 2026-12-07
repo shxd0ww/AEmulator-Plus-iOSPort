@@ -63,6 +63,7 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var displayDetail = "Starting QEMU…"
     @Published private(set) var displayDiagnostics: [String] = []
     @Published private(set) var lastValidFrameAt: Date?
+    private var frameWatchdog = FrameWatchdog()
     @Published private(set) var displayState: DisplaySessionPhase = .waitingForGuestGraphics
     @Published private(set) var displayFailure: DisplayFailureDiagnosis?
     @Published private(set) var bootStage: BootStage = .idle
@@ -923,6 +924,7 @@ final class QemuRunner: ObservableObject {
     private func acceptGuestFrame(_ image: UIImage, source: String) {
         frame = image
         lastValidFrameAt = Date()
+        frameWatchdog.markFrame(at: lastValidFrameAt ?? Date())
         graphicsDiagnosis = nil
         graphicsLadderStage = lastSettings.activeGraphicsStage
         advanceBootStage(.firstFrame)
@@ -978,7 +980,12 @@ final class QemuRunner: ObservableObject {
     }
 
     private func checkDisplayWatchdog() {
-        guard running, frame == nil, !serialFailureReported else { return }
+        guard running, !serialFailureReported else { return }
+        if let stall = frameWatchdog.stalledDiagnostic(now: Date()) {
+            appendDisplayDiagnostic(stall)
+            log += "\n\(stall)"
+        }
+        guard frame == nil else { return }
         let elapsed = Date().timeIntervalSince(displayStartedAt)
 
         // A ROM whose replacement kernel never writes one serial byte is not
@@ -1251,6 +1258,7 @@ final class QemuRunner: ObservableObject {
                 advanceBootStage(.initStarted)
             }
             if serial.contains("sys.boot_completed=1") || serial.contains("Boot completed") || serial.contains("init: starting service 'bootanim'") {
+                frameWatchdog.markBootCompleted(at: Date())
                 advanceBootStage(.bootCompleted)
                 displayPhase = .androidUI
             }

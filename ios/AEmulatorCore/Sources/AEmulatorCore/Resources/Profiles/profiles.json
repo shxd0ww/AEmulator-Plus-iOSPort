@@ -71,7 +71,10 @@
         "heapGrowthLimitMB": 96,
         "snapshotEnabled": true,
         "heartbeatSeconds": 5
-      }
+      },
+      "defaultDisplayWidth": 1080,
+      "defaultDisplayHeight": 1920,
+      "defaultDisplayDensity": 320
     },
     {
       "id": "android-aarch64-uefi-ramfb",
@@ -143,7 +146,10 @@
         "heapGrowthLimitMB": 96,
         "snapshotEnabled": true,
         "heartbeatSeconds": 5
-      }
+      },
+      "defaultDisplayWidth": 1080,
+      "defaultDisplayHeight": 1920,
+      "defaultDisplayDensity": 320
     },
     {
       "id": "android-arm32-virt",
@@ -215,7 +221,10 @@
         "heapGrowthLimitMB": 96,
         "snapshotEnabled": true,
         "heartbeatSeconds": 5
-      }
+      },
+      "defaultDisplayWidth": 480,
+      "defaultDisplayHeight": 800,
+      "defaultDisplayDensity": 240
     },
     {
       "id": "android-x86_64-pc",
@@ -283,7 +292,10 @@
         "heapGrowthLimitMB": 96,
         "snapshotEnabled": true,
         "heartbeatSeconds": 5
-      }
+      },
+      "defaultDisplayWidth": 1024,
+      "defaultDisplayHeight": 768,
+      "defaultDisplayDensity": 160
     }
   ]
 }

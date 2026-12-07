@@ -95,11 +95,14 @@ patch(
                                   size_t count, loff_t *ppos)
 {
     struct virtio_gpu_fbdev *vfbdev = info->par;
+    u64 started = ktime_get_ns();
     ssize_t ret = fb_sys_write(info, buf, count, ppos);
     if (ret > 0) {
         virtio_gpu_dirty_update(&vfbdev->vgfb, false, 0, 0,
                                 info->var.xres, info->var.yres);
     }
+    pr_info_ratelimited("aemu-fb: write bytes=%zu ret=%zd dur_us=%llu\n",
+                        count, ret, div_u64(ktime_get_ns() - started, 1000));
     return ret;
 }
 
@@ -107,12 +110,15 @@ static int virtio_gpu_fb_pan_display(struct fb_var_screeninfo *var,
                                      struct fb_info *info)
 {
     struct virtio_gpu_fbdev *vfbdev = info->par;
+    u64 started = ktime_get_ns();
     int ret = drm_fb_helper_pan_display(var, info);
     if (!ret) {
         virtio_gpu_dirty_update(&vfbdev->vgfb, true, 0, 0,
                                 info->var.xres, info->var.yres);
         schedule_delayed_work(&vfbdev->work, VIRTIO_GPU_FBCON_POLL_PERIOD);
     }
+    pr_info_ratelimited("aemu-fb: pan ret=%d dur_us=%llu\n",
+                        ret, div_u64(ktime_get_ns() - started, 1000));
     return ret;
 }
 

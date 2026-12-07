@@ -136,6 +136,60 @@ public struct RomSettings: Codable, Equatable, Sendable {
         showFrame = false
     }
 
+    /// Fill a zero (automatic) geometry from the ROM's own build.prop, then
+    /// from the hardware profile's phone-era default. Explicit user values
+    /// always win. The same numbers feed QEMU's xres/yres and the kernel
+    /// `video=` argument so SurfaceFlinger, gralloc and the app agree.
+    public func resolvingAutomaticDisplay(profile: HardwareProfile, buildProp: String?) -> RomSettings {
+        var value = self
+        var props: [String: String] = [:]
+        for line in (buildProp ?? "").split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+            let raw = String(trimmed[trimmed.index(after: equals)...]).trimmingCharacters(in: .whitespaces)
+            props[key] = raw
+        }
+        func integer(_ keys: [String]) -> Int? {
+            for key in keys {
+                if let value = props[key].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), value > 0 {
+                    return value
+                }
+            }
+            return nil
+        }
+        if value.density <= 0 {
+            value.density = integer(["ro.sf.lcd_density", "qemu.sf.lcd_density", "ro.sf.lcd_density"])
+                ?? profile.defaultDisplayDensity ?? 240
+        }
+        if value.width <= 0 || value.height <= 0 {
+            let width = integer(["ro.sf.lcd_width", "persist.sys.resolution.width"])
+            let height = integer(["ro.sf.lcd_height", "persist.sys.resolution.height"])
+            if let width, let height {
+                value.width = value.width > 0 ? value.width : width
+                value.height = value.height > 0 ? value.height : height
+            } else {
+                // Density is the most reliable signal in pre-4.0 ROMs. A
+                // 160-dpi device is a lean 320x480 phone; 240-dpi is 480x800.
+                let inferred: (Int, Int)
+                switch value.density {
+                case ...160: inferred = (320, 480)
+                case ...240: inferred = (480, 800)
+                case ...320: inferred = (720, 1280)
+                default: inferred = (1080, 1920)
+                }
+                let hasRomGeometry = props.keys.contains("ro.sf.lcd_density")
+                    || props.keys.contains("qemu.sf.lcd_density")
+                let fallback = hasRomGeometry
+                    ? inferred
+                    : (profile.defaultDisplayWidth ?? inferred.0, profile.defaultDisplayHeight ?? inferred.1)
+                if value.width <= 0 { value.width = fallback.0 }
+                if value.height <= 0 { value.height = fallback.1 }
+            }
+        }
+        return value
+    }
+
     public var resolution: DisplayResolution {
         DisplayResolution(width: width, height: height)
     }

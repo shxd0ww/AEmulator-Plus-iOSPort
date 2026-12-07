@@ -10,6 +10,35 @@ final class RomSettingsTests: XCTestCase {
         XCTAssertEqual(DisplayResolution.all.first, .automatic)
     }
 
+    func testAutomaticDisplayUsesRomBuildPropDensity() throws {
+        let profile: HardwareProfile = try XCTUnwrap(HardwareProfileStore.builtIn.first { $0.id == "android-arm32-virt" })
+        let resolved = RomSettings().resolvingAutomaticDisplay(
+            profile: profile,
+            buildProp: "ro.sf.lcd_density=120\nro.product.model=HTC Wildfire\n"
+        )
+        XCTAssertEqual(resolved.width, 320)
+        XCTAssertEqual(resolved.height, 480)
+        XCTAssertEqual(resolved.density, 120)
+    }
+
+    func testAutomaticDisplayKeepsExplicitGeometry() throws {
+        let profile: HardwareProfile = try XCTUnwrap(HardwareProfileStore.builtIn.first { $0.id == "android-arm32-virt" })
+        var settings = RomSettings()
+        settings.width = 540
+        settings.height = 960
+        let resolved = settings.resolvingAutomaticDisplay(profile: profile, buildProp: "ro.sf.lcd_density=120\n")
+        XCTAssertEqual(resolved.width, 540)
+        XCTAssertEqual(resolved.height, 960)
+    }
+
+    func testAutomaticDisplayFallsBackToProfileWithoutBuildProp() throws {
+        let profile: HardwareProfile = try XCTUnwrap(HardwareProfileStore.builtIn.first { $0.id == "android-arm32-virt" })
+        let resolved = RomSettings().resolvingAutomaticDisplay(profile: profile, buildProp: nil)
+        XCTAssertEqual(resolved.width, 480)
+        XCTAssertEqual(resolved.height, 800)
+        XCTAssertEqual(resolved.density, 240)
+    }
+
     func testAspectRatioUsesConfiguredWidthAndHeight() {
         var settings = RomSettings()
         XCTAssertNil(settings.aspectRatio)

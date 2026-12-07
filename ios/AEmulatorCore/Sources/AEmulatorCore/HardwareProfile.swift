@@ -86,6 +86,10 @@ public struct HardwareProfile: Codable, Equatable, Identifiable, Sendable {
     public var memoryMB: Int
     public var cpuCores: Int
     public var displayDevice: String
+    /// Phone-era default when the ROM's build.prop has no usable geometry.
+    public var defaultDisplayWidth: Int?
+    public var defaultDisplayHeight: Int?
+    public var defaultDisplayDensity: Int?
     public var fallbackDisplayDevice: String?
     public var devices: [String]
     public var accel: String
@@ -286,7 +290,8 @@ public enum HardwareProfileStore {
         HardwareProfile(
             id: "android-aarch64-virt", title: "AArch64 Android / virt", architecture: .arm64,
             machine: "virt", cpu: "max", gicVersion: 3, memoryMB: 2048, cpuCores: 2,
-            displayDevice: "virtio-gpu-pci,id=video0", fallbackDisplayDevice: "ramfb",
+            displayDevice: "virtio-gpu-pci,id=video0", defaultDisplayWidth: 1080, defaultDisplayHeight: 1920,
+            defaultDisplayDensity: 320, fallbackDisplayDevice: "ramfb",
             devices: ["qemu-xhci", "usb-tablet", "virtio-blk-pci,drive=system,id=system",
                       "virtio-blk-pci,drive=data,id=data", "virtio-net-pci,netdev=net0",
                       "virtio-rng-pci", "virtio-keyboard-pci", "virtio-tablet-pci", "virtio-serial-pci"],
@@ -296,7 +301,8 @@ public enum HardwareProfileStore {
         HardwareProfile(
             id: "android-aarch64-uefi-ramfb", title: "AArch64 Android / UEFI + ramfb", architecture: .arm64,
             machine: "virt", firmware: .uefi, cpu: "max", gicVersion: 3, memoryMB: 2048, cpuCores: 2,
-            displayDevice: "ramfb", fallbackDisplayDevice: "virtio-gpu-pci,id=video0",
+            displayDevice: "ramfb", defaultDisplayWidth: 1080, defaultDisplayHeight: 1920,
+            defaultDisplayDensity: 320, fallbackDisplayDevice: "virtio-gpu-pci,id=video0",
             devices: ["qemu-xhci", "usb-tablet", "virtio-blk-pci,drive=system,id=system",
                       "virtio-blk-pci,drive=data,id=data", "virtio-net-pci,netdev=net0",
                       "virtio-rng-pci", "virtio-keyboard-pci", "virtio-tablet-pci", "virtio-serial-pci"],
@@ -306,7 +312,8 @@ public enum HardwareProfileStore {
         HardwareProfile(
             id: "android-arm32-virt", title: "ARMv7 Android / virt", architecture: .arm,
             machine: "virt", cpu: "cortex-a15", gicVersion: 2, memoryMB: 1024, cpuCores: 2,
-            displayDevice: "virtio-gpu-pci,id=video0", fallbackDisplayDevice: "ramfb",
+            displayDevice: "virtio-gpu-pci,id=video0", defaultDisplayWidth: 480, defaultDisplayHeight: 800,
+            defaultDisplayDensity: 240, fallbackDisplayDevice: "ramfb",
             devices: ["qemu-xhci", "usb-tablet", "virtio-blk-pci,drive=system,id=system",
                       "virtio-blk-pci,drive=data,id=data", "virtio-net-pci,netdev=net0",
                       "virtio-rng-pci", "virtio-keyboard-pci", "virtio-tablet-pci", "virtio-serial-pci"],
@@ -316,7 +323,8 @@ public enum HardwareProfileStore {
         HardwareProfile(
             id: "android-x86_64-pc", title: "x86_64 Android / pc", architecture: .x86_64,
             machine: "pc", cpu: "max", gicVersion: 0, memoryMB: 2048, cpuCores: 2,
-            displayDevice: "VGA,id=video0", fallbackDisplayDevice: "virtio-vga",
+            displayDevice: "VGA,id=video0", defaultDisplayWidth: 1024, defaultDisplayHeight: 768,
+            defaultDisplayDensity: 160, fallbackDisplayDevice: "virtio-vga",
             devices: ["qemu-xhci", "usb-tablet", "virtio-blk-pci,drive=system,id=system",
                       "virtio-net-pci,netdev=net0", "virtio-rng-pci"],
             accel: "tcg,thread=multi,tb-size=128", kernelFamily: "android-x86-4.19",

@@ -453,6 +453,57 @@ static void reset_dalvik_cache_if_requested(void) {
     }
 }
 
+static void skip_surfaceflinger_barrier_wait(void) {
+    const char *source = "/system/lib/libsurfaceflinger.so";
+    int in = open(source, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return;
+    struct stat st;
+    if (fstat(in, &st) != 0 || st.st_size < 4096 || st.st_size > (32 * 1024 * 1024)) {
+        close(in);
+        return;
+    }
+    size_t size = (size_t)st.st_size;
+    unsigned char *buf = malloc(size);
+    if (!buf) { close(in); return; }
+    size_t got = 0;
+    while (got < size) {
+        ssize_t n = read(in, buf + got, size - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(in);
+    if (got != size) { free(buf); return; }
+
+    /* SurfaceFlinger::onFirstRef(): run() then mReadyToRunBarrier.wait().
+     * Older AOSP releases never wake this futex under TCG, so publish()
+     * never reaches servicemanager. NOP the wait; newer releases publish
+     * before the barrier anyway. */
+    static const unsigned char sig[6] = {0xb1, 0x20, 0x83, 0x00, 0xe8, 0x18};
+    size_t hits = 0, hit = 0;
+    for (size_t i = 0; i + sizeof(sig) + 4 <= size; i++) {
+        if (memcmp(buf + i, sig, sizeof(sig)) == 0) { hits++; hit = i; }
+    }
+    if (hits != 1) { free(buf); return; }
+    unsigned char *bl = buf + hit + sizeof(sig);
+    if ((bl[0] & 0xf8) != 0xf0 || (bl[1] & 0xc0) != 0xc0) { free(buf); return; }
+    bl[0] = 0x00; bl[1] = 0xbf; bl[2] = 0x00; bl[3] = 0xbf;
+
+    mkdir_p("/tmp/lib", 0755);
+    int out = open("/tmp/lib/libsurfaceflinger.so", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out >= 0) {
+        size_t off = 0;
+        while (off < size) {
+            ssize_t n = write(out, buf + off, size - off);
+            if (n <= 0) break;
+            off += (size_t)n;
+        }
+        close(out);
+        if (off == size && mount("/tmp/lib/libsurfaceflinger.so", source, NULL, MS_BIND, NULL) == 0)
+            klog("aemu-sf: skipped onFirstRef barrier wait\n");
+    }
+    free(buf);
+}
+
 static void install_virtual_hal_overlay(void) {
     char fbname[64] = {0};
     FILE *f = fopen("/sys/class/graphics/fb0/name", "r");
@@ -839,7 +890,8 @@ static void run_display_state_evidence(void) {
         "input keyevent 82 2>&1; input keyevent 3 2>&1; "
         "setprop persist.sys.stay_on 1 2>&1; echo awake-done");
     run_evidence_shell("display-power", "dumpsys power 2>&1");
-    run_evidence_shell("display-surfaceflinger", "dumpsys SurfaceFlinger 2>&1");
+    /* dumpsys SurfaceFlinger crashes SF when DisplayHardware is not ready. */
+    // run_evidence_shell("display-surfaceflinger", "dumpsys SurfaceFlinger 2>&1");
     run_evidence_shell("display-window", "dumpsys window 2>&1; dumpsys window policy 2>&1");
     run_evidence_shell("display-activity", "dumpsys activity 2>&1");
     run_evidence_shell("display-props",
@@ -874,7 +926,10 @@ static void run_zygote_evidence(void) {
         "getprop init.svc.zygote; getprop init.svc.app_process; "
         "getprop sys.boot_completed; getprop ro.build.version.sdk; "
         "getprop dalvik.vm.heapsize; getprop dalvik.vm.heapgrowthlimit; "
-        "getprop dalvik.vm.execution-mode; getprop ro.build.type");
+        "getprop dalvik.vm.execution-mode; getprop ro.build.type; "
+        "setprop service.bootanim.exit 1 2>&1; stop bootanim 2>&1; "
+        "setprop ctl.stop bootanim 2>&1; echo SF-MAPS; cat /proc/88/maps 2>&1; "
+        "echo SERVICE-LIST; service list 2>&1");
     run_evidence_shell("zygote-sockets",
         "ps; cat /proc/net/unix; cat /proc/mounts; cat /proc/meminfo");
     run_evidence_shell("zygote-logcat",
@@ -892,6 +947,16 @@ static void run_zygote_strace(void) {
         "if command -v strace >/dev/null 2>&1; then "
         "timeout 3 strace -f -tt -s 200 -p $(pidof zygote) 2>&1 | tail -200; "
         "else echo strace-unavailable; fi");
+}
+
+static void run_surfaceflinger_strace(void) {
+    static int done;
+    if (done || read_uptime() < 90) return;
+    done = 1;
+    run_evidence_shell("surfaceflinger-strace",
+        "for d in /proc/[0-9]*; do c=$(cat $d/comm 2>/dev/null); "
+        "case \"$c\" in surfaceflinger) "
+        "/system/xbin/strace -f -tt -s 120 -p ${d##*/} -o /dev/console & ;; esac; done");
 }
 
 static void run_boot_evidence(void) {
@@ -1170,7 +1235,7 @@ static void log_thread_pc(const char *name) {
         struct dirent *te;
         while ((te = readdir(td)) != NULL) {
             if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
-            char tcomm[64] = {0}, stat[512] = {0}, syscall[256] = {0};
+            char tcomm[64] = {0}, stat[512] = {0}, syscall[256] = {0}, wchan[128] = {0};
             snprintf(path, sizeof(path), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
             f = fopen(path, "r");
             if (f) { if (fgets(tcomm, sizeof(tcomm), f)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(f); }
@@ -1180,16 +1245,189 @@ static void log_thread_pc(const char *name) {
             snprintf(path, sizeof(path), "/proc/%s/task/%s/syscall", de->d_name, te->d_name);
             f = fopen(path, "r");
             if (f) { (void)fgets(syscall, sizeof(syscall), f); fclose(f); }
-            klog("aemu-thread-pc: comm=%s tid=%s stat=%s syscall=%s\n", tcomm, te->d_name, stat, syscall);
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/wchan", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { (void)fgets(wchan, sizeof(wchan), f); fclose(f); }
+            char state = '?'; unsigned long utime = 0, stime = 0;
+            char *rp = strrchr(stat, ')');
+            if (rp) sscanf(rp + 2, "%c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu",
+                           &state, &utime, &stime);
+            klog("aemu-thread-pc: comm=%s tid=%s state=%c utime=%lu stime=%lu stat=%s syscall=%s wchan=%s\n",
+                 tcomm, te->d_name, state, utime, stime, stat, syscall, wchan);
         }
         closedir(td);
     }
     closedir(dir);
 }
 
+static void log_unix_socket_for(const char *label, const char *target) {
+    const char *open = strstr(target, "socket:[");
+    if (!open) return;
+    char inode[32];
+    snprintf(inode, sizeof(inode), "%s", open + 8);
+    char *close = strchr(inode, ']');
+    if (close) *close = 0;
+    FILE *f = fopen("/proc/net/unix", "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        if (strstr(line, inode)) klog("aemu-%s-socket: %s", label, line);
+    }
+    fclose(f);
+}
+
+static void log_socket_peers(const char *label, const char *inode) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char comm[64] = {0}, path[192], target[256];
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) { char *nl = strchr(comm, '\n'); if (nl) *nl = 0; }
+        fclose(f);
+        snprintf(path, sizeof(path), "/proc/%s/fd", de->d_name);
+        DIR *fd = opendir(path);
+        if (!fd) continue;
+        struct dirent *fe;
+        while ((fe = readdir(fd)) != NULL) {
+            if (fe->d_name[0] == '.') continue;
+            snprintf(path, sizeof(path), "/proc/%s/fd/%s", de->d_name, fe->d_name);
+            ssize_t n = readlink(path, target, sizeof(target) - 1);
+            if (n <= 0) continue;
+            target[n] = 0;
+            if (strstr(target, inode))
+                klog("aemu-%s-peer: pid=%s comm=%s fd=%s -> %s\n",
+                     label, de->d_name, comm, fe->d_name, target);
+        }
+        closedir(fd);
+    }
+    closedir(dir);
+}
+
+static void dump_task_syscalls_direct(const char *name, const char *label) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[160], comm[64] = {0};
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) { char *nl = strchr(comm, '\n'); if (nl) *nl = 0; }
+        fclose(f);
+        if (strcmp(comm, name) != 0) continue;
+        snprintf(path, sizeof(path), "/proc/%s/task", de->d_name);
+        DIR *td = opendir(path);
+        if (!td) continue;
+        struct dirent *te;
+        while ((te = readdir(td)) != NULL) {
+            if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
+            char tcomm[64] = {0}, stat[512] = {0}, syscall[256] = {0}, wchan[128] = {0};
+            char stack[1024] = {0};
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { if (fgets(tcomm, sizeof(tcomm), f)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(f); }
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/stat", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { (void)fgets(stat, sizeof(stat), f); fclose(f); }
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/syscall", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { (void)fgets(syscall, sizeof(syscall), f); fclose(f); }
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/wchan", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) { (void)fgets(wchan, sizeof(wchan), f); fclose(f); }
+            snprintf(path, sizeof(path), "/proc/%s/task/%s/stack", de->d_name, te->d_name);
+            f = fopen(path, "r");
+            if (f) {
+                size_t used = 0;
+                while (used + 1 < sizeof(stack) && fgets(stack + used, sizeof(stack) - used, f)) {
+                    used = strlen(stack);
+                }
+                fclose(f);
+            }
+            char state = '?'; unsigned long utime = 0, stime = 0;
+            char *rp = strrchr(stat, ')');
+            if (rp) sscanf(rp + 2, "%c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu",
+                           &state, &utime, &stime);
+            klog("aemu-%s: tid=%s comm=%s state=%c utime=%lu stime=%lu syscall=%s wchan=%s\n",
+                 label, te->d_name, tcomm, state, utime, stime, syscall, wchan);
+            for (int fd = 0; fd < 256; fd++) {
+                char linkpath[192], target[256];
+                snprintf(linkpath, sizeof(linkpath), "/proc/%s/fd/%d", de->d_name, fd);
+                ssize_t n = readlink(linkpath, target, sizeof(target) - 1);
+                if (n <= 0) continue;
+                target[n] = 0;
+                klog("aemu-%s-fd: %d -> %s\n", label, fd, target);
+                log_unix_socket_for(label, target);
+                const char *sock = strstr(target, "socket:[");
+                if (sock) {
+                    char inode[32];
+                    snprintf(inode, sizeof(inode), "%s", sock + 8);
+                    char *close = strchr(inode, ']');
+                    if (close) *close = 0;
+                    log_socket_peers(label, inode);
+                }
+            }
+            if (stack[0]) klog("aemu-%s-stack: tid=%s %s", label, te->d_name, stack);
+            char status[256];
+            snprintf(status, sizeof(status), "/proc/%s/status", de->d_name);
+            f = fopen(status, "r");
+            if (f) {
+                char line[256];
+                while (fgets(line, sizeof(line), f)) {
+                    if (!strncmp(line, "Name:", 5) || !strncmp(line, "State:", 6) ||
+                        !strncmp(line, "Threads:", 8) || !strncmp(line, "SigQ:", 5) ||
+                        !strncmp(line, "SigPnd:", 7) || !strncmp(line, "ShdPnd:", 7))
+                        klog("aemu-%s-status: %s", label, line);
+                }
+                fclose(f);
+            }
+            char maps[256];
+            snprintf(maps, sizeof(maps), "/proc/%s/maps", de->d_name);
+            f = fopen(maps, "r");
+            if (f) {
+                char line[512];
+                while (fgets(line, sizeof(line), f)) {
+                    if (strstr(line, "libEGL") || strstr(line, "libgsl") ||
+                        strstr(line, "gralloc") || strstr(line, "libbinder") ||
+                        strstr(line, "libsurfaceflinger") || strstr(line, "libui.so"))
+                        klog("aemu-%s-maps: %s", label, line);
+                }
+                fclose(f);
+            }
+        }
+        closedir(td);
+    }
+    closedir(dir);
+}
+
+static void run_sf_stall_evidence(void) {
+    static int last_uptime = -1;
+    static int sysrq_done;
+    int uptime = read_uptime();
+    if (uptime < 60 || (last_uptime >= 0 && uptime - last_uptime < 10)) return;
+    last_uptime = uptime;
+    dump_task_syscalls_direct("surfaceflinger", "sf-task");
+    if (!sysrq_done && uptime >= 90) {
+        sysrq_done = 1;
+        int fd = open("/proc/sysrq-trigger", O_WRONLY);
+        if (fd >= 0) {
+            (void)write(fd, "t", 1);
+            close(fd);
+            boot_marker("AEMU: sysrq task dump requested\n");
+        }
+    }
+}
+
 static void heartbeat_loop(void) {
     int dmesg_started = 0;
     int display_restarted = 0;
+    int zygote_started = 0;
+    int sf_seen_at = 0;
     int boot_announced = 0;
     for (;;) {
         ensure_dev_aliases();
@@ -1198,6 +1436,17 @@ static void heartbeat_loop(void) {
             spawn_to_console("/system/bin/toolbox", args);
             display_restarted = 1;
             boot_marker("AEMU: requested surfaceflinger start\n");
+        }
+        if (display_restarted && !zygote_started && read_uptime() >= 16) {
+            if (system("/system/bin/service check SurfaceFlinger >/dev/null 2>&1") == 0) {
+                if (!sf_seen_at) sf_seen_at = read_uptime();
+                if (read_uptime() >= sf_seen_at + 8) {
+                    char *args[] = {"toolbox", "setprop", "aemu.display.ready3", "1", NULL};
+                    spawn_to_console("/system/bin/toolbox", args);
+                    zygote_started = 1;
+                    boot_marker("AEMU: SurfaceFlinger ready, starting zygote\n");
+                }
+            }
         }
         if (!boot_announced && boot_completed()) {
             boot_marker("AEMU: sys.boot_completed=1\n");
@@ -1210,7 +1459,9 @@ static void heartbeat_loop(void) {
         }
         fb_pan_tick();
         if (cmdline_has("aemu.evidence=1")) {
+            run_sf_stall_evidence();
             run_zygote_evidence();
+            // run_surfaceflinger_strace();
             dump_framebuffer_evidence();
             run_fb_evidence_shell();
             run_display_state_evidence();
@@ -1394,6 +1645,7 @@ int main(int argc, char **argv) {
     (void)chmod("/dev/kmsg", 0666);
     ensure_dev_aliases();
     reset_dalvik_cache_if_requested();
+    skip_surfaceflinger_barrier_wait();
     install_virtual_hal_overlay();
     check_binder();
     start_log_readers();

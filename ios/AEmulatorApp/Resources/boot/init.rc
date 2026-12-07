@@ -44,6 +44,8 @@ on boot
 
 on property:aemu.display.ready2=1
     start surfaceflinger
+
+on property:aemu.display.ready3=1
     start zygote
     start bootanim
 

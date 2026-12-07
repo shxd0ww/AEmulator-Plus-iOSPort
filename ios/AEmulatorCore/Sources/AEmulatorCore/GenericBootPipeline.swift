@@ -67,6 +67,7 @@ public enum GenericBootPipeline {
         var ramdiskEntries: [CpioEntry]
         var bootCommandLine: String
         var hardware: String?
+        var buildProp: String? = nil
     }
 
     private struct Archive {
@@ -91,7 +92,7 @@ public enum GenericBootPipeline {
         let selectedProfile = HardwareProfileStore.select(for: report)
         let effective = selectedProfile.effective(acceleration: acceleration, settings: settings)
         let profile = effective.profile
-        let settings = effective.settings
+        var settings = effective.settings
         let tuning = effective.tuning
         let kernel = KernelMatrix.select(for: report)
         var notes = report.findings
@@ -107,7 +108,9 @@ public enum GenericBootPipeline {
 
         if report.format == .androidX86ISO {
             let empty = Userland(entries: [], read: { _ in Data() }, directImage: nil,
-                                 vendorInit: nil, ramdiskEntries: [], bootCommandLine: "", hardware: hardware)
+                                 vendorInit: nil, ramdiskEntries: [], bootCommandLine: "", hardware: hardware,
+                                 buildProp: nil)
+            settings = settings.resolvingAutomaticDisplay(profile: profile, buildProp: nil)
             let initrd = try makeInitrd(outputDirectory: outputDirectory, userland: empty, assets: assets,
                                         hardware: hardware, tuning: tuning, settings: settings,
                                         nonFatalCriticalServices: settings.nonFatalCriticalServices ?? true)
@@ -119,6 +122,7 @@ public enum GenericBootPipeline {
         }
 
         var userland = try extractUserland(romURL: romURL, report: report, outputDirectory: outputDirectory)
+        settings = settings.resolvingAutomaticDisplay(profile: profile, buildProp: userland.buildProp)
         applyBootTuning(&userland, tuning: tuning, settings: settings)
         let systemImage: URL
         if let direct = userland.directImage {
@@ -158,7 +162,7 @@ public enum GenericBootPipeline {
             return try extractImageContainer(romURL: romURL, report: report, outputDirectory: outputDirectory)
         case .androidX86ISO:
             return Userland(entries: [], read: { _ in Data() }, directImage: nil, vendorInit: nil,
-                            ramdiskEntries: [], bootCommandLine: "", hardware: nil)
+                            ramdiskEntries: [], bootCommandLine: "", hardware: nil, buildProp: nil)
         case .unknown:
             throw GenericBootError.unsupported("the file type was not recognised")
         }
@@ -215,6 +219,15 @@ public enum GenericBootPipeline {
                                         size: archive.size, isDirectory: archive.isDirectory,
                                         script: script, readArchive: { try? archive.read($0) })
         if !entries.isEmpty {
+            let propEntry = entries.first {
+                let lower = $0.path.lowercased()
+                return lower == "build.prop" || lower.hasSuffix("/build.prop")
+            }
+            var buildProp: String?
+            if let propEntry {
+                let data = propEntry.inlineData ?? (try? archive.read(nameForSystemEntry(propEntry, names: archive.names)))
+                buildProp = data.flatMap { String(data: $0, encoding: .utf8) }
+            }
             return Userland(entries: entries,
                             read: { entry in
                                 if let inline = entry.inlineData { return inline }
@@ -223,7 +236,7 @@ public enum GenericBootPipeline {
                             },
                             directImage: nil, vendorInit: vendorInit, vendorUeventd: vendorUeventd,
                             ramdiskEntries: ramdiskEntries,
-                            bootCommandLine: commandLine, hardware: hardware)
+                            bootCommandLine: commandLine, hardware: hardware, buildProp: buildProp)
         }
         if let imageName = archive.names.first(where: { isSystemImageName($0) }),
            let data = try? archive.read(imageName) {
@@ -447,6 +460,12 @@ public enum GenericBootPipeline {
             return !managed.contains(key)
         }.joined(separator: "\n")
         properties += "\n" + overrides.joined(separator: "\n") + "\n"
+        // init.rc starts surfaceflinger as its own service. system_init() in
+        // system_server would otherwise instantiate a second SurfaceFlinger,
+        // and the duplicate publish blocks the real service registration.
+        if initRC.contains("service surfaceflinger") {
+            properties += "system_init.startsurfaceflinger=0\n"
+        }
         extra.append(CpioEntry(name: "default.prop", mode: 0o100644, data: Data(properties.utf8)))
         if let ueventd = userland.vendorUeventd {
             extra.append(CpioEntry(name: "sbin/ueventd", mode: 0o100750, data: ueventd))
@@ -475,7 +494,7 @@ public enum GenericBootPipeline {
         if !isExt2 {
             try? fm.removeItem(at: url)
             try SystemImageBuilder.build(entries: [], read: { _ in Data() }, to: url,
-                                         minimumBytes: 64 * 1024 * 1024)
+                                         minimumBytes: 512 * 1024 * 1024)
         }
         return url
     }

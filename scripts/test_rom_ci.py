@@ -171,6 +171,14 @@ class WorkflowTests(unittest.TestCase):
         text = "\n".join(str(step.get("run", "")) for step in steps)
         self.assertIn("Payload/AEmulator.app/AEmulator", text)
         self.assertIn("Payload/AEmulator.app/Info.plist", text)
+        self.assertIn("Payload/AEmulator.app/vmlinuz-arm32", text)
+        self.assertIn("Payload/AEmulator.app/aemu-init", text)
+        self.assertIn("Payload/AEmulator.app/init.rc", text)
+        self.assertIn("Payload/AEmulator.app/rom-catalog.json", text)
+        self.assertIn("qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu", text)
+        self.assertIn("virglrenderer.1.framework/virglrenderer.1", text)
+        self.assertIn("_CodeSignature", text)
+        self.assertIn("embedded.mobileprovision", text)
         self.assertIn("AEmulator-unsigned.ipa", text)
         self.assertNotIn("BUILD_CERTIFICATE_BASE64", text)
 
@@ -183,6 +191,12 @@ class ArmForkTLSTest(unittest.TestCase):
         fixture = ROOT / "native/arm32_init/tls_fork_fixture.c"
         self.assertTrue(fixture.exists())
         self.assertIn("errno = ENOENT", fixture.read_text())
+
+    def test_fb_patch_records_stall_evidence(self):
+        source = (ROOT / "scripts/patch-arm32-fbdev.py").read_text()
+        self.assertIn("aemu-fb: write", source)
+        self.assertIn("aemu-fb: pan", source)
+        self.assertIn("div_u64(ktime_get_ns() - started, 1000)", source)
 
 
 if __name__ == "__main__":

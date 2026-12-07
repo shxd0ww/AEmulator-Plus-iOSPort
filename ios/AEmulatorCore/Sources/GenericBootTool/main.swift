@@ -48,10 +48,10 @@ struct GenericBootTool {
                 "machine": prepared.profile.machine,
                 "cpu": prepared.profile.cpu,
                 "display_device": prepared.profile.displayDevice,
-                "graphics_stage": settings.activeGraphicsStage.rawValue,
-                "width": settings.width,
-                "height": settings.height,
-                "density": settings.density,
+                "graphics_stage": prepared.settings.activeGraphicsStage.rawValue,
+                "width": prepared.settings.width,
+                "height": prepared.settings.height,
+                "density": prepared.settings.density,
                 "notes": prepared.notes,
             ]
             let json = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])

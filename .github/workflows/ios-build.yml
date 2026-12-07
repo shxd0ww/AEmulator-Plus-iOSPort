@@ -168,6 +168,10 @@ jobs:
           rm -rf build/Payload build/AEmulator-unsigned.ipa
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
+          # The app is intentionally unsigned. Remove signatures copied from
+          # prebuilt frameworks so sideload tools apply one consistent signature.
+          find build/Payload -type d -name _CodeSignature -prune -exec rm -rf {} +
+          find build/Payload -name embedded.mobileprovision -delete
           cd build
           /usr/bin/zip -qry AEmulator-unsigned.ipa Payload
 
@@ -180,7 +184,21 @@ jobs:
           grep -qx 'Payload/AEmulator.app/AEmulator' ipa-list.txt
           grep -qx 'Payload/AEmulator.app/Info.plist' ipa-list.txt
           grep -q '^Payload/AEmulator.app/' ipa-list.txt
-          echo "AEmulator-unsigned.ipa contains Payload/AEmulator.app/AEmulator and Payload/AEmulator.app/Info.plist"
+          for required in \
+            Payload/AEmulator.app/vmlinuz-arm32 \
+            Payload/AEmulator.app/aemu-init \
+            Payload/AEmulator.app/init.rc \
+            Payload/AEmulator.app/rom-catalog.json \
+            Payload/AEmulator.app/qemu/bios.bin \
+            Payload/AEmulator.app/Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu \
+            Payload/AEmulator.app/Frameworks/qemu-x86_64-softmmu.framework/qemu-x86_64-softmmu \
+            Payload/AEmulator.app/Frameworks/virglrenderer.1.framework/virglrenderer.1 \
+            Payload/AEmulator.app/Frameworks/epoxy.0.framework/epoxy.0; do
+            grep -qx "$required" ipa-list.txt || { echo "missing $required" >&2; exit 1; }
+          done
+          ! grep -q '_CodeSignature/' ipa-list.txt
+          ! grep -q 'embedded.mobileprovision' ipa-list.txt
+          echo "AEmulator-unsigned.ipa payload is complete and unsigned"
           unzip -l AEmulator-unsigned.ipa | head -30
 
       - name: Upload unsigned IPA

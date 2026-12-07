@@ -181,3 +181,25 @@ ROM reaching its own home screen remains unverified.
   `python3 scripts/rom_boot_proof.py --prepared <prepared.json> --rom <cm7.zip> --work /tmp/aemu-cm7/proof --timeout 60 --expected boots-to-launcher`.
   A green result needs `guest_framebuffer_verdict != guest-framebuffer-blank`
   and `guest_valid_frame_count > 0`, plus `sys.boot_completed=1` or a launcher.
+
+## CM7 ARM32 boot sequencing fixes (Dec 2026)
+
+- `SurfaceFlinger::onFirstRef()` blocks in `mReadyToRunBarrier.wait()`. The
+  generic runtime patch in `aemu_init.c` detects the `Barrier::wait` call site
+  and skips it; without the skip SF never publishes `SurfaceFlinger` and
+  `system_server` later dies dereferencing a null `ComposerService`.
+- `init.rc` now starts `surfaceflinger` on `aemu.display.ready2`, and starts
+  `zygote`/`bootanim` only on `aemu.display.ready3`. `aemu-init` sets ready3
+  after `service check SurfaceFlinger` succeeds plus an 8 s settle delay. This
+  removes the race where system_server asked for the composer before SF had
+  registered.
+- Do not run `dumpsys SurfaceFlinger` during bring-up evidence: CM7's
+  `SurfaceFlinger::dump` calls `DisplayHardwareBase::setCanDraw` with a null
+  display hardware and SIGSEGVs SF. The diagnostic is disabled in
+  `aemu_init.c`; use `service list`/`ps` instead.
+- The first-boot data image was 64 MB and filled during dexopt
+  (`No space left on device`, dexopt flock stalls). `makeDataImage` now builds
+  512 MB. This is generic for any ROM with a normal system partition.
+- `system_init.startsurfaceflinger=0` is written whenever the generated
+  `init.rc` defines the `surfaceflinger` service, preventing system_server from
+  instantiating a second SF instance.
