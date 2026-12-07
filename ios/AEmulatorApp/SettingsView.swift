@@ -30,6 +30,35 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    let report = EngineStatusRegistry.report
+                    LabeledContent("Current milestone", value: report.current?.id ?? "complete")
+                    ForEach(report.milestones) { milestone in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text("\(milestone.id) \(milestone.title)")
+                                    .font(.subheadline)
+                                Spacer()
+                                Text(milestone.state.rawValue)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(milestone.state == .proven ? .green : .orange)
+                            }
+                            Text(milestone.evidence)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if let blocker = milestone.blocker {
+                                Text("Blocker: \(blocker)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Engine status")
+                } footer: {
+                    Text("This list is generated from EngineStatusRegistry. A milestone is only marked proven when its named CI evidence exists.")
+                }
+
+                Section {
                     Picker("Renderer", selection: $model.renderer) {
                         ForEach(RendererBackend.allCases) { backend in
                             Text(backend.displayName).tag(backend)

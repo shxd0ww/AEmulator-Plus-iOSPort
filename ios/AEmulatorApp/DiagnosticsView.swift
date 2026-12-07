@@ -92,8 +92,9 @@ struct DiagnosticsView: View {
                 text += "\nEvidence:\n" + diagnosis.evidence.joined(separator: "\n")
             }
         }
+        text += "\n\nEngine status\n\(EngineStatusRegistry.report.diagnosticsText)"
         if !runner.vncStatus.isEmpty {
-            text += "\n\nEngine status\n\(runner.vncStatus)"
+            text += "\n\nQEMU engine status\n\(runner.vncStatus)"
         }
         if let framebufferError {
             text += "\n\nFramebuffer test\n\(framebufferError)"

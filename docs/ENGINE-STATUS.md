@@ -57,3 +57,38 @@ phase-0: JIT and interpreter passed twice
 phase-1: sandboxed openat/read/write passed twice
 phase-2: binder message-boundary transport passed
 ```
+
+## Milestone registry (Settings > Engine status)
+
+`EngineStatusRegistry` in `AEmulatorCore` is the source of truth for Settings >
+Engine status and the diagnostics report. A milestone is marked `proven` only
+when its named test or CI job exists. A blocked milestone is never hidden behind
+a boot frame from the full-system path.
+
+| Milestone | State | Evidence or blocker |
+| --- | --- | --- |
+| M0 ELF loader, sandboxed I/O, binder transport | proven | `AEmulatorCoreTests` and `native/ios_linux_abi/tests` |
+| M1 process model and full syscall surface | blocked | One ELF, fixed 16 MiB window, no fork/exec/wait4/clone, no signals |
+| M2 dynamic linker and relocations | blocked | Only `PT_LOAD`; no `PT_INTERP`, `PT_DYNAMIC`, REL/RELA or TLS |
+| M3 bionic and Android native runtime | blocked | No bionic ABI shim, pthread/TLS or property area |
+| M4 Android init and property service | blocked | User-mode path does not run the ROM init parser |
+| M5 binder userspace and servicemanager | blocked | Transport tested; driver semantics and service managers missing |
+| M6 HAL bridges | blocked | Only a framebuffer present callback exists |
+| M7 firmware-to-userland pipeline parity | blocked | Importer is full-system only |
+
+Selecting "User-mode engine (experimental)" reports the current blocked
+milestone and does not start QEMU. Selecting "Full-system QEMU" is the only path
+that can boot an imported ROM today.
+
+### Next milestone
+
+M1 starts with a real process table:
+
+1. `fork` copies the guest address space and file-descriptor table.
+2. `execve` loads a static ELF from the sandbox and replaces the image.
+3. `wait4` reaps children and returns the raw wait status.
+4. `clone` with `CLONE_VM` maps to a guest thread with a shared address space.
+5. Guest signal delivery and `rt_sigaction`/`rt_sigprocmask`.
+
+Each step needs a public-fixture binary and a macOS CI test before it is marked
+proven. ROM files are never committed.

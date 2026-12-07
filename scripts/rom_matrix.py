@@ -102,8 +102,10 @@ def run_one(item: dict[str, Any], args: argparse.Namespace, assets: Path, result
         "category": item["category"],
         "expected_result": item["expected_result"],
         "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
+        "engine": "system",
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "graphics_ladder": [],
+        "engine_status": "full-system-qemu",
     }
     fetch = subprocess.run(
         [str(ROOT / "scripts/fetch-rom.sh"), "--id", item["id"],
@@ -175,6 +177,8 @@ def run_one(item: dict[str, Any], args: argparse.Namespace, assets: Path, result
             final["name"] = item["name"]
             final["category"] = item["category"]
             final["expected_result"] = item["expected_result"]
+            final["engine"] = base["engine"]
+            final["engine_status"] = base["engine_status"]
             final["graphics_ladder"] = base["graphics_ladder"] + [{
                 "stage": stage, "result": final.get("status"),
                 "cause": final.get("cause"),

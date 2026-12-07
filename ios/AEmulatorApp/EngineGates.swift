@@ -23,7 +23,7 @@ struct UserModeEngine: EmulatorEngine {
         #if targetEnvironment(simulator)
         .unavailable(reason: "The in-process ARM engine is device-only. Build for an iPhone or iPad to link it.")
         #else
-        .unavailable(reason: "The in-process ARM engine is linked and has passed ELF, sandboxed file I/O and binder-transport tests. The Android bionic, init, binderd, HAL and firmware pipeline is not connected yet, so it cannot boot a ROM.")
+        EngineStatusRegistry.userModeAvailability
         #endif
     }
 
