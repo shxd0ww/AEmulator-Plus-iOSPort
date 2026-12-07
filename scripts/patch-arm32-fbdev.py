@@ -44,9 +44,10 @@ patch(
 \tdrm_fb_helper_fill_fix(info, fb->pitches[0], fb->format->depth);
 """,
     """\tinfo->screen_size = obj->gem_base.size;
-\t/* Old Android gralloc requires a non-zero smem_len to mmap fb0. */
-\tinfo->fix.smem_len = info->screen_size;
 \tdrm_fb_helper_fill_fix(info, fb->pitches[0], fb->format->depth);
+\t/* Old Android gralloc mmaps and clears smem_len. Expose only the visible
+\t * scanout so its initial memset does not clear the whole 4 MiB object. */
+\tinfo->fix.smem_len = info->fix.line_length * info->var.yres;
 """,
 )
 

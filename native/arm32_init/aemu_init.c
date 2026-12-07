@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <linux/fb.h>
+#include <stdint.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
@@ -360,8 +362,151 @@ static void ensure_binder_nodes(void) {
     (void)chmod("/dev/vndbinder", 0666);
 }
 
+
+static void ensure_block_nodes(void) {
+    DIR *dir = opendir("/sys/block");
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, "vd", 2) != 0) continue;
+        char sys[128], dev[80];
+        snprintf(sys, sizeof(sys), "/sys/block/%s/dev", entry->d_name);
+        FILE *f = fopen(sys, "r");
+        if (!f) continue;
+        unsigned major_no = 0, minor_no = 0;
+        int ok = fscanf(f, "%u:%u", &major_no, &minor_no) == 2;
+        fclose(f);
+        if (!ok) continue;
+        snprintf(dev, sizeof(dev), "/dev/%s", entry->d_name);
+        if (access(dev, F_OK) != 0) {
+            (void)mknod(dev, S_IFBLK | 0600, makedev(major_no, minor_no));
+        }
+        (void)chmod(dev, 0600);
+    }
+    closedir(dir);
+}
+
+
+static void ensure_input_nodes(void) {
+    mkdir_p("/dev/input", 0755);
+    DIR *dir = opendir("/sys/class/input");
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, "event", 5) != 0) continue;
+        char sys[160], dev[96];
+        snprintf(sys, sizeof(sys), "/sys/class/input/%s/dev", entry->d_name);
+        FILE *f = fopen(sys, "r");
+        if (!f) continue;
+        unsigned major_no = 0, minor_no = 0;
+        int ok = fscanf(f, "%u:%u", &major_no, &minor_no) == 2;
+        fclose(f);
+        if (!ok) continue;
+        snprintf(dev, sizeof(dev), "/dev/input/%s", entry->d_name);
+        if (access(dev, F_OK) != 0) {
+            (void)mknod(dev, S_IFCHR | 0600, makedev(major_no, minor_no));
+        }
+        (void)chmod(dev, 0600);
+    }
+    closedir(dir);
+}
+
+
+
+static int copy_file(const char *source, const char *target) {
+    int in = open(source, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return -1;
+    int out = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
+    if (out < 0) { close(in); return -1; }
+    char buf[8192];
+    ssize_t n;
+    while ((n = read(in, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out, buf + off, (size_t)(n - off));
+            if (w <= 0) { close(in); close(out); return -1; }
+            off += w;
+        }
+    }
+    close(in);
+    close(out);
+    return n < 0 ? -1 : 0;
+}
+
+static void install_virtual_hal_overlay(void) {
+    char fbname[64] = {0};
+    FILE *f = fopen("/sys/class/graphics/fb0/name", "r");
+    if (!f) return;
+    if (fgets(fbname, sizeof(fbname), f)) {
+        char *nl = strchr(fbname, '\n'); if (nl) *nl = 0;
+    }
+    fclose(f);
+    if (!strstr(fbname, "virtio") && !strstr(fbname, "drm")) return;
+    if (access("/system/lib/hw/gralloc.default.so", R_OK) != 0) return;
+
+    mkdir_p("/mnt/hw-orig", 0755);
+    mkdir_p("/tmp/hw", 0755);
+    if (mount("/system/lib/hw", "/mnt/hw-orig", NULL, MS_BIND, NULL) != 0) {
+        klog("aemu-hal: bind original failed: %s\n", strerror(errno));
+        return;
+    }
+    if (mount("tmpfs", "/tmp/hw", "tmpfs", 0, "mode=0755") != 0) {
+        klog("aemu-hal: tmpfs failed: %s\n", strerror(errno));
+        return;
+    }
+    DIR *dir = opendir("/mnt/hw-orig");
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        char source[192], target[192];
+        snprintf(source, sizeof(source), "/mnt/hw-orig/%s", entry->d_name);
+        snprintf(target, sizeof(target), "/tmp/hw/%s", entry->d_name);
+        (void)symlink(source, target);
+    }
+    closedir(dir);
+
+    char hardware[64] = {0};
+    FILE *cmdline = fopen("/proc/cmdline", "r");
+    if (cmdline) {
+        char line[1024];
+        if (fgets(line, sizeof(line), cmdline)) {
+            char *p = strstr(line, "androidboot.hardware=");
+            if (p) {
+                p += strlen("androidboot.hardware=");
+                size_t n = 0;
+                while (p[n] && p[n] != ' ' && p[n] != '\n' && n + 1 < sizeof(hardware)) {
+                    hardware[n] = p[n]; n++;
+                }
+                hardware[n] = 0;
+            }
+        }
+        fclose(cmdline);
+    }
+    const char *variants[] = {hardware, "default", "goldfish", "qsd8k", "msm7x30", ""};
+    for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
+        if (i > 0 && variants[i][0] && strcmp(variants[i], hardware) == 0) continue;
+        char variant[192];
+        if (variants[i][0])
+            snprintf(variant, sizeof(variant), "/tmp/hw/gralloc.%s.so", variants[i]);
+        else
+            snprintf(variant, sizeof(variant), "/tmp/hw/gralloc..so");
+        (void)unlink(variant);
+        if (copy_file("/mnt/hw-orig/gralloc.default.so", variant) == 0)
+            klog("aemu-hal: gralloc %s -> default\n", variants[i][0] ? variants[i] : "(empty)");
+        else
+            klog("aemu-hal: gralloc copy %s failed: %s\n", variant, strerror(errno));
+    }
+    if (mount("/tmp/hw", "/system/lib/hw", NULL, MS_BIND, NULL) != 0)
+        klog("aemu-hal: overlay bind failed: %s\n", strerror(errno));
+    else
+        klog("aemu-hal: overlay active for %s\n", hardware[0] ? hardware : "(empty)");
+}
+
 static void ensure_dev_aliases(void) {
     ensure_binder_nodes();
+    ensure_block_nodes();
+    ensure_input_nodes();
     if (access("/dev/console", F_OK) != 0)
         (void)mknod("/dev/console", S_IFCHR | 0600, makedev(5, 1));
     if (access("/dev/null", F_OK) != 0)
@@ -431,9 +576,198 @@ static void run_evidence_shell(const char *label, const char *command) {
         if (fd > STDERR_FILENO) close(fd);
     }
     dprintf(STDOUT_FILENO, "aemu-evidence: %s\n", label);
+    setenv("PATH", "/system/bin:/sbin:/bin:/usr/bin", 1);
     execl("/system/bin/sh", "sh", "-c", command, (char *)NULL);
     dprintf(STDOUT_FILENO, "aemu-evidence: %s: /system/bin/sh unavailable errno=%d\n", label, errno);
     _exit(127);
+}
+
+
+#define AEMU_FB_MAGIC "AEMUFB1"
+#define AEMU_FB_HEADER_SIZE 4096
+#define AEMU_FB_SLOT_SIZE (4u * 1024u * 1024u)
+#define AEMU_FB_SLOTS 8
+
+struct aemu_fb_header {
+    char magic[8];
+    uint32_t version;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t bpp;
+    uint32_t bytes;
+    uint32_t red_offset;
+    uint32_t green_offset;
+    uint32_t blue_offset;
+    uint32_t transp_offset;
+    uint32_t timestamp;
+    uint32_t slot;
+    uint32_t flags;
+} __attribute__((packed));
+
+static void log_fb_sysfs(const char *name) {
+    char path[160], value[512];
+    snprintf(path, sizeof(path), "/sys/class/graphics/fb0/%s", name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        klog("AEMU_FB_SYSFS %s=<missing>\n", name);
+        return;
+    }
+    ssize_t n = read(fd, value, sizeof(value) - 1);
+    close(fd);
+    if (n < 0) n = 0;
+    value[n] = 0;
+    for (ssize_t i = 0; i < n; i++) if (value[i] == '\n' || value[i] == '\r') value[i] = ' ';
+    klog("AEMU_FB_SYSFS %s=%s\n", name, value);
+}
+
+static const char *framebuffer_path(void) {
+    if (access("/dev/graphics/fb0", R_OK) == 0) return "/dev/graphics/fb0";
+    if (access("/dev/fb0", R_OK) == 0) return "/dev/fb0";
+    return NULL;
+}
+
+static const char *evidence_block_device(void) {
+    static char best[64];
+    DIR *dir = opendir("/sys/block");
+    if (!dir) return NULL;
+    best[0] = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, "vd", 2) != 0 || strlen(entry->d_name) > 8) continue;
+        if (best[0] == 0 || strcmp(entry->d_name, best) > 0) {
+            snprintf(best, sizeof(best), "%s", entry->d_name);
+        }
+    }
+    closedir(dir);
+    if (!best[0]) return NULL;
+    static char path[80];
+    snprintf(path, sizeof(path), "/dev/%s", best);
+    return path;
+}
+
+static void fb_pan_tick(void) {
+    const char *path = framebuffer_path();
+    if (!path) return;
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    struct fb_var_screeninfo var;
+    if (ioctl(fd, FBIOGET_VSCREENINFO, &var) == 0) {
+        var.yoffset = 0;
+        var.xoffset = 0;
+        (void)ioctl(fd, FBIOPAN_DISPLAY, &var);
+    }
+    close(fd);
+}
+
+static void dump_framebuffer_evidence(void) {
+    static int last_uptime = -1;
+    int uptime = read_uptime();
+    if (uptime < 15 || (last_uptime >= 0 && uptime - last_uptime < 10)) return;
+    last_uptime = uptime;
+
+    log_fb_sysfs("virtual_size");
+    log_fb_sysfs("bits_per_pixel");
+    log_fb_sysfs("stride");
+    log_fb_sysfs("name");
+
+    const char *path = framebuffer_path();
+    if (!path) {
+        klog("AEMU_FB_OPEN path=<missing>\n");
+        return;
+    }
+    int fb = open(path, O_RDONLY | O_CLOEXEC);
+    if (fb < 0) {
+        klog("AEMU_FB_OPEN path=%s errno=%d %s\n", path, errno, strerror(errno));
+        return;
+    }
+    struct fb_var_screeninfo var;
+    struct fb_fix_screeninfo fix;
+    memset(&var, 0, sizeof(var));
+    memset(&fix, 0, sizeof(fix));
+    int vi = ioctl(fb, FBIOGET_VSCREENINFO, &var);
+    int fi = ioctl(fb, FBIOGET_FSCREENINFO, &fix);
+    uint32_t stride = fix.line_length;
+    if (stride == 0) stride = var.xres * (var.bits_per_pixel / 8);
+    uint32_t bytes = stride * var.yres;
+    klog("AEMU_FB_IOCTL path=%s var=%d fix=%d xres=%u yres=%u xres_virtual=%u yres_virtual=%u bpp=%u stride=%u bytes=%u\n",
+         path, vi, fi, var.xres, var.yres, var.xres_virtual, var.yres_virtual,
+         var.bits_per_pixel, stride, bytes);
+    if (bytes == 0 || bytes > AEMU_FB_SLOT_SIZE - AEMU_FB_HEADER_SIZE) {
+        klog("AEMU_FB_DUMP skipped bytes=%u limit=%u\n", bytes,
+             (unsigned)(AEMU_FB_SLOT_SIZE - AEMU_FB_HEADER_SIZE));
+        close(fb);
+        return;
+    }
+    unsigned char *pixels = malloc(bytes);
+    if (!pixels) {
+        klog("AEMU_FB_DUMP skipped allocation=%u\n", bytes);
+        close(fb);
+        return;
+    }
+    ssize_t got = pread(fb, pixels, bytes, 0);
+    if (got != (ssize_t)bytes) {
+        klog("AEMU_FB_READ path=%s got=%zd wanted=%u errno=%d %s\n",
+             path, got, bytes, errno, strerror(errno));
+        free(pixels);
+        close(fb);
+        return;
+    }
+    close(fb);
+
+    const char *device = evidence_block_device();
+    if (!device) {
+        klog("AEMU_FB_DUMP skipped no-vd-device\n");
+        free(pixels);
+        return;
+    }
+    int out = open(device, O_WRONLY | O_SYNC | O_CLOEXEC);
+    if (out < 0) {
+        klog("AEMU_FB_DUMP skipped device=%s errno=%d %s\n", device, errno, strerror(errno));
+        free(pixels);
+        return;
+    }
+    uint32_t slot = (uint32_t)((uptime / 15) % AEMU_FB_SLOTS);
+    off_t base = (off_t)slot * AEMU_FB_SLOT_SIZE;
+    struct aemu_fb_header header;
+    memset(&header, 0, sizeof(header));
+    memcpy(header.magic, AEMU_FB_MAGIC, 8);
+    header.version = 1;
+    header.width = var.xres;
+    header.height = var.yres;
+    header.stride = stride;
+    header.bpp = var.bits_per_pixel;
+    header.bytes = bytes;
+    header.red_offset = var.red.offset;
+    header.green_offset = var.green.offset;
+    header.blue_offset = var.blue.offset;
+    header.transp_offset = var.transp.offset;
+    header.timestamp = (uint32_t)time(NULL);
+    header.slot = slot;
+    ssize_t hw = pwrite(out, &header, sizeof(header), base);
+    ssize_t pw = pwrite(out, pixels, bytes, base + AEMU_FB_HEADER_SIZE);
+    close(out);
+    klog("AEMU_FB_DUMP device=%s slot=%u header=%zd pixels=%zd bytes=%u uptime=%d\n",
+         device, slot, hw, pw, bytes, uptime);
+    free(pixels);
+}
+
+static void run_fb_evidence_shell(void) {
+    static int last_uptime = -1;
+    int uptime = read_uptime();
+    if (uptime < 15 || (last_uptime >= 0 && uptime - last_uptime < 15)) return;
+    last_uptime = uptime;
+    run_evidence_shell("fb-props",
+        "getprop init.svc.bootanim; getprop sys.boot_completed; "
+        "getprop ro.build.version.sdk; getprop ro.build.version.release; "
+        "getprop ro.product.cpu.abi; getprop ro.hardware");
+    run_evidence_shell("fb-processes",
+        "ps | grep -E 'system_server|bootanimation|surfaceflinger|zygote|servicemanager'");
+    run_evidence_shell("fb-logcat",
+        "logcat -d -t 200 -s SurfaceFlinger bootanimation ActivityManager WindowManager system_server 2>&1");
+    run_evidence_shell("fb-raw",
+        "dd if=/dev/graphics/fb0 of=/data/local/tmp/fb.raw bs=4096 count=1024 2>&1; "
+        "ls -l /data/local/tmp/fb.raw 2>&1");
 }
 
 static void run_boot_evidence(void) {
@@ -551,6 +885,22 @@ static void run_service_list(void) {
     }
 }
 
+
+static void log_address_mapping(const char *pid, unsigned long pc, unsigned long lr) {
+    char path[128];
+    snprintf(path, sizeof(path), "/proc/%s/maps", pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long start = 0, end = 0;
+        if (sscanf(line, "%lx-%lx", &start, &end) != 2) continue;
+        if ((pc >= start && pc < end) || (lr >= start && lr < end))
+            klog("aemu-addr-map: pc=0x%08lx lr=0x%08lx %s", pc, lr, line);
+    }
+    fclose(f);
+}
+
 static void sample_thread_regs(const char *name) {
     DIR *dir = opendir("/proc");
     if (!dir) return;
@@ -590,6 +940,7 @@ static void sample_thread_regs(const char *name) {
                      tid, (unsigned long)regs.ARM_pc, (unsigned long)regs.ARM_lr,
                      (unsigned long)regs.ARM_sp, (unsigned long)regs.ARM_r0, (unsigned long)regs.ARM_r1,
                      (unsigned long)regs.ARM_r2, (unsigned long)regs.ARM_r3, (unsigned long)regs.ARM_r7);
+                log_address_mapping(de->d_name, (unsigned long)regs.ARM_pc, (unsigned long)regs.ARM_lr);
                 for (int i = 0; i < 12; i++) {
                     errno = 0;
                     long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(regs.ARM_sp + i * 4), NULL);
@@ -646,9 +997,14 @@ static void log_proc_state(const char *name) {
         snprintf(path, sizeof(path), "/proc/%s/maps", de->d_name);
         f = fopen(path, "r");
         if (f) {
+            static pid_t last_sf_pid = -1;
+            int all = cmdline_has("aemu.debug=1") && strcmp(name, "surfaceflinger") == 0 && atoi(de->d_name) != last_sf_pid;
+            if (all) last_sf_pid = atoi(de->d_name);
             char line[256];
             while (fgets(line, sizeof(line), f)) {
-                if (strstr(line, "libEGL") || strstr(line, "libGLES") || strstr(line, "gralloc") || strstr(line, "libbinder") || strstr(line, "libc.so"))
+                if (all)
+                    klog("aemu-allmap: %s", line);
+                else if (strstr(line, "libEGL") || strstr(line, "libGLES") || strstr(line, "gralloc") || strstr(line, "libbinder") || strstr(line, "libc.so"))
                     klog("aemu-map: %s", line);
             }
             fclose(f);
@@ -683,8 +1039,14 @@ static void heartbeat_loop(void) {
         }
         raise_printk();
         log_proc_state("surfaceflinger");
+        sample_thread_regs("surfaceflinger");
         sample_thread_regs("system_server");
         log_proc_state("system_server");
+        fb_pan_tick();
+        if (cmdline_has("aemu.debug=1") || cmdline_has("aemu.evidence=1")) {
+            dump_framebuffer_evidence();
+            run_fb_evidence_shell();
+        }
         // Never start a second servicemanager next to init's child. It can
         // race for the binder context and make the crash evidence ambiguous.
         if (cmdline_has("aemu.debug=1")) run_sm_probe();
@@ -861,6 +1223,7 @@ int main(int argc, char **argv) {
     mkdir_p("/dev/log", 0777);
     (void)chmod("/dev/kmsg", 0666);
     ensure_dev_aliases();
+    install_virtual_hal_overlay();
     check_binder();
     start_log_readers();
     make_misc_node("ashmem", 0666);

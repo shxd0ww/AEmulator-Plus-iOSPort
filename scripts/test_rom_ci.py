@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from display_probe import classify  # noqa: E402
+from framebuffer_evidence import HEADER, HEADER_SIZE, SLOT_SIZE, read_evidence  # noqa: E402
+from rom_boot_proof import qemu_command  # noqa: E402
 from rom_matrix import load_manifest, plan, selected  # noqa: E402
 
 
@@ -65,6 +71,71 @@ class FrameTests(unittest.TestCase):
         draw.ellipse((100, 200, 300, 400), fill=(220, 40, 60))
         report = classify(image, "")
         self.assertEqual(report["verdict"], "valid")
+
+
+class FramebufferEvidenceTests(unittest.TestCase):
+    def test_guest_fb_slot_is_converted_to_png(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            evidence = root / "evidence.raw"
+            width, height = 4, 2
+            pixels = bytes([0, 0, 255, 255] * width * height)  # BGRA red
+            header = HEADER.pack(
+                b"AEMUFB1\0", 1, width, height, width * 4, 32, len(pixels),
+                16, 8, 0, 24, 123, 0, 0,
+            )
+            with evidence.open("wb") as handle:
+                handle.truncate(SLOT_SIZE * 2)
+                handle.seek(0)
+                handle.write(header + b"\0" * (HEADER_SIZE - len(header)) + pixels)
+            result = read_evidence(evidence, root / "out")
+            self.assertEqual(result["valid_slots"], 1)
+            entry = result["slots"][0]
+            self.assertEqual((entry["width"], entry["height"]), (width, height))
+            self.assertTrue(Path(entry["png"]).exists())
+            from PIL import Image
+            self.assertEqual(Image.open(entry["png"]).convert("RGB").getpixel((0, 0)), (255, 0, 0))
+
+    def test_missing_magic_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            evidence = Path(temp) / "evidence.raw"
+            evidence.write_bytes(b"\0" * (HEADER_SIZE * 2))
+            result = read_evidence(evidence)
+            self.assertEqual(result["valid_slots"], 0)
+            self.assertIn("no AEMUFB1 slot", result["error"])
+
+
+class ProofHarnessTests(unittest.TestCase):
+    def test_evidence_disk_and_cmdline_are_added(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            prepared = {
+                "architecture": "arm", "machine": "virt", "cpu": "cortex-a15",
+                "memory_mb": 512, "cpu_cores": 2, "system_image": str(work / "system.img"),
+                "data_image": str(work / "data.img"), "kernel": str(work / "zImage"),
+                "initrd": str(work / "initrd"), "cmdline": "console=ttyAMA0 console=tty0",
+            }
+            command = qemu_command(prepared, work / "rom.zip", work, 4700, 5901)
+            self.assertIn("aemu.evidence=1", " ".join(command))
+            self.assertIn("aemu.fb.pan=1", " ".join(command))
+            self.assertNotIn("console=tty0", " ".join(command))
+            self.assertTrue((work / "evidence.raw").exists())
+            self.assertEqual((work / "evidence.raw").stat().st_size, 32 * 1024 * 1024)
+            self.assertTrue(any("id=evidence" in part for part in command))
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_ios_build_only_produces_a_validated_unsigned_ipa(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ios-build.yml").read_text())
+        jobs = workflow["jobs"]
+        self.assertNotIn("build-signed-ipa", jobs)
+        self.assertNotIn("sign", workflow.get(True, {}) or {})
+        steps = jobs["build-unsigned-ipa"]["steps"]
+        text = "\n".join(str(step.get("run", "")) for step in steps)
+        self.assertIn("Payload/AEmulator.app/AEmulator", text)
+        self.assertIn("Payload/AEmulator.app/Info.plist", text)
+        self.assertIn("AEmulator-unsigned.ipa", text)
+        self.assertNotIn("BUILD_CERTIFICATE_BASE64", text)
 
 
 if __name__ == "__main__":

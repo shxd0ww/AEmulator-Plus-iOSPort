@@ -44,6 +44,10 @@ struct DiagnosticsView: View {
         Display diagnostics
         \(runner.displayDiagnostics.isEmpty ? "(none)" : runner.displayDiagnostics.joined(separator: "\n"))
 
+        Guest framebuffer evidence
+        \(runner.framebufferEvidenceURL?.path ?? "(disabled; enable Debug boot in Edit ROM)")
+        \(runner.serialTail.split(separator: "\n").filter { $0.contains("AEMU_FB_") }.suffix(20).joined(separator: "\n"))
+
         Display session
         phase: \(runner.displaySessionSnapshot.phase.rawValue)
         rejections: \(runner.displaySessionSnapshot.rejectionCount)

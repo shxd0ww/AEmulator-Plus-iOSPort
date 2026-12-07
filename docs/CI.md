@@ -4,7 +4,7 @@ Two workflows matter:
 
 | Workflow | Purpose |
 |---|---|
-| `.github/workflows/ios-build.yml` | Swift tests, ARM32 kernel, unsigned IPA, optional signed IPA |
+| `.github/workflows/ios-build.yml` | Swift tests, ARM32 kernel, unsigned IPA for sideloading |
 | `.github/workflows/rom-matrix.yml` | Boots real ROMs from `ci/roms.manifest.json`, captures frames, gates results |
 
 There is no skip path. A missing ROM, download error, checksum mismatch,
@@ -172,7 +172,10 @@ is `unsupported:<reason>` with evidence, never a generic
 
 ## 8. IPA build
 
-`ios-build.yml` keeps the existing unsigned/signed IPA jobs. The signed job runs
-only on manual dispatch with `sign=true`; configure the signing secrets in the
-repository settings. An unsigned IPA must be re-signed with AltStore,
-SideStore or Sideloadly before installation.
+`ios-build.yml` runs on every push and produces only `AEmulator-unsigned.ipa`.
+The workflow archives with `CODE_SIGNING_ALLOWED=NO`, packages
+`Payload/AEmulator.app`, and fails unless the IPA contains
+`Payload/AEmulator.app/AEmulator` and `Payload/AEmulator.app/Info.plist`.
+AltStore, SideStore or Sideloadly apply the user's signing identity at install.
+There is no certificate, provisioning profile or team-ID secret in this
+workflow.

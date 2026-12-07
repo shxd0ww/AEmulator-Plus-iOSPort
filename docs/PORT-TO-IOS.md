@@ -14,10 +14,10 @@ Status: **plan + scaffold**. This document is the honest technical picture, not 
 - They share no runtime. You cannot "compile the APK for iOS". A port means
   **re-implementing the app** on a different operating system, reusing source
   (GPL-3.0 allows and requires this) and re-targeting the portable C/C++ core.
-- This repository's container is **Debian x86_64**. An installable `.ipa` requires
-  **macOS + Xcode + the iOS SDK + an Apple signing identity**. It is impossible to
-  produce a signed, installable IPA in this Linux container. What can be produced
-  here is source; the build must run on macOS (local or a GitHub `macos-*` runner).
+- This repository's container is **Debian x86_64**. Building the app needs
+  **macOS + Xcode + the iOS SDK**. CI produces an unsigned
+  `AEmulator-unsigned.ipa` for AltStore, SideStore or Sideloadly; the user
+  supplies the signing identity at install time.
 - The emulator core is the hard part. See §2.
 
 So the deliverable of a "port" is a **new iOS app project** (SwiftUI shell + a
@@ -162,16 +162,14 @@ This is a **multi-person, multi-quarter** project, not a one-shot conversion.
   selectable renderer.
 - **Phase 4:** audio, input, sensors, network (NEPacketTunnel + TLS proxy).
 - **Phase 5:** firmware importers wired to the archive lib; `.aetheme` sharing.
-- **Phase 6:** performance, device matrix, signing/distribution.
+- **Phase 6:** performance, device matrix, unsigned IPA distribution.
 
 ## 9. What I need from you to continue
 
 1. **Connect the fork repository** (you said you will). Until then I cannot commit
    into it; this workspace is a fresh, empty git repo.
 2. **Pick distribution** (App Store vs sideload) — §5.
-3. **Apple Developer account + a macOS build path** (local Mac or GitHub
-   `macos-*` runner with signing secrets) — required for any installable IPA.
-4. **Confirm the engine source**: upstream does not publish source for the patched
+3. **Confirm the engine source**: upstream does not publish source for the patched
    QEMU binaries. Do you have it, or should the port use upstream QEMU?
 
 ## 10. What is in this scaffold

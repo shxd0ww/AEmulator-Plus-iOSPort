@@ -22,6 +22,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from display_probe import QMP, capture, classify, graphic_devices  # noqa: E402
+from framebuffer_evidence import read_evidence  # noqa: E402
 
 STAGES = [
     "serial", "kernel", "init", "servicemanager", "zygote",
@@ -97,6 +98,14 @@ def qemu_command(prepared: dict[str, Any], rom: Path, work: Path, qmp_port: int,
             "-drive", f"file={data},if=none,id=data,format=raw",
             "-device", "virtio-blk-pci,drive=data",
         ]
+    evidence = work / "evidence.raw"
+    if not evidence.exists():
+        with evidence.open("wb") as handle:
+            handle.truncate(32 * 1024 * 1024)
+    command += [
+        "-drive", f"file={evidence},if=none,id=evidence,format=raw,cache=writethrough",
+        "-device", "virtio-blk-pci,drive=evidence",
+    ]
     kernel = prepared.get("kernel") or prepared.get("kernel_path")
     if kernel:
         command += ["-kernel", kernel]
@@ -108,6 +117,8 @@ def qemu_command(prepared: dict[str, Any], rom: Path, work: Path, qmp_port: int,
         # frame. Serial output stays on ttyAMA0 for the evidence log.
         cmdline = re.sub(r"\bconsole=tty0\b", "", prepared["cmdline"])
         cmdline = re.sub(r"\s+", " ", cmdline).strip()
+        if "aemu.evidence=1" not in cmdline:
+            cmdline = (cmdline + " aemu.evidence=1 aemu.fb.pan=1").strip()
         command += ["-append", cmdline]
     return command
 
@@ -292,11 +303,35 @@ def main() -> int:
 
     serial = serial_path.read_text("utf-8", "replace") if serial_path.exists() else ""
     elapsed = time.monotonic() - started
+    guest_fb = read_evidence(work / "evidence.raw", work / "guest-fb")
+    guest_valid_frames = []
+    try:
+        from PIL import Image
+        for entry in guest_fb.get("slots", []):
+            if not entry.get("png"):
+                continue
+            report = classify(Image.open(entry["png"]).convert("RGB"), "")
+            entry["verdict"] = report["verdict"]
+            entry["reason"] = report["reason"]
+            if report["verdict"] == "valid":
+                guest_valid_frames.append(entry)
+    except Exception as exc:  # noqa: BLE001 - evidence parsing is diagnostic
+        guest_fb["classify_error"] = f"{type(exc).__name__}: {exc}"
     valid_frames = [frame for frame in frames if frame["verdict"] == "valid"]
     frame_changed = len(set(hashes)) >= 2
     proof = (boot_completed or launcher) and len(valid_frames) >= 1 and (frame_changed or launcher)
     stages["zygote_alive_60s"] = round(alive_seconds.get("zygote", 0), 3)
     stages["surfaceflinger_alive_60s"] = round(alive_seconds.get("surfaceflinger", 0), 3)
+    vnc_valid = bool(valid_frames)
+    guest_valid = bool(guest_valid_frames)
+    if guest_valid and not vnc_valid:
+        framebuffer_verdict = "guest-has-pixels-vnc-blank"
+    elif guest_valid and vnc_valid:
+        framebuffer_verdict = "guest-and-vnc-visible"
+    elif guest_fb.get("valid_slots"):
+        framebuffer_verdict = "guest-framebuffer-blank"
+    else:
+        framebuffer_verdict = "no-guest-framebuffer"
     if proof:
         status, cause, detail = "passed", None, "Launcher frame and boot completion observed."
     elif args.expected.startswith("unsupported:"):
@@ -306,6 +341,15 @@ def main() -> int:
         cause, detail = classify_failure(
             serial, last_stage, frames[-1]["verdict"] if frames else None, elapsed, frames
         )
+        if cause in ("boot-timeout", "low-information-frame", "kernel-console-only"):
+            if framebuffer_verdict == "guest-has-pixels-vnc-blank":
+                cause = "display-flush-path-broken"
+                detail = ("The guest framebuffer contains pixels but the VNC/QMP scanout stayed blank; "
+                          "fix deferred-IO/dirty-page flushing or the scanout path.")
+            elif framebuffer_verdict == "guest-framebuffer-blank":
+                cause = "guest-not-drawing"
+                detail = ("The guest framebuffer itself is blank/low-information; SurfaceFlinger or "
+                          "bootanimation is not drawing, or the fb format/stride is wrong.")
     if proof and args.expected.startswith("unsupported:"):
         status, cause, detail = "unexpected-pass", None, "Unsupported ROM started booting; manifest needs review."
     result = {
@@ -322,6 +366,9 @@ def main() -> int:
         "zygote_alive_seconds": round(alive_seconds.get("zygote", 0), 3),
         "surfaceflinger_alive_seconds": round(alive_seconds.get("surfaceflinger", 0), 3),
         "frames": frames,
+        "guest_framebuffer": guest_fb,
+        "guest_framebuffer_verdict": framebuffer_verdict,
+        "guest_valid_frame_count": len(guest_valid_frames),
         "valid_frame_count": len(valid_frames),
         "frame_changed": frame_changed,
         "cause": cause,

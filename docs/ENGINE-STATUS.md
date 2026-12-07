@@ -28,10 +28,6 @@ Run IDs: `47574854133` (app + engine) and `47573753013` (engine).
 - The QEMU-based full-system path and the AEmulator firmware import pipeline.
 - Graphics, sound, touch, network/TLS, shared memory card, themes or library
   behavior inside a running guest.
-- A signed IPA. `build-signed-ipa` is skipped without the Apple signing
-  secrets (`BUILD_CERTIFICATE_BASE64`, `PROVISIONING_PROFILE_BASE64`,
-  `APPLE_TEAM_ID`, `BUNDLE_ID`). The produced artifact is unsigned; AltStore,
-  SideStore or Sideloadly can sign it on install.
 
 ## Why the remaining work is still large
 

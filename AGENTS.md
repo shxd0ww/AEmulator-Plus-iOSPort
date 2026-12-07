@@ -35,7 +35,8 @@ xcodebuild -project AEmulator.xcodeproj -scheme AEmulator \
 
 ## Constraints to keep in mind
 
-- Signed/installable IPAs require macOS + Xcode + Apple signing; not this container.
+- CI produces only an unsigned IPA (`AEmulator-unsigned.ipa`) for AltStore,
+  SideStore or Sideloadly. The workflow has no signing secrets or signed job.
 - App Store forbids JIT; QEMU is interpreter-only there. Sideload enables JIT.
 - The native core depends on Android kernel facilities (binder, ashmem, HALs);
   these have no iOS equivalent and must be re-architected.
@@ -154,3 +155,23 @@ ROM reaching its own home screen remains unverified.
   *next* record, which is out of range when the record starts at byte 4092;
   CM7's 1000-entry `/system/xbin` hit that and crashed the import tool. A
   400-entry regression test now covers it.
+
+## CM7 ARM32 graphics blocker (Dec 2026)
+
+- CM7 `ace` reaches servicemanager, zygote and SurfaceFlinger, but SF dies in
+  `DisplayHardware::init`. The guest framebuffer stays blank, so this is a
+  guest-side draw failure, not a VNC flush problem.
+- `aemu-init` now creates `/dev/block/vd*` and `/dev/input/event*` from sysfs,
+  sets PATH before evidence shells, and overlays the ROM's `gralloc.default.so`
+  as the `gralloc` HAL for `virtio`/`drm` framebuffers. The overlay is generic:
+  it preserves every other HAL and does not use a ROM-specific name.
+- The current CM7 failure is
+  `FramebufferNativeWindow: fb buffer 0 allocation failed w=0, h=0, err=Out of memory`,
+  followed by a page fault at `0x0`. The `fb_context` geometry is zero after
+  `fb_device_open`, even though `virtiodrmfb` reports 1280x800/32 bpp. Next
+  target: fix the geometry handoff from `mapFrameBufferLocked` to
+  `FramebufferNativeWindow`, or replace the legacy fb path for virtio.
+- Proof command:
+  `python3 scripts/rom_boot_proof.py --prepared <prepared.json> --rom <cm7.zip> --work /tmp/aemu-cm7/proof --timeout 60 --expected boots-to-launcher`.
+  A green result needs `guest_framebuffer_verdict != guest-framebuffer-blank`
+  and `guest_valid_frame_count > 0`, plus `sys.boot_completed=1` or a launcher.

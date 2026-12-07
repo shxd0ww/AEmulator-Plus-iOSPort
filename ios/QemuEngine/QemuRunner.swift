@@ -88,6 +88,7 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var graphicsDiagnosis: BootFailureDiagnosis?
     @Published private(set) var graphicsLadderStage: GraphicsBringupStage?
     @Published private(set) var graphicsLadderAttempts: [GraphicsBringupAttempt] = []
+    @Published private(set) var framebufferEvidenceURL: URL?
 
     var displaySessionSnapshot: DisplaySessionSnapshot { displaySession.snapshot }
 
@@ -672,6 +673,23 @@ final class QemuRunner: ObservableObject {
                     "-device", "virtio-blk-pci,drive=data",
                 ]
             }
+        }
+        if settings.debugBoot == true {
+            let evidence = documents.appendingPathComponent("fb-evidence.raw")
+            if !FileManager.default.fileExists(atPath: evidence.path) {
+                FileManager.default.createFile(atPath: evidence.path, contents: nil)
+                if let handle = try? FileHandle(forWritingTo: evidence) {
+                    try? handle.truncate(atOffset: 32 * 1024 * 1024)
+                    try? handle.close()
+                }
+            }
+            framebufferEvidenceURL = evidence
+            arguments += [
+                "-drive", "file=\(evidence.path),if=none,id=evidence,format=raw,cache=writethrough",
+                "-device", "virtio-blk-pci,drive=evidence",
+            ]
+        } else {
+            framebufferEvidenceURL = nil
         }
         if let cpu = settings.resolvedCPUModel ?? target.cpu {
             arguments += ["-cpu", cpu]
