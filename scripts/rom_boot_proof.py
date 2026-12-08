@@ -397,10 +397,10 @@ def main() -> int:
                 stages["zygote"] = round(elapsed, 3)
             if "surfaceflinger" in lower and "surfaceflinger" not in stages:
                 stages["surfaceflinger"] = round(elapsed, 3)
-            if "sys.boot_completed=1" in serial:
+            if "sys.boot_completed=1" in serial or "BOOT_COMPLETED" in serial:
                 boot_completed = True
                 stages.setdefault("boot_completed", round(elapsed, 3))
-            if re.search(r"(Displayed .*launcher|mCurrentFocus.*launcher|ActivityManager.*launcher|launcher.*Displayed)", serial, re.I):
+            if re.search(r"(Displayed .*(launcher|home)|mCurrentFocus.*(launcher|home)|ActivityManager.*launcher|launcher.*Displayed)", serial, re.I):
                 launcher = True
                 stages.setdefault("launcher", round(elapsed, 3))
             if "launcher" in stages:

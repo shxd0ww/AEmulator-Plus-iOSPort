@@ -1411,6 +1411,7 @@ static void run_sf_stall_evidence(void) {
     int uptime = read_uptime();
     if (uptime < 60 || (last_uptime >= 0 && uptime - last_uptime < 10)) return;
     last_uptime = uptime;
+    sample_thread_regs("surfaceflinger");
     dump_task_syscalls_direct("surfaceflinger", "sf-task");
     if (!sysrq_done && uptime >= 90) {
         sysrq_done = 1;
@@ -1423,11 +1424,37 @@ static void run_sf_stall_evidence(void) {
     }
 }
 
+static int process_maps_contains(const char *comm, const char *needle) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return 0;
+    struct dirent *de;
+    int found = 0;
+    while (!found && (de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[128], line[512], name[64];
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (!fgets(name, sizeof(name), f)) { fclose(f); continue; }
+        fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        if (strcmp(name, comm)) continue;
+        snprintf(path, sizeof(path), "/proc/%s/maps", de->d_name);
+        f = fopen(path, "r");
+        if (!f) continue;
+        while (fgets(line, sizeof(line), f)) {
+            if (strstr(line, needle)) { found = 1; break; }
+        }
+        fclose(f);
+    }
+    closedir(dir);
+    return found;
+}
+
 static void heartbeat_loop(void) {
     int dmesg_started = 0;
     int display_restarted = 0;
     int zygote_started = 0;
-    int sf_seen_at = 0;
     int boot_announced = 0;
     for (;;) {
         ensure_dev_aliases();
@@ -1438,14 +1465,14 @@ static void heartbeat_loop(void) {
             boot_marker("AEMU: requested surfaceflinger start\n");
         }
         if (display_restarted && !zygote_started && read_uptime() >= 16) {
-            if (system("/system/bin/service check SurfaceFlinger >/dev/null 2>&1") == 0) {
-                if (!sf_seen_at) sf_seen_at = read_uptime();
-                if (read_uptime() >= sf_seen_at + 8) {
-                    char *args[] = {"toolbox", "setprop", "aemu.display.ready3", "1", NULL};
-                    spawn_to_console("/system/bin/toolbox", args);
-                    zygote_started = 1;
-                    boot_marker("AEMU: SurfaceFlinger ready, starting zygote\n");
-                }
+            // SurfaceFlinger publishes its binder service before readyToRun()
+            // creates the client control block.  Starting zygote on service
+            // registration alone makes system_server dereference a null heap.
+            if (process_maps_contains("surfaceflinger", "Client control-block")) {
+                char *args[] = {"toolbox", "setprop", "aemu.display.ready3", "1", NULL};
+                spawn_to_console("/system/bin/toolbox", args);
+                zygote_started = 1;
+                boot_marker("AEMU: SurfaceFlinger control block ready, starting zygote\n");
             }
         }
         if (!boot_announced && boot_completed()) {

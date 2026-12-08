@@ -198,6 +198,13 @@ class ArmForkTLSTest(unittest.TestCase):
         self.assertIn("aemu-fb: pan", source)
         self.assertIn("div_u64(ktime_get_ns() - started, 1000)", source)
 
+    def test_zygote_waits_for_surfaceflinger_control_block(self):
+        source = (ROOT / "native/arm32_init/aemu_init.c").read_text()
+        self.assertIn("process_maps_contains", source)
+        self.assertIn("Client control-block", source)
+        self.assertIn("aemu.display.ready3", source)
+        self.assertNotIn("service check SurfaceFlinger", source)
+
 
 if __name__ == "__main__":
     unittest.main()
