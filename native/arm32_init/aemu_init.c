@@ -1424,6 +1424,27 @@ static void run_sf_stall_evidence(void) {
     }
 }
 
+static int kill_process_by_comm(const char *comm) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return 0;
+    struct dirent *de;
+    int killed = 0;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[128], name[64];
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (!fgets(name, sizeof(name), f)) { fclose(f); continue; }
+        fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        if (strcmp(name, comm)) continue;
+        if (kill((pid_t)atoi(de->d_name), SIGTERM) == 0) killed++;
+    }
+    closedir(dir);
+    return killed;
+}
+
 static int process_maps_contains(const char *comm, const char *needle) {
     DIR *dir = opendir("/proc");
     if (!dir) return 0;
@@ -1455,6 +1476,7 @@ static void heartbeat_loop(void) {
     int dmesg_started = 0;
     int display_restarted = 0;
     int zygote_started = 0;
+    int bootanim_killed = 0;
     int boot_announced = 0;
     for (;;) {
         ensure_dev_aliases();
@@ -1474,6 +1496,13 @@ static void heartbeat_loop(void) {
                 zygote_started = 1;
                 boot_marker("AEMU: SurfaceFlinger control block ready, starting zygote\n");
             }
+        }
+        if (zygote_started && !bootanim_killed && boot_completed()) {
+            char *args[] = {"toolbox", "setprop", "service.bootanim.exit", "1", NULL};
+            spawn_to_console("/system/bin/toolbox", args);
+            kill_process_by_comm("bootanimation");
+            bootanim_killed = 1;
+            boot_marker("AEMU: released boot animation surface\n");
         }
         if (!boot_announced && boot_completed()) {
             boot_marker("AEMU: sys.boot_completed=1\n");
