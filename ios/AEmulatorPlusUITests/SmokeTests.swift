@@ -1,0 +1,25 @@
+import XCTest
+
+final class SmokeTests: XCTestCase {
+    func testLibraryAndSettingsRender() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["AEmulator Plus"].waitForExistence(timeout: 20))
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Appearance"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Language"].exists)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["AEmulator Plus"].waitForExistence(timeout: 10))
+    }
+
+    func testHelpSheet() {
+        let app = XCUIApplication()
+        app.launch()
+        let help = app.buttons["Help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 20))
+        help.tap()
+        XCTAssertTrue(app.staticTexts["Help"].waitForExistence(timeout: 10))
+    }
+}

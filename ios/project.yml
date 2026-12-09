@@ -1,0 +1,71 @@
+name: AEmulatorPlus
+options:
+  bundleIdPrefix: app.aemu
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_BITCODE: NO
+    CLANG_ENABLE_MODULES: YES
+targets:
+  AEmulatorPlus:
+    type: application
+    platform: iOS
+    sources:
+      - path: AEmulatorPlus
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.aemu.plus
+        INFOPLIST_FILE: AEmulatorPlus/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: AEmulatorPlus/Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../engine/include
+          - $(SRCROOT)/../engine/third_party/brotli/include
+        LIBRARY_SEARCH_PATHS:
+          - $(SRCROOT)/../engine/build
+        OTHER_LDFLAGS:
+          - -laemuengine
+          - -lz
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+  AEmulatorPlusTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AEmulatorPlusTests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: AEmulatorPlus
+  AEmulatorPlusUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AEmulatorPlusUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: AEmulatorPlus
+schemes:
+  AEmulatorPlus:
+    build:
+      targets:
+        AEmulatorPlus: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - AEmulatorPlusTests
+        - AEmulatorPlusUITests

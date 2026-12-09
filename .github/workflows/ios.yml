@@ -1,0 +1,103 @@
+name: iOS
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Engine unit tests (host)
+        run: make -C engine test
+
+      - name: Build engine for iOS (arm64)
+        run: make -C engine ios
+
+      - name: Install XcodeGen
+        run: |
+          curl -sSL --retry 3 -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.42.0/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          chmod +x /tmp/xcodegen/xcodegen/bin/xcodegen
+          echo "/tmp/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          DEVICE=$(python3 - <<'PY'
+          import re, subprocess
+          out = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available"], text=True)
+          names = re.findall(r'^\s+(iPhone [^\(]+?) \(', out, re.M)
+          print(names[0].strip() if names else "iPhone 16")
+          PY
+          )
+          echo "device=$DEVICE" >> "$GITHUB_OUTPUT"
+          echo "Using $DEVICE"
+
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log | tail -n 40
+
+      - name: UI smoke test
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusUITests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/ui.log | tail -n 40
+
+      - name: Build the app and package an unsigned .ipa
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild build \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee /tmp/release.log | tail -n 40
+          rm -rf out && mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/AEmulatorPlus.app out/Payload/
+          cd out && zip -qry AEmulatorPlus.ipa Payload
+          ls -lh AEmulatorPlus.ipa
+          unzip -l AEmulatorPlus.ipa | head -20
+
+      - name: Upload the unsigned .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: AEmulatorPlus-unsigned-ipa
+          path: ios/out/AEmulatorPlus.ipa
+          if-no-files-found: error
+          retention-days: 30
