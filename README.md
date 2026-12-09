@@ -37,21 +37,30 @@ like `AppPrefs.wrap()`.
 
 **Engine.** The Android app ships a patched QEMU 8.2.4 linux-user binary: guest programs call
 Linux syscalls on the Android kernel and the patch set adds the binder driver, framebuffer, TLS
-and identity bridges. iOS has no `fork/exec`, no `/dev/binder`, no writable syscall surface and no
-JIT without a debugger entitlement, so that binary cannot run. The port keeps the guest-facing
-contracts and replaces the host interface:
+and identity bridges. iOS has no `fork/exec`, no `/dev/binder`, no writable syscall surface, so
+that binary cannot run. The port keeps the guest-facing contracts and replaces the host interface:
 
-* a full-system ARMv7-A machine (`engine/src/aemu_cpu.c`, `aemu_machine.c`): ARM/Thumb/Thumb-2
-  interpreter, short-descriptor MMU with TLB, banked registers, exception vectors, CP15;
-* devices: PL011 console (the log), GIC, generic timer, linear framebuffer, input ring, audio FIFO,
-  virtio-mmio network device with DHCP/ARP/ICMP/DNS/TCP NAT (`aemu_net.c`);
+* a full-system ARM machine with two software cores, neither of which needs a JIT:
+  ARMv7-A (`engine/src/aemu_cpu.c`: ARM/Thumb/Thumb-2, short-descriptor MMU with TLB, banked
+  registers, exception vectors, CP15) and AArch64 (`engine/src/aemu_cpu64.c`: A64 data
+  processing, loads and stores, branches, system registers, exceptions). Instruction translation
+  happens in software, so a stock device with no writable-execute memory boots the same firmware
+  as a side-loaded build;
+* devices: PL011 console (the log), GIC, generic timer, linear framebuffer, virtio-gpu 2D scanout
+  (uploaded to a Metal layer by the host), input ring, audio FIFO, virtio-mmio network device with
+  DHCP/ARP/ICMP/DNS/TCP NAT (`aemu_net.c`);
 * binder in userspace (`aemu_binder.c`): nodes, refcounts, context manager, transactions and
   replies, death notifications, the same `BC_*`/`BR_*` semantics;
-* the firmware's own `boot.img` kernel is loaded with ATAGS (or the supplied DTB) and executed;
-  the log shows the real guest output.
+* the boot chain (`aemu_vm.c`) runs the firmware's own kernel first (ATAGS or the supplied DTB).
+  If that kernel faults, stage B retries with `generic-kernel.img` from the machine folder (a
+  kernel for the same Android release and architecture), and stage C runs the image patched at
+  import time. The stage that failed, the number of attempts and the real reason are reported in
+  `AemuBootReport` and in the in-app log;
+* guest code pages are decoded once and cached in `bootcache/` (`aemu_cache.c`), which is why the
+  second boot of a machine is faster than the first, as in the Android app.
 
-The JIT path is selected by `AemuConfig.jit` when the app runs with a JIT entitlement
-(StikDebug/side-loading); the interpreter is the always-available fallback.
+`engine/tests` boots two freestanding images (ARMv7 and arm64) with the JIT off, checks the
+launcher reaches the guest mailbox and captures the 540x960 screen to PNG.
 
 ## Android to iOS map
 
@@ -77,6 +86,7 @@ Requires Xcode 16, XcodeGen 2.42.0 and iOS 16 or newer.
 
 ```sh
 make -C engine test          # engine unit tests on the build machine
+make -C engine boot          # headless armv7 + arm64 boot test (needs zig, screenshots in build/boot)
 make -C engine ios sim       # device and simulator archives of the engine
 cd ios && xcodegen generate
 xcodebuild test -project AEmulatorPlus.xcodeproj -scheme AEmulatorPlus \
@@ -94,10 +104,13 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
 * **No linux-user engine.** iOS cannot run the patched QEMU user-mode binary. The port runs the
   firmware's kernel on its own ARM machine. 32-bit Android kernels execute; the guest reaches the
   point where its drivers ask for hardware the machine does not provide, and the log says so.
-* **arm64 firmware.** The interpreter is 32-bit ARM. arm64 kernels need the 64-bit engine, which
-  is not part of this build; the app reports that instead of pretending to boot.
-* **No JIT by default.** App Store builds have no writable-execute memory, so the interpreter is
-  used. With a JIT entitlement the engine uses the JIT path.
+* **arm64 firmware** runs on the A64 interpreter core, so no debugger or JIT entitlement is
+  needed. Speed is interpreter-class: a 64-bit firmware boots, but it is not as fast as QEMU TCG
+  with a JIT.
+* **No JIT is required.** App Store builds have no writable-execute memory; both cores translate
+  in software, so the JIT setting only selects the optional faster path on builds that have it.
+* **Unmodelled hardware.** Vendor kernels that need a specific GPU, camera or modem block early;
+  the boot chain falls back to the generic kernel and the log names the missing device.
 * **Squashfs** (`system.sfs`) is not unpacked on-device; convert it to `system.img` first.
 * **Background work.** Imports run while the app is in the foreground; iOS suspends apps instead
   of offering Android's foreground services.

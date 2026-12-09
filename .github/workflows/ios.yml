@@ -27,21 +27,31 @@ jobs:
 
       - name: Install Zig (cross compiler used for the boot test images)
         run: |
-          set -e
-          python3 -m pip install --user --quiet "ziglang==0.17.1" \
-            || python3 -m pip install --user --break-system-packages --quiet "ziglang==0.17.1" \
-            || brew install zig
-          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
-          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          python3 -m pip install --user --break-system-packages --quiet "ziglang==0.17.1" \
+            || python3 -m pip install --user --quiet "ziglang==0.17.1" \
+            || true
+          ZIGBIN="$(python3 -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))' 2>/dev/null || true)"
+          if [ -n "$ZIGBIN" ] && [ -x "$ZIGBIN" ]; then
+            mkdir -p "$HOME/.local/bin"
+            ln -sf "$ZIGBIN" "$HOME/.local/bin/zig"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          else
+            brew install zig
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Zig version
-        run: zig version
+        run: |
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+          zig version
 
       - name: Engine unit tests (host)
         run: make -C engine test
 
       - name: Headless boot test (JIT off, armv7 and arm64 guests)
-        run: make -C engine boot
+        run: |
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+          make -C engine boot
 
       - name: Build engine for iOS and the simulator
         run: make -C engine ios sim
