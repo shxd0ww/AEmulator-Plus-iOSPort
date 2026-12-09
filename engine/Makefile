@@ -1,5 +1,6 @@
 # Builds the AEmulator Plus engine.
-#   make ios     -> build/libaemuengine.a for iOS arm64 (linked into the app)
+#   make ios     -> build/iphoneos/libaemuengine.a (device arm64)
+#   make sim     -> build/iphonesimulator/libaemuengine.a (simulator arm64)
 #   make host    -> build/host/engine_tests for the build machine
 #   make test    -> build and run the engine unit tests
 CC ?= clang
@@ -17,21 +18,32 @@ SIM_SDK := $(shell xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null)
 SIM_CC := xcrun --sdk iphonesimulator clang -arch arm64 -isysroot $(SIM_SDK) -mios-simulator-version-min=$(IOS_MIN)
 else
 IOS_CC := clang
+SIM_CC := clang
 endif
 
 .PHONY: all ios sim host test clean
 
-all: ios
+all: ios sim
 
 ios:
-	@mkdir -p build/ios
+	@mkdir -p build/iphoneos
 	@for f in $(SRC) $(BROTLI_SRC); do \
-	  out=build/ios/$$(echo $$f | tr '/' '_' | sed 's/\.c$$/.o/'); \
+	  out=build/iphoneos/$$(echo $$f | tr '/' '_' | sed 's/\.c$$/.o/'); \
 	  echo "CC $$f"; $(IOS_CC) $(CFLAGS) $(INCLUDES) -c $$f -o $$out || exit 1; \
 	done
-	@rm -f build/libaemuengine.a
-	ar rcs build/libaemuengine.a build/ios/*.o
-	@echo "built build/libaemuengine.a"
+	@rm -f build/iphoneos/libaemuengine.a
+	ar rcs build/iphoneos/libaemuengine.a build/iphoneos/*.o
+	@echo "built build/iphoneos/libaemuengine.a"
+
+sim:
+	@mkdir -p build/iphonesimulator
+	@for f in $(SRC) $(BROTLI_SRC); do \
+	  out=build/iphonesimulator/$$(echo $$f | tr '/' '_' | sed 's/\.c$$/.o/'); \
+	  echo "CC $$f"; $(SIM_CC) $(CFLAGS) $(INCLUDES) -c $$f -o $$out || exit 1; \
+	done
+	@rm -f build/iphonesimulator/libaemuengine.a
+	ar rcs build/iphonesimulator/libaemuengine.a build/iphonesimulator/*.o
+	@echo "built build/iphonesimulator/libaemuengine.a"
 
 host:
 	@mkdir -p build/host
