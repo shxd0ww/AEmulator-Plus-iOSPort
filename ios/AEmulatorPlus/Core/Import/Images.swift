@@ -217,7 +217,7 @@ enum IsoImage {
         guard data.count > sector * 20, data.string(at: sector * 16 + 1, length: 5) == "CD001" else { return nil }
         let rootRecord = sector * 16 + 156
         guard let rootExtent = extent(data, record: rootRecord) else { return nil }
-        var queue: [(extent: Int, size: Int)] = [rootExtent]
+        var queue: [(extent: Int, size: Int, isDirectory: Bool)] = [rootExtent]
         var visited = 0
         while !queue.isEmpty && visited < 512 {
             let directory = queue.removeFirst()
@@ -233,7 +233,7 @@ enum IsoImage {
                     if name.hasSuffix(";1") { name = String(name.dropLast(2)) }
                     if let entry = extent(data, record: offset) {
                         if entry.isDirectory {
-                            if name != "." && name != ".." { queue.append((entry.extent, entry.size)) }
+                            if name != "." && name != ".." { queue.append((entry.extent, entry.size, entry.isDirectory)) }
                         } else if names.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
                             let start = entry.extent * sector
                             let size = min(entry.size, data.count - start)
