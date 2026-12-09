@@ -3,7 +3,7 @@
 #   make host    -> build/host/engine_tests for the build machine
 #   make test    -> build and run the engine unit tests
 CC ?= clang
-IOS_MIN ?= 15.0
+IOS_MIN ?= 16.0
 BROTLI := third_party/brotli
 SRC := src/aemu_cpu.c src/aemu_machine.c src/aemu_binder.c src/aemu_net.c src/aemu_brotli.c
 BROTLI_SRC := $(wildcard $(BROTLI)/common/*.c) $(wildcard $(BROTLI)/dec/*.c)
