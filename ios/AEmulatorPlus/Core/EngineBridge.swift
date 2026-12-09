@@ -58,7 +58,8 @@ final class EngineBridge: ObservableObject {
         let kernel = (directory as NSString).appendingPathComponent("kernel")
         let ramdisk = (directory as NSString).appendingPathComponent("ramdisk")
         let dtb = (directory as NSString).appendingPathComponent("dtb")
-        let created: OpaquePointer? = system.withCString { systemPtr in
+        let created: OpaquePointer? = "console=ttyAMA0 androidboot.hardware=aemu".withCString { cmdlinePtr in
+        system.withCString { systemPtr in
             data.withCString { dataPtr in
                 cache.withCString { cachePtr in
                     kernel.withCString { kernelPtr in
@@ -70,7 +71,7 @@ final class EngineBridge: ObservableObject {
                                 config.kernel_path = kernelPtr
                                 config.ramdisk_path = ramdiskPtr
                                 config.dtb_path = dtbPtr
-                                config.cmdline = "console=ttyAMA0 androidboot.hardware=aemu"
+                                config.cmdline = cmdlinePtr
                                 return error.withUnsafeMutableBufferPointer { buffer in
                                     aemu_vm_create(&config, buffer.baseAddress, buffer.count)
                                 }
@@ -79,6 +80,7 @@ final class EngineBridge: ObservableObject {
                     }
                 }
             }
+        }
         }
         guard let created else {
             return String(cString: error)
