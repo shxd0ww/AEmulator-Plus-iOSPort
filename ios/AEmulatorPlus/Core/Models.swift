@@ -288,7 +288,7 @@ struct GuestImage: Codable, Identifiable, Equatable {
                      skin: String, buildId: String, arch: GuestArch, settings: VmSettings,
                      sizeBytes: Int64, sourceName: String, dir: String, warnings: [String]) -> GuestImage {
         GuestImage(id: UUID().uuidString, name: name, release: release, api: api, brand: brand,
-                   model: model, skin: skin,
+                   model: model, skin: skin, buildId: buildId,
                    engine: arch == .arm64 ? EngineKind.native.rawValue : EngineKind.qemu.rawValue,
                    abi: arch == .arm64 ? "arm64-v8a" : "armeabi-v7a",
                    arch: arch.rawValue, settings: settings, createdAt: Date().timeIntervalSince1970 * 1000,

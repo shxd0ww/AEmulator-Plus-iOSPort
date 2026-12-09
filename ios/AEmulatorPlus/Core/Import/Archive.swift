@@ -467,7 +467,7 @@ enum AndroidSparse {
             let type = data.u16(at: offset)
             let chunkBlocks = Int(data.u32(at: offset + 4))
             let chunkTotal = Int(data.u32(at: offset + 8))
-            let body = offset + Int(data.u16(at: 8))
+            let body = offset + Int(data.u16(at: 10))
             let bytes = chunkBlocks * blockSize
             switch type {
             case 0xCAC1: // raw
