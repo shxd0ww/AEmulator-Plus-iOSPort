@@ -17,9 +17,9 @@ final class SmokeTests: XCTestCase {
     func testHelpSheet() {
         let app = XCUIApplication()
         app.launch()
-        let help = app.buttons["Help"]
+        let help = app.buttons["Supported files"]
         XCTAssertTrue(help.waitForExistence(timeout: 20))
         help.tap()
-        XCTAssertTrue(app.staticTexts["Help"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Supported firmware"].waitForExistence(timeout: 10))
     }
 }
