@@ -52,29 +52,27 @@ final class EngineBridge: ObservableObject {
         config.fb_hz = Int32(settings.fbHz)
 
         var error = [CChar](repeating: 0, count: 256)
-        let created: OpaquePointer? = directory.path.withCString { dir in
-            let system = (dir as NSString).appendingPathComponent("system.img")
-            let data = (dir as NSString).appendingPathComponent("data.img")
-            let cache = (dir as NSString).appendingPathComponent("cache.img")
-            let kernel = (dir as NSString).appendingPathComponent("kernel")
-            let ramdisk = (dir as NSString).appendingPathComponent("ramdisk")
-            let dtb = (dir as NSString).appendingPathComponent("dtb")
-            return system.withCString { systemPtr in
-                data.withCString { dataPtr in
-                    cache.withCString { cachePtr in
-                        kernel.withCString { kernelPtr in
-                            ramdisk.withCString { ramdiskPtr in
-                                dtb.withCString { dtbPtr in
-                                    config.system_path = systemPtr
-                                    config.data_path = dataPtr
-                                    config.cache_path = cachePtr
-                                    config.kernel_path = kernelPtr
-                                    config.ramdisk_path = ramdiskPtr
-                                    config.dtb_path = dtbPtr
-                                    config.cmdline = "console=ttyAMA0 androidboot.hardware=aemu"
-                                    return error.withUnsafeMutableBufferPointer { buffer in
-                                        aemu_vm_create(&config, buffer.baseAddress, buffer.count)
-                                    }
+        let system = (directory as NSString).appendingPathComponent("system.img")
+        let data = (directory as NSString).appendingPathComponent("data.img")
+        let cache = (directory as NSString).appendingPathComponent("cache.img")
+        let kernel = (directory as NSString).appendingPathComponent("kernel")
+        let ramdisk = (directory as NSString).appendingPathComponent("ramdisk")
+        let dtb = (directory as NSString).appendingPathComponent("dtb")
+        let created: OpaquePointer? = system.withCString { systemPtr in
+            data.withCString { dataPtr in
+                cache.withCString { cachePtr in
+                    kernel.withCString { kernelPtr in
+                        ramdisk.withCString { ramdiskPtr in
+                            dtb.withCString { dtbPtr in
+                                config.system_path = systemPtr
+                                config.data_path = dataPtr
+                                config.cache_path = cachePtr
+                                config.kernel_path = kernelPtr
+                                config.ramdisk_path = ramdiskPtr
+                                config.dtb_path = dtbPtr
+                                config.cmdline = "console=ttyAMA0 androidboot.hardware=aemu"
+                                return error.withUnsafeMutableBufferPointer { buffer in
+                                    aemu_vm_create(&config, buffer.baseAddress, buffer.count)
                                 }
                             }
                         }
