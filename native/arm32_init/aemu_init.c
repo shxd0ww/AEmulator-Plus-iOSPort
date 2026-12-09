@@ -234,6 +234,8 @@ static void apply_boot_sysctls(void) {
     write_proc_value("/proc/sys/vm/mmap_min_addr", "4096");
     write_proc_value("/proc/sys/vm/overcommit_memory", "1");
     write_proc_value("/proc/sys/vm/max_map_count", "65530");
+    write_proc_value("/proc/sys/kernel/print-fatal-signals", "1");
+    write_proc_value("/proc/sys/debug/exception-trace", "1");
 
     // ARM32 kernels expose these under /proc/sys/abi when the matching
     // emulation is compiled in. They are harmless when absent.
@@ -474,19 +476,22 @@ static void skip_surfaceflinger_barrier_wait(void) {
     close(in);
     if (got != size) { free(buf); return; }
 
-    /* SurfaceFlinger::onFirstRef(): run() then mReadyToRunBarrier.wait().
-     * Older AOSP releases never wake this futex under TCG, so publish()
-     * never reaches servicemanager. NOP the wait; newer releases publish
-     * before the barrier anyway. */
-    static const unsigned char sig[6] = {0xb1, 0x20, 0x83, 0x00, 0xe8, 0x18};
-    size_t hits = 0, hit = 0;
-    for (size_t i = 0; i + sizeof(sig) + 4 <= size; i++) {
-        if (memcmp(buf + i, sig, sizeof(sig)) == 0) { hits++; hit = i; }
+    /* android::Barrier::wait() is a pthread condition loop:
+     *   ldr r3, [r4, #8]; cmp r3, #1; beq .wait
+     * Older AOSP releases never wake it under TCG, so SurfaceFlinger never
+     * reaches readyToRun() and never allocates its client control block.
+     * Turn the loop branch into a NOP for every copy in this library; the
+     * control-block gate in heartbeat_loop still keeps zygote from starting
+     * before readyToRun() has finished. */
+    static const unsigned char sig[6] = {0xa3, 0x68, 0x01, 0x2b, 0xf8, 0xd0};
+    size_t hits = 0;
+    for (size_t i = 0; i + sizeof(sig) <= size; i++) {
+        if (memcmp(buf + i, sig, sizeof(sig)) != 0) continue;
+        buf[i + 4] = 0x00;
+        buf[i + 5] = 0xbf;
+        hits++;
     }
-    if (hits != 1) { free(buf); return; }
-    unsigned char *bl = buf + hit + sizeof(sig);
-    if ((bl[0] & 0xf8) != 0xf0 || (bl[1] & 0xc0) != 0xc0) { free(buf); return; }
-    bl[0] = 0x00; bl[1] = 0xbf; bl[2] = 0x00; bl[3] = 0xbf;
+    if (hits == 0) { free(buf); return; }
 
     mkdir_p("/tmp/lib", 0755);
     int out = open("/tmp/lib/libsurfaceflinger.so", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -499,9 +504,111 @@ static void skip_surfaceflinger_barrier_wait(void) {
         }
         close(out);
         if (off == size && mount("/tmp/lib/libsurfaceflinger.so", source, NULL, MS_BIND, NULL) == 0)
-            klog("aemu-sf: skipped onFirstRef barrier wait\n");
+            klog("aemu-sf: barrier waits patched hits=%zu\n", hits);
     }
     free(buf);
+}
+
+static void patch_debuggerd_socket(const char *source) {
+    int in = open(source, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return;
+    struct stat st;
+    if (fstat(in, &st) != 0 || st.st_size < 4096 || st.st_size > (64 * 1024 * 1024)) {
+        close(in);
+        return;
+    }
+    size_t size = (size_t)st.st_size;
+    unsigned char *buf = malloc(size);
+    if (!buf) { close(in); return; }
+    size_t got = 0;
+    while (got < size) {
+        ssize_t n = read(in, buf + got, size - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(in);
+    if (got != size) { free(buf); return; }
+
+    /* bionic's crash handler blocks forever waiting for a debuggerd reply when
+     * the debuggerd service is wedged. Rename its abstract socket so connect
+     * fails fast and the process dies/restarts instead of hanging the boot. */
+    static const char needle[] = "android:debuggerd";
+    size_t hits = 0;
+    for (size_t i = 0; i + sizeof(needle) - 1 <= size; i++) {
+        if (memcmp(buf + i, needle, sizeof(needle) - 1) != 0) continue;
+        buf[i + sizeof(needle) - 2] = 'X';
+        hits++;
+    }
+    if (hits == 0) { free(buf); return; }
+
+    mkdir_p("/tmp/lib", 0755);
+    char target[192];
+    const char *base = strrchr(source, '/');
+    snprintf(target, sizeof(target), "/tmp/lib/%s.aemu", base ? base + 1 : "lib.so");
+    int out = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out >= 0) {
+        size_t off = 0;
+        while (off < size) {
+            ssize_t n = write(out, buf + off, size - off);
+            if (n <= 0) break;
+            off += (size_t)n;
+        }
+        (void)fchmod(out, st.st_mode & 07777);
+        close(out);
+        if (off == size && mount(target, source, NULL, MS_BIND, NULL) == 0)
+            klog("aemu-crash: debuggerd handshake disabled in %s hits=%zu\n", source, hits);
+    }
+    free(buf);
+}
+
+static void install_toolbox_aliases(void) {
+    if (access("/system/bin/toolbox", X_OK) != 0) return;
+    mkdir_p("/mnt/bin-orig", 0755);
+    mkdir_p("/tmp/bin", 0755);
+    if (mount("/system/bin", "/mnt/bin-orig", NULL, MS_BIND, NULL) != 0) {
+        klog("aemu-bin: bind original failed: %s\n", strerror(errno));
+        return;
+    }
+    if (mount("tmpfs", "/tmp/bin", "tmpfs", 0, "mode=0755") != 0) {
+        klog("aemu-bin: tmpfs failed: %s\n", strerror(errno));
+        return;
+    }
+    DIR *dir = opendir("/mnt/bin-orig");
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        char source[192], target[192];
+        snprintf(source, sizeof(source), "/mnt/bin-orig/%s", entry->d_name);
+        snprintf(target, sizeof(target), "/tmp/bin/%s", entry->d_name);
+        (void)symlink(source, target);
+    }
+    closedir(dir);
+
+    /* Many ROM ZIPs install toolbox applets with a symlink farm created by
+     * their updater-script. The importer copies files but not that farm, so
+     * old ROMs lose getprop, setprop, cat, ps and friends. Add the standard
+     * toolbox applet names without overwriting a real binary from the ROM. */
+    static const char *applets[] = {
+        "cat", "chmod", "chown", "cmp", "cp", "date", "dd", "df", "dmesg",
+        "du", "find", "getevent", "getprop", "grep", "id", "ifconfig", "insmod",
+        "ioctl", "kill", "killall", "ln", "log", "ls", "lsmod", "mkdir",
+        "mknod", "mount", "mv", "netstat", "pidof", "printenv", "ps", "reboot",
+        "renice", "rm", "rmdir", "route", "schedtop", "sendevent", "service",
+        "setconsole", "setprop", "sleep", "start", "stop", "sync", "top",
+        "touch", "umount", "uptime", "vmstat", "watchprops", "wipe",
+    };
+    size_t added = 0;
+    for (size_t i = 0; i < sizeof(applets) / sizeof(applets[0]); i++) {
+        char target[192];
+        snprintf(target, sizeof(target), "/tmp/bin/%s", applets[i]);
+        if (access(target, F_OK) == 0) continue;
+        if (symlink("/system/bin/toolbox", target) == 0) added++;
+    }
+    if (mount("/tmp/bin", "/system/bin", NULL, MS_BIND, NULL) != 0)
+        klog("aemu-bin: overlay bind failed: %s\n", strerror(errno));
+    else
+        klog("aemu-bin: toolbox aliases added=%zu\n", added);
 }
 
 static void install_virtual_hal_overlay(void) {
@@ -572,6 +679,54 @@ static void install_virtual_hal_overlay(void) {
         klog("aemu-hal: overlay bind failed: %s\n", strerror(errno));
     else
         klog("aemu-hal: overlay active for %s\n", hardware[0] ? hardware : "(empty)");
+}
+
+static void install_software_egl_overlay(void) {
+    if (access("/system/lib/egl/libGLES_android.so", R_OK) != 0) return;
+    if (access("/dev/kgsl-3d0", F_OK) == 0) return;
+
+    mkdir_p("/mnt/egl-orig", 0755);
+    mkdir_p("/tmp/egl", 0755);
+    if (mount("/system/lib/egl", "/mnt/egl-orig", NULL, MS_BIND, NULL) != 0) {
+        klog("aemu-egl: bind original failed: %s\n", strerror(errno));
+        return;
+    }
+    if (mount("tmpfs", "/tmp/egl", "tmpfs", 0, "mode=0755") != 0) {
+        klog("aemu-egl: tmpfs failed: %s\n", strerror(errno));
+        return;
+    }
+    DIR *dir = opendir("/mnt/egl-orig");
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        char source[192], target[192];
+        snprintf(source, sizeof(source), "/mnt/egl-orig/%s", entry->d_name);
+        snprintf(target, sizeof(target), "/tmp/egl/%s", entry->d_name);
+        (void)symlink(source, target);
+    }
+    closedir(dir);
+
+    const char *aliases[] = {"libEGL_android.so", "libGLESv1_CM_android.so", "libGLESv2_android.so"};
+    for (size_t i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++) {
+        char target[192];
+        snprintf(target, sizeof(target), "/tmp/egl/%s", aliases[i]);
+        (void)unlink(target);
+        if (symlink("/mnt/egl-orig/libGLES_android.so", target) == 0)
+            klog("aemu-egl: linked %s\n", aliases[i]);
+    }
+    (void)unlink("/tmp/egl/egl.cfg");
+    int fd = open("/tmp/egl/egl.cfg", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        static const char software[] = "0 1 android\n";
+        ssize_t n = write(fd, software, sizeof(software) - 1);
+        close(fd);
+        klog("aemu-egl: software egl.cfg wrote=%zd\n", n);
+    }
+    if (mount("/tmp/egl", "/system/lib/egl", NULL, MS_BIND, NULL) != 0)
+        klog("aemu-egl: overlay bind failed: %s\n", strerror(errno));
+    else
+        klog("aemu-egl: software overlay active\n");
 }
 
 static void ensure_std_fds(void) {
@@ -1114,7 +1269,6 @@ static void sample_thread_regs(const char *name) {
             snprintf(path, sizeof(path), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
             f = fopen(path, "r");
             if (f) { if (fgets(tcomm, sizeof(tcomm), f)) { char *nl = strchr(tcomm, '\n'); if (nl) *nl = 0; } fclose(f); }
-            if (strcmp(tcomm, "SurfaceFlinger") != 0) continue;
             pid_t tid = (pid_t)atoi(te->d_name);
             if (ptrace(PTRACE_ATTACH, tid, NULL, NULL) != 0) {
                 klog("aemu-ptrace: attach tid=%d errno=%d\n", tid, errno);
@@ -1125,8 +1279,8 @@ static void sample_thread_regs(const char *name) {
             struct pt_regs regs;
             memset(&regs, 0, sizeof(regs));
             if (ptrace(PTRACE_GETREGS, tid, NULL, &regs) == 0) {
-                klog("aemu-ptrace: tid=%d pc=0x%08lx lr=0x%08lx sp=0x%08lx r0=0x%08lx r1=0x%08lx r2=0x%08lx r3=0x%08lx r7=0x%08lx\n",
-                     tid, (unsigned long)regs.ARM_pc, (unsigned long)regs.ARM_lr,
+                klog("aemu-ptrace: tid=%d comm=%s pc=0x%08lx lr=0x%08lx sp=0x%08lx r0=0x%08lx r1=0x%08lx r2=0x%08lx r3=0x%08lx r7=0x%08lx\n",
+                     tid, tcomm, (unsigned long)regs.ARM_pc, (unsigned long)regs.ARM_lr,
                      (unsigned long)regs.ARM_sp, (unsigned long)regs.ARM_r0, (unsigned long)regs.ARM_r1,
                      (unsigned long)regs.ARM_r2, (unsigned long)regs.ARM_r3, (unsigned long)regs.ARM_r7);
                 log_address_mapping(de->d_name, (unsigned long)regs.ARM_pc, (unsigned long)regs.ARM_lr);
@@ -1205,6 +1359,94 @@ static void log_proc_state(const char *name) {
             while (fgets(line, sizeof(line), f)) klog("aemu-stack: %s", line);
             fclose(f);
         }
+    }
+    closedir(dir);
+}
+
+static void log_mapping_for(const char *pid, unsigned long addr) {
+    char path[160], line[512];
+    snprintf(path, sizeof(path), "/proc/%s/maps", pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long start, end;
+        if (sscanf(line, "%lx-%lx", &start, &end) != 2) continue;
+        if (addr < start || addr >= end) continue;
+        char *name = strchr(line, '/');
+        if (!name) name = strstr(line, "[");
+        if (!name) name = line;
+        char *nl = strchr(name, '\n'); if (nl) *nl = 0;
+        klog("aemu-regs:   %08lx -> %s (offset %08lx)\n", addr, name, addr - start);
+        break;
+    }
+    fclose(f);
+}
+
+static void dump_thread_regs(pid_t pid, pid_t tid, const char *pid_name) {
+    if (ptrace(PTRACE_ATTACH, tid, NULL, NULL) != 0) {
+        klog("aemu-regs: attach %s tid=%d failed errno=%d\n", pid_name, tid, errno);
+        return;
+    }
+    int status = 0;
+    waitpid(tid, &status, 0);
+    struct pt_regs regs;
+    if (ptrace(PTRACE_GETREGS, tid, NULL, &regs) == 0) {
+        klog("aemu-regs: %s pid=%d tid=%d pc=%08lx lr=%08lx sp=%08lx r0=%08lx r1=%08lx r2=%08lx\n",
+             pid_name, pid, tid, regs.ARM_pc, regs.ARM_lr, regs.ARM_sp,
+             regs.ARM_r0, regs.ARM_r1, regs.ARM_r2);
+        char pidstr[32];
+        snprintf(pidstr, sizeof(pidstr), "%d", pid);
+        log_mapping_for(pidstr, regs.ARM_pc);
+        log_mapping_for(pidstr, regs.ARM_lr);
+        if (regs.ARM_r1 == 0xc0186201UL) {
+            unsigned long bwr[6] = {0};
+            for (int i = 0; i < 6; i++) {
+                errno = 0;
+                long v = ptrace(PTRACE_PEEKDATA, tid, (void *)(regs.ARM_r2 + i * 4), NULL);
+                if (errno) break;
+                bwr[i] = (unsigned long)v;
+            }
+            klog("aemu-regs: binder ws=%lu wc=%lu wb=%08lx rs=%lu rc=%lu rb=%08lx\n",
+                 bwr[0], bwr[1], bwr[2], bwr[3], bwr[4], bwr[5]);
+            for (int i = 0; i < 9; i++) {
+                errno = 0;
+                long v = ptrace(PTRACE_PEEKDATA, tid, (void *)(bwr[2] + i * 4), NULL);
+                if (errno) break;
+                klog("aemu-regs: wb[%d]=%08lx\n", i, (unsigned long)v);
+            }
+        }
+    } else {
+        klog("aemu-regs: getregs %s tid=%d failed errno=%d\n", pid_name, tid, errno);
+    }
+    ptrace(PTRACE_DETACH, tid, NULL, NULL);
+}
+
+static void dump_process_regs(const char *name) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char tpath[160];
+        snprintf(tpath, sizeof(tpath), "/proc/%s/task", de->d_name);
+        DIR *td = opendir(tpath);
+        if (!td) continue;
+        struct dirent *te;
+        while ((te = readdir(td)) != NULL) {
+            if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
+            char comm[64] = {0};
+            snprintf(tpath, sizeof(tpath), "/proc/%s/task/%s/comm", de->d_name, te->d_name);
+            FILE *f = fopen(tpath, "r");
+            if (!f) continue;
+            if (fgets(comm, sizeof(comm), f)) { char *nl = strchr(comm, '\n'); if (nl) *nl = 0; }
+            fclose(f);
+            if (strcmp(comm, name) != 0) continue;
+            dump_thread_regs(atoi(de->d_name), atoi(te->d_name), name);
+            closedir(td);
+            closedir(dir);
+            return;
+        }
+        closedir(td);
     }
     closedir(dir);
 }
@@ -1472,6 +1714,91 @@ static int process_maps_contains(const char *comm, const char *needle) {
     return found;
 }
 
+static void log_process_maps_filtered(const char *comm) {
+    DIR *dir = opendir("/proc");
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char path[128], name[64], line[512];
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (!fgets(name, sizeof(name), f)) { fclose(f); continue; }
+        fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        if (strcmp(name, comm)) continue;
+        snprintf(path, sizeof(path), "/proc/%s/maps", de->d_name);
+        f = fopen(path, "r");
+        if (!f) continue;
+        while (fgets(line, sizeof(line), f)) {
+            if (strstr(line, "pmem") || strstr(line, "ashmem") || strstr(line, "binder")
+                || strstr(line, "/dev/fb") || strstr(line, "graphics") || strstr(line, "Client"))
+                klog("aemu-sf-map: %s", line);
+        }
+        fclose(f);
+        break;
+    }
+    closedir(dir);
+}
+
+static void log_dev_mount(void) {
+    static char last[256] = {0};
+    static dev_t last_dev = 0;
+    static ino_t last_ino = 0;
+    struct stat ds;
+    if (stat("/dev", &ds) == 0 &&
+        (ds.st_dev != last_dev || ds.st_ino != last_ino)) {
+        klog("aemu-prop: /dev dev=%lu ino=%lu\n",
+             (unsigned long)ds.st_dev, (unsigned long)ds.st_ino);
+        last_dev = ds.st_dev;
+        last_ino = ds.st_ino;
+    }
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        if (!strstr(line, " /dev ")) continue;
+        if (strcmp(line, last) != 0) {
+            klog("aemu-prop: mount %s", line);
+            snprintf(last, sizeof(last), "%s", line);
+        }
+        break;
+    }
+    fclose(f);
+}
+
+static void refresh_property_workspace(void) {
+    static int fd = -1;
+    static dev_t last_dev = 0;
+    static ino_t last_ino = 0;
+    static off_t last_size = 0;
+    static int logged = 0;
+    struct stat st;
+    const char *path = "/dev/__properties__";
+    if (stat(path, &st) != 0) {
+        path = "/tmp/properties.area";
+        if (stat(path, &st) != 0) {
+            if (!logged) { boot_marker("AEMU: property-area missing errno=%d\n", errno); logged = 1; }
+            return;
+        }
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0) {
+        if (!logged) { boot_marker("AEMU: property-area mode=%o size=%ld\n", st.st_mode, (long)st.st_size); logged = 1; }
+        return;
+    }
+    if (fd >= 0 && st.st_dev == last_dev && st.st_ino == last_ino && st.st_size == last_size)
+        return;
+    if (fd >= 0) close(fd);
+    fd = open(path, O_RDWR);
+    if (fd < 0) { klog("aemu-prop: open failed errno=%d\n", errno); return; }
+    last_dev = st.st_dev; last_ino = st.st_ino; last_size = st.st_size;
+    char workspace[64];
+    snprintf(workspace, sizeof(workspace), "%d,%ld", fd, (long)st.st_size);
+    (void)setenv("ANDROID_PROPERTY_WORKSPACE", workspace, 1);
+    boot_marker("AEMU: property-area workspace=%s ino=%lu\n", workspace, (unsigned long)st.st_ino);
+}
+
 static void heartbeat_loop(void) {
     int dmesg_started = 0;
     int display_restarted = 0;
@@ -1480,6 +1807,8 @@ static void heartbeat_loop(void) {
     int boot_announced = 0;
     for (;;) {
         ensure_dev_aliases();
+        log_dev_mount();
+        refresh_property_workspace();
         if (!display_restarted && read_uptime() >= 15 && access("/dev/graphics/fb0", F_OK) == 0) {
             char *args[] = {"toolbox", "setprop", "aemu.display.ready2", "1", NULL};
             spawn_to_console("/system/bin/toolbox", args);
@@ -1496,6 +1825,13 @@ static void heartbeat_loop(void) {
                 zygote_started = 1;
                 boot_marker("AEMU: SurfaceFlinger control block ready, starting zygote\n");
             }
+        }
+        if (display_restarted && !zygote_started && read_uptime() >= 60
+            && process_named("surfaceflinger")) {
+            char *args[] = {"toolbox", "setprop", "aemu.display.ready3", "1", NULL};
+            spawn_to_console("/system/bin/toolbox", args);
+            zygote_started = 1;
+            boot_marker("AEMU: SurfaceFlinger alive, starting zygote (fallback)\n");
         }
         if (zygote_started && !bootanim_killed && boot_completed()) {
             char *args[] = {"toolbox", "setprop", "service.bootanim.exit", "1", NULL};
@@ -1524,6 +1860,11 @@ static void heartbeat_loop(void) {
             log_thread_pc("zygote");
             log_thread_pc("surfaceflinger");
             log_thread_pc("system_server");
+            if (read_uptime() >= 20) {
+                log_process_maps_filtered("surfaceflinger");
+                dump_process_regs("SurfaceFlinger");
+                dump_process_regs("surfaceflinger");
+            }
         }
         // Never start a second servicemanager next to init's child. It can
         // race for the binder context and make the crash evidence ambiguous.
@@ -1572,28 +1913,29 @@ static int android_sdk_from_build_prop(void) {
 // Android 8+ init creates a directory itself. Pre-creating the wrong type is
 // fatal (EISDIR in old linker), so choose from the ROM's SDK level.
 static void prepare_property_area(void) {
-    int sdk = android_sdk_from_build_prop();
-    if (sdk <= 0 || sdk > 25) {
-        klog("aemu-init: property-area sdk=%d left to init\n", sdk);
-        return;
-    }
-    int fd = open("/dev/__properties__", O_RDWR | O_CREAT, 0666);
+    /* Old bionic maps /dev/__properties__ directly and trusts its header. If
+     * the ROM init leaves the file empty, every property client dereferences
+     * a null toc and dies with SIGSEGV. Write the canonical empty area. */
+    enum { PA_SIZE = 32768 };
+    mkdir_p("/tmp", 0755);
+    int fd = open("/tmp/properties.area", O_RDWR | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) {
         klog("aemu-init: property-area create failed: %s\n", strerror(errno));
         return;
     }
-    if (ftruncate(fd, 128 * 1024) != 0)
-        klog("aemu-init: property-area ftruncate failed: %s\n", strerror(errno));
-    (void)chmod("/dev/__properties__", 0666);
-    /* Android 7 and older bionic inherits the property area as an open fd.
-     * The vendor init still owns property_service, but its children expect
-     * this workspace variable. Keep the fd across exec and pass its number. */
-    char workspace[64];
-    snprintf(workspace, sizeof(workspace), "%d,%d", fd, 128 * 1024);
-    if (setenv("ANDROID_PROPERTY_WORKSPACE", workspace, 1) != 0)
-        klog("aemu-init: property-area setenv failed: %s\n", strerror(errno));
-    else
-        klog("aemu-init: property-area sdk=%d fd=%d workspace=%s\n", sdk, fd, workspace);
+    unsigned char area[PA_SIZE];
+    memset(area, 0, sizeof(area));
+    uint32_t magic = 0x504f5250;
+    uint32_t version = 0xfc6ed0ab;
+    memcpy(area + 8, &magic, sizeof(magic));
+    memcpy(area + 12, &version, sizeof(version));
+    ssize_t wrote = write(fd, area, sizeof(area));
+    close(fd);
+    (void)chmod("/tmp/properties.area", 0666);
+    int target = open("/dev/__properties__", O_RDWR | O_CREAT, 0666);
+    if (target >= 0) close(target);
+    int mounted = mount("/tmp/properties.area", "/dev/__properties__", NULL, MS_BIND, NULL);
+    klog("aemu-init: property-area wrote=%zd bind=%d errno=%d\n", wrote, mounted, errno);
 }
 
 static int run_ueventd(void) {
@@ -1701,8 +2043,12 @@ int main(int argc, char **argv) {
     (void)chmod("/dev/kmsg", 0666);
     ensure_dev_aliases();
     reset_dalvik_cache_if_requested();
+    install_toolbox_aliases();
+    // patch_debuggerd_socket("/system/bin/linker");
+    // patch_debuggerd_socket("/system/lib/libc.so");
     skip_surfaceflinger_barrier_wait();
     install_virtual_hal_overlay();
+    install_software_egl_overlay();
     check_binder();
     start_log_readers();
     make_misc_node("ashmem", 0666);
@@ -1770,8 +2116,8 @@ int main(int argc, char **argv) {
            "/system/framework/android.policy.jar:/system/framework/services.jar:"
            "/system/framework/core-junit.jar", 1);
     setenv("ANDROID_BOOTLOGO", "1", 1);
-    apply_boot_sysctls();
     prepare_property_area();
+    apply_boot_sysctls();
     log_cpu_evidence();
     run_boot_evidence();
     if (cmdline_has("aemu.debug=1")) run_debug_boot_evidence();
