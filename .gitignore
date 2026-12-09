@@ -1,0 +1,8 @@
+# build outputs
+engine/build/
+ios/build/
+ios/out/
+ios/AEmulatorPlus.xcodeproj/
+*.o
+*.a
+.DS_Store

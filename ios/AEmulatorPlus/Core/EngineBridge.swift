@@ -50,6 +50,7 @@ final class EngineBridge: ObservableObject {
         config.jit = settings.jit ? 1 : 0
         config.cores = 4
         config.fb_hz = Int32(settings.fbHz)
+        config.stage_timeout_ms = 120000
 
         var error = [CChar](repeating: 0, count: 256)
         let system = (directory as NSString).appendingPathComponent("system.img")
@@ -58,6 +59,11 @@ final class EngineBridge: ObservableObject {
         let kernel = (directory as NSString).appendingPathComponent("kernel")
         let ramdisk = (directory as NSString).appendingPathComponent("ramdisk")
         let dtb = (directory as NSString).appendingPathComponent("dtb")
+        let cacheDir = (directory as NSString).appendingPathComponent("bootcache")
+        let generic = (directory as NSString).appendingPathComponent("generic-kernel.img")
+        let patched = (directory as NSString).appendingPathComponent("patched-system.img")
+        let hasGeneric = FileManager.default.fileExists(atPath: generic)
+        let hasPatched = FileManager.default.fileExists(atPath: patched)
         let created: OpaquePointer? = "console=ttyAMA0 androidboot.hardware=aemu".withCString { cmdlinePtr in
         system.withCString { systemPtr in
             data.withCString { dataPtr in
@@ -65,6 +71,9 @@ final class EngineBridge: ObservableObject {
                     kernel.withCString { kernelPtr in
                         ramdisk.withCString { ramdiskPtr in
                             dtb.withCString { dtbPtr in
+                            cacheDir.withCString { cachePtr2 in
+                            generic.withCString { genericPtr in
+                            patched.withCString { patchedPtr in
                                 config.system_path = systemPtr
                                 config.data_path = dataPtr
                                 config.cache_path = cachePtr
@@ -72,9 +81,15 @@ final class EngineBridge: ObservableObject {
                                 config.ramdisk_path = ramdiskPtr
                                 config.dtb_path = dtbPtr
                                 config.cmdline = cmdlinePtr
+                                config.cache_dir = cachePtr2
+                                if hasGeneric { config.generic_kernel_path = genericPtr }
+                                if hasPatched { config.patched_system_path = patchedPtr }
                                 return error.withUnsafeMutableBufferPointer { buffer in
                                     aemu_vm_create(&config, buffer.baseAddress, buffer.count)
                                 }
+                            }
+                            }
+                            }
                             }
                         }
                     }
@@ -115,7 +130,7 @@ final class EngineBridge: ObservableObject {
         var w: Int32 = 0
         var h: Int32 = 0
         var generation: UInt64 = 0
-        if let pixels = aemu_vm_framebuffer(vm, &w, &h, &generation), w > 0, h > 0 {
+        if let pixels = aemu_vm_gpu_frame(vm, &w, &h, &generation), w > 0, h > 0 {
             if generation != lastGeneration || lastImage == nil {
                 lastGeneration = generation
                 lastImage = EngineBridge.makeImage(pixels, Int(w), Int(h))

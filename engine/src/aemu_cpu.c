@@ -4,6 +4,7 @@
 #include "aemu_internal.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdarg.h>
 
 #define N_BIT 0x80000000u
@@ -85,6 +86,24 @@ uint32_t aemu_bus_read(AemuMachine *m, uint32_t pa, int size, int *fault) {
         }
         if (reg == 0x100) return m->gic_enabled;
         if (reg == 0x200) return m->gic_pending;
+        return 0;
+    }
+    if (pa >= AEMU_GPU_BASE && pa < AEMU_GPU_BASE + 0x1000) {
+        return aemu_gpu_read(m, pa - AEMU_GPU_BASE);
+    }
+    if (pa >= AEMU_MAILBOX_BASE && pa < AEMU_MAILBOX_BASE + 0x1000) {
+        return (uint32_t)m->booted;
+    }
+    if (pa >= AEMU_SENSOR_BASE && pa < AEMU_SENSOR_BASE + 0x1000) {
+        uint32_t reg = (pa - AEMU_SENSOR_BASE) & 0xFFF;
+        if (reg == 0x00) return (uint32_t)m->sensor_count;
+        if (reg == 0x04) return m->sensor_sequence;
+        if (m->sensor_sequence == 0) return 0;
+        AemuSensorSample *sample = &m->sensors[(m->sensor_sequence - 1) % 16];
+        if (reg == 0x08) return (uint32_t)sample->kind;
+        if (reg == 0x0C) return (uint32_t)(int32_t)(sample->x * 1000.0f);
+        if (reg == 0x10) return (uint32_t)(int32_t)(sample->y * 1000.0f);
+        if (reg == 0x14) return (uint32_t)(int32_t)(sample->z * 1000.0f);
         return 0;
     }
     if (pa >= AEMU_FB_BASE && pa < AEMU_FB_BASE + 0x01000000) {
@@ -192,11 +211,29 @@ void aemu_bus_write(AemuMachine *m, uint32_t pa, int size, uint32_t value, int *
         if (reg == 0x280) { m->gic_pending &= ~value; return; }
         return;
     }
+    if (pa >= AEMU_GPU_BASE && pa < AEMU_GPU_BASE + 0x1000) {
+        aemu_gpu_write(m, pa - AEMU_GPU_BASE, value);
+        return;
+    }
+    if (pa >= AEMU_MAILBOX_BASE && pa < AEMU_MAILBOX_BASE + 0x1000) {
+        if (value == 0x424F4F54u) { /* "BOOT" */
+            if (!m->booted) {
+                m->booted = 1;
+                aemu_log_printf(m, "[aemu] guest reached the launcher (fb writes %llu)\n",
+                                (unsigned long long)m->fb_writes);
+            }
+        } else if (value == 0x50414E49u) { /* "PANIC" */
+            snprintf(m->fault_reason, sizeof(m->fault_reason), "guest reported a kernel panic");
+            m->faulted = 1;
+        }
+        return;
+    }
     if (pa >= AEMU_FB_BASE && pa < AEMU_FB_BASE + 0x01000000) {
         uint32_t offset = (pa - AEMU_FB_BASE) & ~3u;
         uint32_t limit = (uint32_t)(m->fb_width * m->fb_height * 4);
         if (m->fb && offset + 4 <= limit) {
             m->fb[offset / 4] = value;
+            m->fb_writes++;
             if ((offset & 0xFFF) == 0) { m->fb_generation++; m->fb_dirty = 1; }
         }
         return;
@@ -584,6 +621,19 @@ static void arm_execute(AemuMachine *m, uint32_t insn) {
             c->r[15] += 4;
             return;
         }
+        if ((insn & 0x0FF00000u) == 0x03000000u) { /* MOVW */
+            uint32_t imm16 = ((insn >> 4) & 0xF000u) | (insn & 0xFFFu);
+            reg_set(c, (insn >> 12) & 0xF, imm16);
+            c->r[15] += 4;
+            return;
+        }
+        if ((insn & 0x0FF00000u) == 0x03400000u) { /* MOVT */
+            uint32_t imm16 = ((insn >> 4) & 0xF000u) | (insn & 0xFFFu);
+            uint32_t rd = (insn >> 12) & 0xF;
+            reg_set(c, rd, (reg_get(c, rd) & 0xFFFFu) | (imm16 << 16));
+            c->r[15] += 4;
+            return;
+        }
         if (op == 1 && (insn & 0x0F800000u) == 0x03000000u &&
             ((insn >> 21) & 3) == 2 && ((insn >> 12) & 0xF) == 0xF) { /* MSR immediate */
             uint32_t value = operand2(m, insn, NULL);
@@ -633,6 +683,10 @@ static void arm_execute(AemuMachine *m, uint32_t insn) {
             c->cpsr = (c->cpsr & ~(N_BIT | Z_BIT | C_BIT)) |
                       (result & N_BIT) | (result == 0 ? Z_BIT : 0) | ((uint32_t)carry ? C_BIT : 0);
         }
+        if (opcode >= 8 && opcode <= 11) { /* TST/TEQ/CMP/CMN write no register */
+            c->r[15] += 4;
+            return;
+        }
         if (rd == 15) {
             if (s) {
                 int mi = mode_index(c->cpsr);
@@ -657,7 +711,9 @@ static void arm_execute(AemuMachine *m, uint32_t insn) {
         int load = (insn >> 20) & 1;
         uint32_t rn = reg_get(c, (insn >> 16) & 0xF);
         uint32_t rd = (insn >> 12) & 0xF;
-        uint32_t offset = imm_form ? (insn & 0xFFF) : operand2(m, insn, NULL);
+        uint32_t offset = imm_form ? (insn & 0xFFF)
+                                   : shift_value(reg_get(c, insn & 0xF), (insn >> 5) & 3,
+                                                 (insn >> 7) & 0x1F, NULL);
         uint32_t addr = up ? rn + offset : rn - offset;
         if (!pre) addr = up ? rn + offset : rn - offset;
         if (load) {
@@ -1051,7 +1107,19 @@ static void thumb_execute(AemuMachine *m, uint16_t insn) {
 uint64_t aemu_cpu_run(AemuMachine *m, uint64_t budget) {
     AemuCpu *c = &m->cpu;
     uint64_t executed = 0;
+    static long trace_from = -1, trace_to = -1;
+    if (trace_from < 0) {
+        const char *t = getenv("AEMU_TRACE");
+        trace_from = 0; trace_to = 0;
+        if (t && *t) { trace_from = strtol(t, NULL, 0); trace_to = trace_from + 400; }
+    }
     while (executed < budget && !m->faulted) {
+        if (c->instructions >= (uint64_t)trace_from && c->instructions < (uint64_t)trace_to) {
+            uint32_t tpa = 0;
+            uint32_t tinsn = aemu_mmu_translate(m, c->r[15], 0, &tpa) ? aemu_bus_read(m, tpa, 4, NULL) : 0;
+            fprintf(stderr, "[trace] pc=%08X insn=%08X r0=%08X r1=%08X r2=%08X r3=%08X r7=%08X r11=%08X cpsr=%08X\n",
+                    c->r[15], tinsn, c->r[0], c->r[1], c->r[2], c->r[3], c->r[7], c->r[11], c->cpsr);
+        }
         if ((c->cpsr & T_BIT)) {
             uint32_t pc = c->r[15];
             if (pc & 1) { c->r[15] = pc & ~1u; }

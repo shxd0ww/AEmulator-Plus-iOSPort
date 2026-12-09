@@ -35,12 +35,29 @@ typedef struct {
     int dpi;
     int ram_mb;                /* 0 = automatic */
     int api_level;
-    int gpu;                   /* 1 = hardware graphics bridge requested */
-    int jit;                   /* 1 = try the JIT (needs a JIT entitlement) */
+    int gpu;                   /* 1 = virtio-gpu scanout (Metal on the host, software otherwise) */
+    int jit;                   /* 1 = use the JIT when the platform grants it, interpreter otherwise */
     int cores;
+    int stage_timeout_ms; /* how long one boot stage may run before the next one is tried */
     int fb_hz;
     const char *cmdline;
+    const char *generic_kernel_path; /* fallback stage B: generic kernel for the same Android/arch */
+    const char *patched_system_path; /* fallback stage C: system image patched at import time */
+    const char *cache_dir;           /* decoded-block cache, so the second boot is faster */
 } AemuConfig;
+
+/* Boot fallback chain: A vendor kernel, B generic kernel + userspace adaptation, C patched image. */
+enum { AEMU_BOOT_VENDOR = 0, AEMU_BOOT_GENERIC = 1, AEMU_BOOT_PATCHED = 2, AEMU_BOOT_FAILED = 3 };
+
+typedef struct {
+    int stage;              /* AEMU_BOOT_* */
+    int attempts;
+    int used_fallback;
+    int arch64;
+    char stage_name[32];
+    char reason[192];       /* the real reason the last stage failed */
+    char last_log[256];     /* tail of the guest console */
+} AemuBootReport;
 
 typedef struct {
     int running;
@@ -49,6 +66,7 @@ typedef struct {
     int failed;
     uint64_t instructions;
     uint64_t uptime_ms;
+    uint64_t fb_writes;
     double fps;
     char status[160];
 } AemuStats;
@@ -66,6 +84,25 @@ int aemu_vm_start(AemuVm *vm);
 void aemu_vm_stop(AemuVm *vm);
 void aemu_vm_pause(AemuVm *vm, int paused);
 int aemu_vm_stats(AemuVm *vm, AemuStats *out);
+
+/* Boot chain */
+void aemu_vm_boot_report(AemuVm *vm, AemuBootReport *out);
+int aemu_vm_retry_boot(AemuVm *vm, char *err, size_t errlen);
+void aemu_vm_set_generic_kernel(AemuVm *vm, const char *path);
+void aemu_vm_set_patched_system(AemuVm *vm, const char *path);
+
+/* Acceleration state: 1 when the JIT is running, 0 when the interpreter is (the default). */
+int aemu_vm_jit_active(AemuVm *vm);
+int aemu_vm_jit_available(void);
+void aemu_vm_boot_cache_stats(AemuVm *vm, uint32_t *hits, uint32_t *blocks);
+uint64_t aemu_vm_instruction_rate(AemuVm *vm);
+
+/* virtio-gpu: the guest's scanout, XRGB8888. Falls back to the linear framebuffer. */
+const uint32_t *aemu_vm_gpu_frame(AemuVm *vm, int *width, int *height, uint64_t *generation);
+int aemu_vm_gpu_info(AemuVm *vm, char *name, size_t length, int *hardware);
+
+/* Sensors: kind 1 accelerometer, 2 gyroscope, 3 magnetometer, 4 light, 5 proximity. */
+void aemu_vm_sensor(AemuVm *vm, int kind, float x, float y, float z);
 
 /* Display: XRGB8888 pixels, refreshed by the emulation thread. */
 const uint32_t *aemu_vm_framebuffer(AemuVm *vm, int *width, int *height, uint64_t *generation);
@@ -112,9 +149,21 @@ void aemu_cpu_snapshot(AemuVm *vm, AemuCpuState *out);
 /* brotli helper used by the importer for system.new.dat.br */
 int aemu_brotli_decompress_file(const char *input, const char *output);
 
+/* Firmware patching used by the importer (stage C) and by the engine's userspace adaptation (stage B).
+ * Both write a patched copy and return 0 on success; they never touch the original file. */
+int aemu_patch_fstab(const char *fstab_path, char *report, size_t report_len);
+int aemu_patch_init_rc(const char *init_rc_path, char *report, size_t report_len);
+
 /* Interpreter core, exposed for the engine's own tests. */
 typedef struct AemuMachine AemuMachine;
 AemuMachine *aemu_machine_create(uint32_t ram_bytes);
+AemuMachine *aemu_machine_create64(uint64_t ram_bytes);
+int aemu_machine_load64(AemuMachine *machine, const void *data, size_t length, uint64_t address);
+int aemu_machine_set_pc64(AemuMachine *machine, uint64_t pc);
+uint64_t aemu_machine_step64(AemuMachine *machine, uint64_t instructions);
+uint64_t aemu_machine_get_x(AemuMachine *machine, int index);
+int aemu_machine_set_x(AemuMachine *machine, int index, uint64_t value);
+int aemu_machine_faulted64(AemuMachine *machine);
 void aemu_machine_destroy(AemuMachine *machine);
 int aemu_machine_load(AemuMachine *machine, const void *data, size_t length, uint32_t address);
 int aemu_machine_set_pc(AemuMachine *machine, uint32_t pc);
