@@ -64,7 +64,7 @@ jobs:
             -scheme AEmulatorPlus \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusTests \
-            -quiet CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log
 
       - name: UI smoke test
         run: |
@@ -75,7 +75,7 @@ jobs:
             -scheme AEmulatorPlus \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusUITests \
-            -quiet CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/ui.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/ui.log
 
       - name: Build the app and package an unsigned .ipa
         run: |
