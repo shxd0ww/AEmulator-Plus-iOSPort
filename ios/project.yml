@@ -32,7 +32,7 @@ targets:
           - $(SRCROOT)/../engine/include
           - $(SRCROOT)/../engine/third_party/brotli/include
         LIBRARY_SEARCH_PATHS:
-          - $(SRCROOT)/../engine/build
+          - $(SRCROOT)/../engine/build/$(PLATFORM_NAME)
         OTHER_LDFLAGS:
           - -laemuengine
           - -lz
@@ -45,6 +45,14 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../engine/include
+          - $(SRCROOT)/../engine/third_party/brotli/include
+        LIBRARY_SEARCH_PATHS:
+          - $(SRCROOT)/../engine/build/$(PLATFORM_NAME)
+        OTHER_LDFLAGS:
+          - -laemuengine
+          - -lz
     dependencies:
       - target: AEmulatorPlus
   AEmulatorPlusUITests:

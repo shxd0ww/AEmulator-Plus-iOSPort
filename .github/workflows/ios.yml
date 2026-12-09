@@ -28,8 +28,8 @@ jobs:
       - name: Engine unit tests (host)
         run: make -C engine test
 
-      - name: Build engine for iOS (arm64)
-        run: make -C engine ios
+      - name: Build engine for iOS and the simulator
+        run: make -C engine ios sim
 
       - name: Install XcodeGen
         run: |

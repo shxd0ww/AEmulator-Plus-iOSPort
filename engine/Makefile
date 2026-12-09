@@ -13,11 +13,13 @@ CFLAGS := -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Wn
 ifeq ($(shell uname -s),Darwin)
 IOS_SDK := $(shell xcrun --sdk iphoneos --show-sdk-path 2>/dev/null)
 IOS_CC := xcrun --sdk iphoneos clang -arch arm64 -isysroot $(IOS_SDK) -miphoneos-version-min=$(IOS_MIN)
+SIM_SDK := $(shell xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null)
+SIM_CC := xcrun --sdk iphonesimulator clang -arch arm64 -isysroot $(SIM_SDK) -mios-simulator-version-min=$(IOS_MIN)
 else
 IOS_CC := clang
 endif
 
-.PHONY: all ios host test clean
+.PHONY: all ios sim host test clean
 
 all: ios
 
