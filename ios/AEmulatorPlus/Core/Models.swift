@@ -287,13 +287,15 @@ struct GuestImage: Codable, Identifiable, Equatable {
     static func make(name: String, release: String, api: Int, brand: String, model: String,
                      skin: String, buildId: String, arch: GuestArch, settings: VmSettings,
                      sizeBytes: Int64, sourceName: String, dir: String, warnings: [String]) -> GuestImage {
-        GuestImage(id: UUID().uuidString, name: name, release: release, api: api, brand: brand,
-                   model: model, skin: skin, buildId: buildId,
+        var image = GuestImage(id: UUID().uuidString, name: name, release: release, api: api, brand: brand,
+                   model: model, skin: skin,
                    engine: arch == .arm64 ? EngineKind.native.rawValue : EngineKind.qemu.rawValue,
                    abi: arch == .arm64 ? "arm64-v8a" : "armeabi-v7a",
                    arch: arch.rawValue, settings: settings, createdAt: Date().timeIntervalSince1970 * 1000,
                    sizeBytes: sizeBytes, sourceName: sourceName, runtime: api >= 21 ? "art" : "dalvik",
                    warnings: warnings, dir: dir)
+        image.buildId = buildId
+        return image
     }
 }
 
