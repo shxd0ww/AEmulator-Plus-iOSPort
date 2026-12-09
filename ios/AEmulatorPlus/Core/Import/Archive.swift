@@ -89,7 +89,7 @@ extension Data {
 
     func string(at offset: Int, length: Int) -> String {
         guard offset < count else { return "" }
-        let end = min(offset + length, count)
+        let end = Swift.min(offset + length, count)
         let slice = subdata(in: offset..<end)
         let trimmed = slice.prefix { $0 != 0 }
         return String(data: trimmed, encoding: .utf8) ?? String(decoding: trimmed, as: UTF8.self)
@@ -252,9 +252,8 @@ final class ZipArchive {
         entries.first { $0.name == name || $0.name == "system/" + name }
     }
 
-    /// Streams one entry into `output`. Returns the number of bytes written.
-    @discardableResult
-    func extract(_ entry: ZipEntry, to output: URL) throws -> Int {
+    /// Streams one entry into `output`.
+    func extract(_ entry: ZipEntry, to output: URL) throws {
         try extract(entry) { chunk in
             if !FileManager.default.fileExists(atPath: output.path) {
                 FileManager.default.createFile(atPath: output.path, contents: nil)
