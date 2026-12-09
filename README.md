@@ -73,15 +73,19 @@ The JIT path is selected by `AemuConfig.jit` when the app runs with a JIT entitl
 
 ## Build
 
+Requires Xcode 16, XcodeGen 2.42.0 and iOS 16 or newer.
+
 ```sh
 make -C engine test          # engine unit tests on the build machine
-make -C engine ios           # build/libaemuengine.a for iOS arm64
-cd ios && xcodegen generate  # XcodeGen 2.42.0
+make -C engine ios sim       # device and simulator archives of the engine
+cd ios && xcodegen generate
+xcodebuild test -project AEmulatorPlus.xcodeproj -scheme AEmulatorPlus \
+  -destination "platform=iOS Simulator,name=iPhone 16"
 xcodebuild -project AEmulatorPlus.xcodeproj -scheme AEmulatorPlus \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
 ```
 
-CI does all of the above, runs the unit and UI tests on a simulator, packages
+CI does all of the above on a macOS runner, runs the unit and UI tests on a simulator, packages
 `Payload/AEmulatorPlus.app` into `AEmulatorPlus.ipa` and uploads it as
 `AEmulatorPlus-unsigned-ipa`.
 
