@@ -14,6 +14,10 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 #define NET_GUEST_IP   0x0A00020Fu
 #define NET_GATEWAY_IP 0x0A000202u
 #define NET_DNS_IP     0x0A000203u

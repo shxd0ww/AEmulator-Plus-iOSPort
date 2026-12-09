@@ -8,7 +8,7 @@ BROTLI := third_party/brotli
 SRC := src/aemu_cpu.c src/aemu_machine.c src/aemu_binder.c src/aemu_net.c src/aemu_brotli.c
 BROTLI_SRC := $(wildcard $(BROTLI)/common/*.c) $(wildcard $(BROTLI)/dec/*.c)
 INCLUDES := -Iinclude -Isrc -I$(BROTLI)/include
-CFLAGS := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -pthread
+CFLAGS := -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -pthread
 
 ifeq ($(shell uname -s),Darwin)
 IOS_SDK := $(shell xcrun --sdk iphoneos --show-sdk-path 2>/dev/null)
