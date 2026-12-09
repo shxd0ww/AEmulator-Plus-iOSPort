@@ -195,7 +195,7 @@ final class Ext4Reader {
             while offset + 8 <= data.count {
                 let child = data.u32(at: offset)
                 let recLen = Int(data.u16(at: offset + 4))
-                let nameLen = Int(data.u16(at: offset + 6))
+                let nameLen = Int(data[offset + 6])
                 let type = data.count > offset + 8 ? data[offset + 7] : 0
                 if recLen < 8 { break }
                 if child != 0, nameLen > 0, offset + 8 + nameLen <= data.count {

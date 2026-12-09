@@ -406,7 +406,7 @@ final class Ext4Builder {
             let recLen = index == entries.count - 1 ? blockSize - data.count : base
             data.append(le32(entry.inode))
             data.append(le16(UInt16(recLen)))
-            data.append(le16(UInt16(nameBytes.count)))
+            data.append(UInt8(nameBytes.count))
             data.append(entry.type)
             data.append(contentsOf: nameBytes)
             let pad = recLen - 8 - nameBytes.count

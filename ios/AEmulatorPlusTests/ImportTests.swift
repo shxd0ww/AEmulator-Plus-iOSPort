@@ -27,12 +27,6 @@ final class ImportTests: XCTestCase {
         XCTAssertGreaterThan(size, 16 * 1024 * 1024)
 
         let reader = try XCTUnwrap(Ext4Reader(url: image))
-        print("DBG sb blockSize=\(reader.sb.blockSize) blocks=\(reader.sb.blocksCount) inodes=\(reader.sb.inodesCount) ipg=\(reader.sb.inodesPerGroup) isz=\(reader.sb.inodeSize) first=\(reader.sb.firstDataBlock)")
-        let root = reader.inode(2)
-        print("DBG inode2 count=\(root.count) mode=\(root.u16(at: 0)) size=\(root.u32(at: 4)) block0=\(root.u32(at: 0x28))")
-        print("DBG list2=\(reader.list(2).map { $0.name })")
-        let raw = reader.readBlock(68)
-        print("DBG block68 count=\(raw.count) hex=\(raw.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " "))")
         XCTAssertEqual(reader.sb.blockSize, 4096)
         XCTAssertEqual(reader.readFile(path: "/build.prop").map { String(decoding: $0, as: UTF8.self) },
                        "ro.build.version.release=4.4.2\n")
