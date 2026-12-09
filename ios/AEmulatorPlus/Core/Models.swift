@@ -31,6 +31,7 @@ struct VmSettings: Codable, Equatable {
     var vpn: Bool = true
     var lowRam: Bool = false
     var memoryMode: String = "medium"
+    var showFrame: Bool = false
     var showNavBar: Bool = true
     var hideMenuButton: Bool = false
     var navButtons: String = "back,home,recents,menu"
@@ -139,6 +140,7 @@ struct VmSettings: Codable, Equatable {
         vpn = c.value(.vpn, d.vpn)
         lowRam = c.value(.lowRam, d.lowRam)
         memoryMode = c.value(.memoryMode, d.memoryMode)
+        showFrame = c.value(.showFrame, d.showFrame)
         showNavBar = c.value(.showNavBar, d.showNavBar)
         hideMenuButton = c.value(.hideMenuButton, d.hideMenuButton)
         navButtons = c.value(.navButtons, d.navButtons)

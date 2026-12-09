@@ -43,7 +43,7 @@ final class RawInflater {
         return output
     }
 
-    static func inflate(_ data: Data, expectedSize: Int? = nil) -> Data? {
+    static func decompress(_ data: Data, expectedSize: Int? = nil) -> Data? {
         guard let inflater = RawInflater() else { return nil }
         var out = Data()
         var offset = 0

@@ -199,7 +199,7 @@ struct VmSettingsEditor: View {
             }
             M3TextField(label: L("set_storage_gb"), text: Binding(
                 get: { String(settings.storageGb) },
-                set: { settings.storageGb = Int($0) ?? 0 }), keyboard: .numberPad, supporting: L("set_storage_gb_sub"))
+                set: { settings.storageGb = Int($0) ?? 0 }), supporting: L("set_storage_gb_sub"), keyboard: .numberPad)
             M3SwitchRow(title: L("set_treble"), isOn: $settings.spoofTreble)
             M3SwitchRow(title: L("set_sar"), isOn: $settings.spoofSar)
             M3TextField(label: L("vs_sd_size"), text: Binding(
