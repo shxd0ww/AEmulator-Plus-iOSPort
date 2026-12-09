@@ -31,6 +31,8 @@ final class ImportTests: XCTestCase {
         let root = reader.inode(2)
         print("DBG inode2 count=\(root.count) mode=\(root.u16(at: 0)) size=\(root.u32(at: 4)) block0=\(root.u32(at: 0x28))")
         print("DBG list2=\(reader.list(2).map { $0.name })")
+        let raw = reader.readBlock(68)
+        print("DBG block68 count=\(raw.count) hex=\(raw.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " "))")
         XCTAssertEqual(reader.sb.blockSize, 4096)
         XCTAssertEqual(reader.readFile(path: "/build.prop").map { String(decoding: $0, as: UTF8.self) },
                        "ro.build.version.release=4.4.2\n")
@@ -102,7 +104,7 @@ final class ImportTests: XCTestCase {
         append32(1)
         append32(1)
         append32(0)
-        append32(0xCAC1); append32(0); append32(1); append32(12 + 4096)
+        append16(0xCAC1); append16(0); append32(1); append32(12 + 4096)
         sparse.append(Data(repeating: 0xAB, count: 4096))
         let input = temp.appendingPathComponent("system.img.sparse")
         try sparse.write(to: input)
