@@ -64,7 +64,7 @@ jobs:
             -scheme AEmulatorPlus \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusTests \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log | tail -n 40
+            -quiet CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log
 
       - name: UI smoke test
         run: |
@@ -75,7 +75,7 @@ jobs:
             -scheme AEmulatorPlus \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusUITests \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/ui.log | tail -n 40
+            -quiet CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/ui.log
 
       - name: Build the app and package an unsigned .ipa
         run: |
@@ -87,7 +87,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee /tmp/release.log | tail -n 40
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet 2>&1 | tee /tmp/release.log
           rm -rf out && mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/AEmulatorPlus.app out/Payload/
           cd out && zip -qry AEmulatorPlus.ipa Payload

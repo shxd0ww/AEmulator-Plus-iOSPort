@@ -115,9 +115,9 @@ struct VmSettingsEditor: View {
             M3Segmented(options: [L("mem_light"), L("mem_medium"), L("mem_aggressive")], selection: Binding(
                 get: { ["light", "medium", "aggressive"].firstIndex(of: settings.memoryMode) ?? 1 },
                 set: { settings.memoryMode = ["light", "medium", "aggressive"][$0] }))
-            M3TextField(label: L("set_ram_mb"), supporting: L("set_ram_mb_sub"), text: Binding(
+            M3TextField(label: L("set_ram_mb"), text: Binding(
                 get: { String(settings.ramMb) },
-                set: { settings.ramMb = Int($0) ?? 0 }), keyboard: .numberPad)
+                set: { settings.ramMb = Int($0) ?? 0 }), supporting: L("set_ram_mb_sub"), keyboard: .numberPad)
         }
     }
 
