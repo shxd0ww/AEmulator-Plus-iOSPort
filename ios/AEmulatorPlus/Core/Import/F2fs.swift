@@ -61,8 +61,14 @@ final class F2fsReader: ReadableFileSystem {
         blockCount = bytes.u64(at: 36)
         natBlockAddr = Int(bytes.u32(at: 84))
         rootIno = bytes.u32(at: 96)
-        let rawName = Array(bytes[124..<min(bytes.count, 1148)])
-        let name = String(decoding: rawName, as: UTF16.self)
+        // volume_name is 512 UTF-16LE code units.
+        var units: [UInt16] = []
+        var cursor = 124
+        while cursor + 1 < min(bytes.count, 1148) {
+            units.append(UInt16(bytes[cursor]) | (UInt16(bytes[cursor + 1]) << 8))
+            cursor += 2
+        }
+        let name = String(decoding: units, as: UTF16.self)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
         volumeName = name.isEmpty ? nil : name
     }
