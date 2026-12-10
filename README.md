@@ -141,6 +141,8 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
 * **Compressed erofs.** Uncompressed erofs images are read; lz4-compressed erofs (some Android 13+
   GSIs) reports a precise error, because decoding it needs the full cluster decoder. Convert with
   `fsck.erofs --extract` on a PC and import the resulting tree.
+* **squashfs zstd.** gzip, xz, lz4 and lzo images are read; a zstd image (compression id 6) is
+  rejected with a message naming the repack command, because no Android firmware ships one.
 * **f2fs double-indirect files.** Files that need the double-indirect node are reported as
   unsupported rather than truncated; system partitions are usually ext4/erofs/squashfs.
 * **yaffs2** images are reconstructed by scanning the NAND tags of 2 KiB/64 B and 4 KiB/128 B
