@@ -94,7 +94,10 @@ launcher reaches the guest mailbox and captures the 540x960 screen to PNG.
 | `VmActivity` + Sunset controls | `UI/VM/VmView.swift` |
 | `SettingsSheet.kt` | `UI/Settings/SettingsSheet.swift` (`VmSettingsEditor`) |
 | `AppSettings.kt` | `UI/Settings/SettingsSheet.swift` (`AppSettingsView`) |
-| `RomCatalog.kt`, `CatalogLoader.kt` | `UI/Catalog/RomCatalogView.swift` |
+| `RomCatalog.kt`, `CatalogLoader.kt` | `Core/Catalog/Catalog.swift`, `UI/Catalog/RomCatalogView.swift` |
+| `RomDownloadService.kt`, `RomDownloader.kt` | `Core/Download/DownloadManager.swift`, `Core/Catalog/LinkResolver.swift` |
+| catalog JSON served by the submission worker | `Resources/catalog_aemulator.json` (424 ROMs, 13 variants) |
+| XDA ROM index thread | `Resources/catalog_xda.json` (37 ROMs, its own section) |
 | `LibraryModel`, `LibraryFolders.kt` | `Core/Library.swift` |
 | `AppPrefs.kt` | `Core/AppPrefs.swift` |
 | `GuestImage.kt` / `VmSettings` | `Core/Models.swift` |
@@ -106,6 +109,31 @@ launcher reaches the guest mailbox and captures the 540x960 screen to PNG.
 | `SystemManager` / "move to system" | `LibraryModel.moveToSystem` + `UI/Settings/SystemImagesView.swift` |
 | SurfaceFlinger/gralloc HWC2 shim | `Core/Engine/MetalScreen.swift` (Metal texture upload) |
 | AudioFlinger HAL shim | `Core/Engine/AudioOutput.swift` (AVAudioEngine source node) |
+
+## ROM catalog, downloads and installation
+
+The catalog is the Android app's own: 13 firmware families (HTC Sense, TouchWiz, MIUI, AOSP, GSIs,
+…) holding 424 ROMs in the same sections and version folders the app draws, plus the XDA index
+thread as a separate section of 37 ROMs. `CatalogTests` fails the build if a category or a ROM goes
+missing, and the network audit fails it if an entry has no link, points at this repository, or
+stops resolving.
+
+A download is resolved, streamed, verified and installed inside the app:
+
+1. `LinkResolver` turns the entry's page into a file URL (archive.org metadata repairs the mangled
+   file names in the catalog, Google Drive, MEGA, MediaFire, AndroidFileHost, SourceForge, samfw,
+   AE forum, XDA attachments, blog pages, or the hidden web view for hosts that demand a session).
+2. `DownloadManager` streams the bytes with a background `URLSession`: real progress from the byte
+   count, speed, time left, pause/resume, three retries on a dropped connection, optional SHA-256,
+   MEGA decryption after the transfer.
+3. The finished file goes to `LibraryModel.importFiles`, which runs `FirmwareImporter`: unpack,
+   find the system partition, unsparse it, extract boot/kernel/ramdisk, build data and cache, and
+   write the machine directory the engine boots.
+
+CI proves this on every push: `DownloadInstallTests` downloads a real 105 MB Nexus S factory image
+from the catalog over the network, checks the byte count and the SHA-256, runs the importer and
+asserts the machine directory contains `system.img`, `boot.img`, `kernel` and `ramdisk`, and that
+the report reads `zip · ext4 · Android 2.3.6 · armeabi-v7a`. The step fails if the test is skipped.
 
 ## Build
 
@@ -150,8 +178,16 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
 * **Background work.** Imports run while the app is in the foreground; iOS suspends apps instead
   of offering Android's foreground services.
 * **Binder** is a userspace implementation of the protocol, not a kernel driver.
-* **Catalog downloads** use `URLSession`; very large ROMs should be downloaded in Files and
-  imported from there.
+* **Hosts that only answer a browser.** 442 of the 461 catalog links resolve to a file directly
+  (archive.org, dl.google.com, GitHub releases, MIUI mirrors, SourceForge, MEGA, MediaFire,
+  AndroidFileHost, samfw, AE forum, XDA threads). The remaining 19 are behind a Cloudflare or
+  cookie interstitial; a hidden `WKWebView` in `Core/Catalog/WebLinkWatcher.swift` loads the page
+  inside the app, picks the file link it produces and continues the download. Nothing is handed to
+  Safari, the system browser or the share sheet: the CI job greps the download path for
+  `UIApplication.open`, `SFSafariViewController` and friends and fails if one appears.
+* **Catalog sizes.** The upstream catalog's `file_size_bytes` field is unreliable for some
+  submissions (it disagrees with the `Content-Length` the server returns). The download UI shows
+  the size the server reports once the transfer starts, not the catalog field.
 
 ## Licence
 

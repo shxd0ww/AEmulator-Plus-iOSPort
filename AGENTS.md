@@ -56,3 +56,28 @@ Format traps that were real bugs here:
   bit 15 means uncompressed. lzo blocks are raw lzo1x streams (`Core/Import/Lzo.swift`).
 - Verify a reader's field offsets by locating a known value in the raw block (e.g. search for the
   root data block address) before rewriting the decoder.
+
+## ROM catalog, links and installation (round 3)
+
+* The catalog is data, not code: `ios/AEmulatorPlus/Resources/catalog_aemulator.json` is the
+  original app's list (13 sections, 424 ROMs, version folders as `subsections`) and
+  `catalog_xda.json` is the XDA index thread (2 sections, 37 ROMs) kept as its own section.
+  `scripts/check_catalog_links.py` and `CatalogTests` fail the build if either shrinks or a link
+  is empty / points at the repository.
+* Decoding is tolerant: `CatalogRom`, `CatalogSection` and `CatalogSubsection` implement
+  `init(from:)` with `decodeIfPresent`, because the JSON leaves out empty fields. A plain
+  synthesized `Decodable` would reject those files.
+* `LinkResolver` resolves a page to a file. archive.org `/download/<id>/<mangled-name>` needs the
+  metadata API: the catalog names carry a glued-on signature, and a prefix match against the
+  item's real file names repairs them (7 of the 9 previously dead links). Hosts behind Cloudflare
+  or a cookie wall end up in the hidden `WKWebView` (`WebLinkWatcher`), never in Safari.
+* Never put `UIApplication.shared.open`, `SFSafariViewController` or `ASWebAuthenticationSession`
+  in `Core/Catalog`, `Core/Download` or `UI/Catalog`: the CI static check greps for them.
+* `DownloadManager` publishes speed/ETA from real byte counts, retries a dropped connection three
+  times, and applies `DownloadTransform.mega` after the transfer.
+* The gated tests need `TEST_RUNNER_` in CI, not a plain env var: xcodebuild only forwards
+  `TEST_RUNNER_<NAME>` to the test process as `<NAME>`. The workflow also greps the log for
+  "Test skipped" so a skipped test can never look like a pass.
+* Two importer bugs surfaced only with a real image: the ext4 magic at 1080 is a **16-bit** field
+  (a 32-bit read fails whenever `s_state` is non-zero), and a system image proves itself with
+  `bin/app_process`/`framework/framework.jar`, not `init` (init lives in the boot ramdisk).
