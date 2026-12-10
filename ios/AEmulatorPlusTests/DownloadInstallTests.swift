@@ -15,7 +15,7 @@ final class DownloadInstallTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["AEMULATOR_E2E_DOWNLOAD"] == "1" else {
             throw XCTSkip("set AEMULATOR_E2E_DOWNLOAD=1 to run the download test")
         }
-        let catalog = CatalogStore()
+        let catalog = await CatalogStore()
         await MainActor.run { catalog.load() }
         let found = await MainActor.run { catalog.rom(withId: romId) }
         let rom = try XCTUnwrap(found, "\(romId) is missing from the catalog")
