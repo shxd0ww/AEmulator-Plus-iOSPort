@@ -148,6 +148,7 @@ jobs:
           if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=fast \
             TEST_RUNNER_AEMULATOR_CATALOG_SHARD=1/1 \
             TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=180 \
+            TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=12 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-fast.json \
             xcodebuild test \
             -project AEmulatorPlus.xcodeproj \

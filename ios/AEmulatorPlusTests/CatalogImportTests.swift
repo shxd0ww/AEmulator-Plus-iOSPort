@@ -2,30 +2,36 @@
 // and imported. The job fails if a single ROM fails, and the JSON report names the ones that needed
 // a fallback and the ones that did not work.
 //
-//   AEMULATOR_CATALOG_MODE   fast  — ranged probe of every ROM (container + system partition magic)
+//   AEMULATOR_CATALOG_MODE   fast  — every ROM: link resolves and serves a real archive
 //                            full  — download, validate and import the ROMs of this shard
 //   AEMULATOR_CATALOG_SHARD  i/n   — the slice this job owns
 //   AEMULATOR_CATALOG_REPORT path  — where to write the JSON report
 //   AEMULATOR_CATALOG_TIMEOUT    seconds per ROM (default 120 fast, 2400 full)
+//   AEMULATOR_CATALOG_CONCURRENCY  ROMs in flight (default 8)
 import XCTest
 @testable import AEmulatorPlus
 
 final class CatalogImportTests: XCTestCase {
-    struct RomOutcome: Codable {
-        var id: String
-        var name: String
-        var catalog: String
-        var ok: Bool
-        var phase: String
-        var container: String = ""
-        var systemEntry: String = ""
-        var systemMagic: String = ""
-        var mirror: String = ""
-        var method: String = ""
-        var attempts: Int = 0
+    struct Entry {
+        let rom: CatalogRom
+        let catalog: String
+    }
+
+    struct RomOutcome {
+        var id = ""
+        var name = ""
+        var catalog = ""
+        var ok = false
+        var phase = ""
+        var container = ""
+        var systemEntry = ""
+        var systemMagic = ""
+        var mirror = ""
+        var method = ""
+        var attempts = 0
         var bytes: Int64 = 0
         var seconds: Double = 0
-        var cause: String = ""
+        var cause = ""
         var fallbacks: [String] = []
     }
 
@@ -38,31 +44,31 @@ final class CatalogImportTests: XCTestCase {
         XCTAssertGreaterThan(all.count, 400, "the catalog lost entries")
         let slice = shard(all, spec: environment["AEMULATOR_CATALOG_SHARD"] ?? "1/1")
         let timeout = Double(environment["AEMULATOR_CATALOG_TIMEOUT"] ?? "") ?? (mode == "full" ? 2400 : 120)
-        print("catalog gate: mode=\(mode) roms=\(slice.count)/\(all.count)")
+        let concurrency = max(1, Int(environment["AEMULATOR_CATALOG_CONCURRENCY"] ?? "") ?? 8)
+        print("catalog gate: mode=\(mode) roms=\(slice.count)/\(all.count) concurrency=\(concurrency)")
 
-        var outcomes: [RomOutcome] = []
-        for (index, entry) in slice.enumerated() {
-            let rom = entry.rom
-            print("[\(index + 1)/\(slice.count)] \(rom.id) \(rom.name)")
-            let started = Date()
-            var outcome = RomOutcome(id: rom.id, name: rom.name, catalog: entry.catalog,
-                                     ok: false, phase: mode)
-            do {
-                if mode == "full" {
-                    try await runFull(rom, outcome: &outcome, timeout: timeout)
-                } else {
-                    try await runFast(rom, outcome: &outcome, timeout: timeout)
+        var outcomes = [RomOutcome](repeating: RomOutcome(), count: slice.count)
+        await withTaskGroup(of: (Int, RomOutcome).self) { group in
+            var index = 0
+            func submit() {
+                guard index < slice.count else { return }
+                let position = index
+                let entry = slice[position]
+                index += 1
+                group.addTask {
+                    await self.check(entry, mode: mode, timeout: timeout,
+                                     ordinal: position + 1, total: slice.count)
                 }
-                outcome.ok = true
-            } catch {
-                outcome.cause = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                print("   FAILED: \(outcome.cause)")
             }
-            outcome.seconds = Date().timeIntervalSince(started)
-            outcomes.append(outcome)
-            print("   \(outcome.ok ? "ok" : "FAIL") \(outcome.container) \(outcome.systemMagic) "
-                  + "entry=\(outcome.systemEntry) mirror=\(outcome.method) attempts=\(outcome.attempts) "
-                  + "fallbacks=\(outcome.fallbacks.joined(separator: ",")) \(Int(outcome.seconds))s")
+            for _ in 0..<min(concurrency, slice.count) { submit() }
+            while let (position, outcome) = await group.next() {
+                outcomes[position] = outcome
+                print("   \(outcome.ok ? "ok" : "FAIL") \(outcome.id) \(outcome.container) "
+                      + "\(outcome.systemMagic) entry=\(outcome.systemEntry) mirror=\(outcome.method) "
+                      + "attempts=\(outcome.attempts) \(Int(outcome.seconds))s"
+                      + (outcome.ok ? "" : " cause=\(outcome.cause)"))
+                submit()
+            }
         }
 
         let failures = outcomes.filter { !$0.ok }
@@ -75,13 +81,33 @@ final class CatalogImportTests: XCTestCase {
                       + failures.map { "\($0.id): \($0.cause)" }.joined(separator: " | "))
     }
 
-    // MARK: modes
+    // MARK: one ROM
 
-    /// The link gate: the entry resolves, the link serves a file (not a web page), the container is
-    /// recognised and the response is a real size. It does not require the system partition to be
-    /// readable over ranges — that is what the full import proves.
     @MainActor
-    private func runFast(_ rom: CatalogRom, outcome: inout RomOutcome, timeout: Double) async throws {
+    private func check(_ entry: Entry, mode: String, timeout: Double, ordinal: Int,
+                       total: Int) async -> (Int, RomOutcome) {
+        let rom = entry.rom
+        var outcome = RomOutcome(id: rom.id, name: rom.name, catalog: entry.catalog, phase: mode)
+        let started = Date()
+        do {
+            if mode == "full" {
+                try await runFull(rom, outcome: &outcome, timeout: timeout)
+            } else {
+                try await runLink(rom, outcome: &outcome, timeout: timeout)
+            }
+            outcome.ok = true
+        } catch {
+            outcome.cause = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        outcome.seconds = Date().timeIntervalSince(started)
+        return (ordinal - 1, outcome)
+    }
+
+    /// The link gate: the entry resolves, the link serves a file (not a web page) and the container
+    /// is recognised. It does not require the system partition to be readable over ranges — the full
+    /// import proves that.
+    @MainActor
+    private func runLink(_ rom: CatalogRom, outcome: inout RomOutcome, timeout: Double) async throws {
         let url = try await resolve(rom, outcome: &outcome)
         let file = try await withTimeout(timeout) { try await RemoteFile.open(url) }
         let head = try await withTimeout(timeout) { try await file.read(offset: 0, length: 8192) }
@@ -122,9 +148,6 @@ final class CatalogImportTests: XCTestCase {
         outcome.bytes = report.bytes
         if report.attempts > 1 { outcome.fallbacks.append("retry x\(report.attempts)") }
         if report.method != "catalog" { outcome.fallbacks.append(report.method) }
-        if report.mirror.contains("archive.org") && !rom.url.contains("archive.org") {
-            outcome.fallbacks.append("archive mirror")
-        }
 
         let importer = try FirmwareImporter()
         let machine = root.appendingPathComponent("machine")
@@ -175,31 +198,21 @@ final class CatalogImportTests: XCTestCase {
         throw ProbeError.unreadable("no link resolved (" + tried.joined(separator: "; ") + ")")
     }
 
-    struct Entry {
-        let rom: CatalogRom
-        let catalog: String
-    }
-
     @MainActor
     private func loadRoms() -> [Entry] {
         let store = CatalogStore.shared
         var entries: [Entry] = []
-        if let original = store.original {
-            for section in original.sections {
-                entries += section.roms.map { Entry(rom: $0, catalog: "aemulator") }
+        func add(_ file: CatalogFile?, catalog: String) {
+            guard let file else { return }
+            for section in file.sections {
+                entries += section.roms.map { Entry(rom: $0, catalog: catalog) }
                 for sub in section.subsections {
-                    entries += sub.roms.map { Entry(rom: $0, catalog: "aemulator") }
+                    entries += sub.roms.map { Entry(rom: $0, catalog: catalog) }
                 }
             }
         }
-        if let xda = store.xda {
-            for section in xda.sections {
-                entries += section.roms.map { Entry(rom: $0, catalog: "xda") }
-                for sub in section.subsections {
-                    entries += sub.roms.map { Entry(rom: $0, catalog: "xda") }
-                }
-            }
-        }
+        add(store.original, catalog: "aemulator")
+        add(store.xda, catalog: "xda")
         return entries
     }
 

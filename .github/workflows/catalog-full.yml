@@ -56,6 +56,7 @@ jobs:
           if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
             TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ matrix.shard }}/8 \
             TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=2400 \
+            TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=4 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
             xcodebuild test \
             -project AEmulatorPlus.xcodeproj \
