@@ -7,9 +7,9 @@ name: Catalog full import
 on:
   workflow_dispatch:
     inputs:
-      shards:
-        description: "Number of shards"
-        default: "8"
+      ref:
+        description: "Branch or SHA to test"
+        default: "ios-port"
   schedule:
     - cron: "17 3 * * *"
 
@@ -30,6 +30,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'ios-port' }}
 
       - name: Install XcodeGen
         run: |

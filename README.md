@@ -130,6 +130,50 @@ A download is resolved, streamed, verified and installed inside the app:
    find the system partition, unsparse it, extract boot/kernel/ramdisk, build data and cache, and
    write the machine directory the engine boots.
 
+### Zero-error policy
+
+An error is treated as a bug, not as a state to show. Every catalog entry goes through one chain
+before anything reaches the user:
+
+1. `LinkResolver` (direct, archive.org repair, host strategies, then the in-app web session).
+2. `MirrorPlanner` (the catalog link, archive.org siblings by item and by file name, the Wayback
+   Machine, then known mirrors).
+3. `RomFetcher`: ranged probe of the candidate, resumable download with `Accept-Encoding: identity`,
+   five attempts with exponential back-off, size and SHA-256 verification, then format validation
+   (container recognised, system partition readable) before the import starts.
+4. `FirmwareImporter` with the format matrix below, then `LibraryModel.verify`.
+5. If a machine is opened and its system image is damaged, `LibraryModel.repair` re-extracts it from
+   the archive it came from; only a machine whose archive is gone asks for a fresh download.
+
+Failures are reported once, with the cause, the mirrors tried and a copyable log
+(`rom-download.log`, also visible in the Files app). Nothing is stubbed: a step that cannot run on
+iOS is documented under Platform limitations.
+
+### ROM format matrix
+
+| Format | Import | Notes |
+| --- | --- | --- |
+| zip (recovery, Odin, factory, GSI) | yes | entry ranking, nested archives, sparse/ext4 detection |
+| tar / tar.md5 / tgz | yes | Odin and Samsung firmware |
+| gzip / bzip2 / xz / lz4 | yes | compressed single images and tars |
+| 7z | yes | LZMA/LZMA2, store |
+| raw ext4 / sparse / super | yes | unsparse, partition extraction |
+| payload.bin (OTA) | yes | full and incremental ops |
+| system.new.dat(.br) | yes | transfer list rebuild |
+| system.sfs (squashfs), erofs, f2fs, cramfs, yaffs2 | yes | read as a tree and rebuilt into ext4 |
+| HTC NBH | yes | partition table plus carving |
+| ISO 9660 (Android-x86) | yes | system.img / system.sfs inside |
+| Sony FTF | partial | the FTF is a zip of `.sin` images; ext4 inside is found by carving |
+| RAR (RAR4/RAR5) | no | needs a RAR LZ decoder; the fetcher tries every mirror first |
+
+### CI gates for the catalog
+
+* **Link gate** (every push): all 461 entries must resolve and serve a real archive — not a web
+  page, not an error. Reported per ROM.
+* **Full import gate** (every push, one rotating shard of eight; nightly, all eight): each ROM is
+  downloaded, validated and imported, and the job fails if a single one fails. Reports are uploaded
+  as JSON artifacts with the mirror, the attempt count and the cause per ROM.
+
 CI proves this on every push: `DownloadInstallTests` downloads a real 105 MB Nexus S factory image
 from the catalog over the network, checks the byte count and the SHA-256, runs the importer and
 asserts the machine directory contains `system.img`, `boot.img`, `kernel` and `ramdisk`, and that

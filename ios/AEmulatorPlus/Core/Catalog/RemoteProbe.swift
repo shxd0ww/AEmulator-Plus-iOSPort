@@ -324,6 +324,8 @@ enum RemoteProbe {
         let data = files.filter {
             let name = $0.name.lowercased()
             return name.hasSuffix(".dat") || name.hasSuffix(".bin") || name.hasSuffix(".dat.br")
+                || name.hasSuffix(".sin") || name.hasSuffix(".ftf") || name.hasSuffix(".nbh")
+                || name.hasSuffix(".iso") || name.hasSuffix(".sfs")
         }
         var seen = Set<String>()
         return (preferred + images + data).filter { seen.insert($0.name).inserted }

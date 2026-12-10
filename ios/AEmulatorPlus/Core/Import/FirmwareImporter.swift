@@ -255,6 +255,22 @@ final class FirmwareImporter {
         } else if isPlainImage(url) {
             result.systemImage = url
             return result
+        } else if isRar(url) {
+            // RAR needs its own LZ decoder, which this port does not have. Stored members still
+            // carve; compressed ones are reported so the download chain can try another mirror.
+            let carved = try collectCarved(url, into: directory, warnings: &warnings)
+            if carved.systemImage == nil {
+                throw ImportError.unsupported("RAR archive: the member is compressed and iOS has no RAR decoder")
+            }
+            return carved
+        } else if isSinImage(url) {
+            let out = directory.appendingPathComponent("system.img")
+            if try SinImage.extractSystem(from: url, to: out) {
+                result.systemImage = out
+                result.container = "sin"
+                return result
+            }
+            return try collectCarved(url, into: directory, warnings: &warnings)
         } else if isProprietary(url) {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             if let system = CarvedImage.systemImage(in: data) {
@@ -307,6 +323,11 @@ final class FirmwareImporter {
                         result.partitions.append(.init(name: entry.lastPathComponent,
                                                        bytes: fs.byteCount, filesystem: fs.kind))
                     }
+                } else if name.hasSuffix(".sin") && result.systemImage == nil {
+                    let out = dir.appendingPathComponent("sin-system.img")
+                    if (try? SinImage.extractSystem(from: entry, to: out)) == true {
+                        result.systemImage = out
+                    }
                 } else if name == "system.transfer.list" {
                     result.transferList = entry
                 } else if name == "system.new.dat" || name == "system.new.dat.br" {
@@ -317,7 +338,7 @@ final class FirmwareImporter {
                     result.bootImage = entry
                 } else if name == "build.prop" && result.props.isEmpty {
                     if let data = try? Data(contentsOf: entry) { result.props = BuildProp.parse(data) }
-                } else if ["zip", "tar", "md5", "tgz", "gz"].contains(entry.pathExtension.lowercased()) && level < 2 {
+                } else if ["zip", "tar", "md5", "tgz", "gz", "ftf"].contains(entry.pathExtension.lowercased()) && level < 2 {
                     pendingArchives.append(entry)
                 } else if name.hasSuffix(".img") && result.systemImage == nil {
                     if let head = headOfFile(entry, count: 4096) {
@@ -515,6 +536,39 @@ final class FirmwareImporter {
         try? handle.close()
         let data = Data(head)
         return AndroidSparse.isSparse(data) || AndroidSparse.isRawExt4(data)
+    }
+
+    private func collectCarved(_ url: URL, into directory: URL,
+                               warnings: inout [String]) throws -> Candidates {
+        var result = Candidates()
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        if let system = CarvedImage.systemImage(in: data) {
+            let out = directory.appendingPathComponent("system.img")
+            try system.write(to: out)
+            result.systemImage = out
+            warnings.append("import_warn_carved")
+        }
+        if let boot = CarvedImage.bootImage(in: data) {
+            let out = directory.appendingPathComponent("boot.img")
+            try boot.write(to: out)
+            result.bootImage = out
+        }
+        return result
+    }
+
+    private func isRar(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url),
+              let head = try? handle.read(upToCount: 7) else { return false }
+        try? handle.close()
+        return Array(head.prefix(7)) == [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00]
+            || Array(head.prefix(7)) == [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01]
+    }
+
+    private func isSinImage(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url),
+              let head = try? handle.read(upToCount: 8) else { return false }
+        try? handle.close()
+        return SinImage.isSin(Data(head))
     }
 
     private func isProprietary(_ url: URL) -> Bool {
