@@ -35,3 +35,24 @@ flag bugs were found; prefer it over guessing.
 - `aemu_gpu_reset` must leave `gpu_scanout` clear; otherwise the linear framebuffer is never shown.
 - The boot test asserts the guest mailbox reached `BOOT` **and** that the frame has more than 50
   distinct sampled pixels, so a blank screen fails.
+
+## Filesystem readers (Core/Import)
+
+Real images beat synthetic fixtures. `mkfs.erofs`, `mksquashfs`, `mkfs.f2fs` + `sload.f2fs` are in
+Debian's `erofs-utils`, `squashfs-tools`, `f2fs-tools`; generate a known tree, commit the small
+images to `ios/AEmulatorPlusTests/Fixtures` and assert listing, contents, symlinks and `extract`.
+`FileSystemFixtureTests` is that harness.
+
+Format traps that were real bugs here:
+
+- erofs: the dirent array ends at the **first** dirent's `nameoff`, not at the previous one; names
+  follow the array in increasing order. Inline data starts after the inode **and** its inline
+  xattr area: `(i_xattr_icount - 1) * 4 + 12`.
+- f2fs: `i_inline` bits are 0x01 inline xattr, 0x02 inline data, 0x04 inline dentry, 0x08 data
+  exists. Reading 0x01 as "inline data" shifts small files by 4 bytes and hides every inline
+  dentry. Inline dentry geometry is derived from the area: `slots = bytes*8 / (19*8+1)`.
+- f2fs `volume_name` is UTF-16LE; `String(decoding:as: UTF16.self)` needs `[UInt16]` code units.
+- squashfs metadata block length is the low 15 bits of the header **as stored** (not length - 1);
+  bit 15 means uncompressed. lzo blocks are raw lzo1x streams (`Core/Import/Lzo.swift`).
+- Verify a reader's field offsets by locating a known value in the raw block (e.g. search for the
+  root data block address) before rewriting the decoder.
