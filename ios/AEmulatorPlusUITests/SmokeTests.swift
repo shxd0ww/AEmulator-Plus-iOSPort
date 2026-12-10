@@ -17,9 +17,12 @@ final class SmokeTests: XCTestCase {
     func testSystemImagesSheet() {
         let app = XCUIApplication()
         app.launch()
-        let button = app.buttons["System images"]
-        XCTAssertTrue(button.waitForExistence(timeout: 20))
-        button.tap()
+        let fab = app.buttons["Add firmware"]
+        XCTAssertTrue(fab.waitForExistence(timeout: 20))
+        fab.tap()
+        let item = app.buttons["System images"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
         XCTAssertTrue(app.staticTexts["System images"].waitForExistence(timeout: 10))
     }
 

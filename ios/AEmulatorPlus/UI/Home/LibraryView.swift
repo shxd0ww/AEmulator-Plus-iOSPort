@@ -42,7 +42,6 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 M3TopBar(title: "AEmulator Plus", collapsed: collapsed) {
                     M3IconButton(icon: "list.bullet", label: L("catalog_title")) { showCatalog = true }
-                    M3IconButton(icon: "externaldrive", label: L("system_images")) { showSystemImages = true }
                     M3IconButton(icon: "info.circle", label: L("help")) { showHelp = true }
                     M3IconButton(icon: "gearshape", label: L("settings")) { showSettings = true }
                 }
@@ -181,6 +180,7 @@ struct LibraryView: View {
                 fabItem(L("add_import"), "doc.badge.plus") { addMenu = false; importPicker = true }
                 fabItem(L("catalog_title"), "list.bullet.rectangle") { addMenu = false; showCatalog = true }
                 fabItem(L("lib_title"), "shippingbox") { addMenu = false; showLibrary = true }
+                fabItem(L("system_images"), "externaldrive") { addMenu = false; showSystemImages = true }
                 fabItem(L("folder_new"), "folder.badge.plus") { addMenu = false; newFolderFor = nil; folderName = ""; renameFolder = nil }
             }
             Button {
