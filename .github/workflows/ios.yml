@@ -91,7 +91,7 @@ jobs:
             -only-testing:AEmulatorPlusTests \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log
 
-      - name: Static check: ROM downloads never leave the app
+      - name: "Static check: ROM downloads never leave the app"
         run: |
           set -euo pipefail
           # The download path must not hand a ROM link to the system browser, Safari or the share
