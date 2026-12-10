@@ -87,9 +87,16 @@ enum FileSystemFactory {
                 | (UInt32(bytes[offset + 2]) << 16) | (UInt32(bytes[offset + 3]) << 24)
         }
 
+        func u16(_ offset: Int) -> UInt16 {
+            guard offset + 2 <= bytes.count else { return 0 }
+            return UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+        }
+
         if u32(0) == 0x7371_7368 { return SquashfsReader(url) }         // "hsqs"
         if u32(0) == 0x28CD_3D45 { return CramfsReader(url) }           // cramfs
-        if u32(1080) == 0xEF53 { return Ext4Reader2(url) }              // ext4 superblock magic
+        // The ext4 magic is a 16-bit field at 1024 + 0x38; the next field (s_state) is not zero
+        // on a cleanly unmounted image, so this must not be read as a 32-bit word.
+        if u16(1080) == 0xEF53 { return Ext4Reader2(url) }
         if u32(1024) == 0xF2F5_2010 { return F2fsReader(url) }          // f2fs
         if u32(1024) == 0xE0F5_E1E2 { return ErofsReader(url) }         // erofs
         if u32(0) == 0xED26_FF3A { return nil }                         // Android sparse, unsparse first
@@ -117,7 +124,11 @@ enum FileSystemFactory {
         case 0xE0F5_E1E2: return "erofs"
         default: break
         }
-        if u32(1080) == 0xEF53 { return "ext4" }
+        func u16(_ offset: Int) -> UInt16 {
+            guard offset + 2 <= head.count else { return 0 }
+            return UInt16(head[offset]) | (UInt16(head[offset + 1]) << 8)
+        }
+        if u16(1080) == 0xEF53 { return "ext4" }
         if Yaffs2Reader.looksLikeYaffs(url) { return "yaffs2" }
         return "unknown"
     }
