@@ -81,3 +81,29 @@ Format traps that were real bugs here:
 * Two importer bugs surfaced only with a real image: the ext4 magic at 1080 is a **16-bit** field
   (a 32-bit read fails whenever `s_state` is non-zero), and a system image proves itself with
   `bin/app_process`/`framework/framework.jar`, not `init` (init lives in the boot ramdisk).
+
+## Zero-error ROM download and import (latest round)
+
+Goal: no catalog ROM may ever surface an error to the user. An error is a bug.
+
+Chain, in order, all inside `DownloadManager.startChained(rom)`:
+1. `LinkResolver.resolve` (direct → archive.org repair → host strategies → in-app web session).
+2. `MirrorPlanner.mirrors(for:)` — catalog link, archive.org siblings (item listing and
+   `/<item>_files.xml` by file name), Wayback Machine, then mirrors.
+3. `RomFetcher` — `RemoteFile` ranged probe, resumable download (`Accept-Encoding: identity`,
+   browser UA, referer, `Referer`/https upgrade on 403), five attempts with back-off,
+   size + SHA-256, then `RemoteProbe`/`LocalProbe` validation (container and system partition).
+4. `FirmwareImporter` → `LibraryModel.verify` (system.img opens, has build.prop).
+5. `LibraryModel.repair` on open: re-extract from the retained archive; only a machine whose
+   archive is gone asks for a re-download.
+
+Failure UX: one message with cause + mirrors tried, plus `rom-download.log` in Documents
+(copy button in the alert). Never a bare "Try again".
+
+CI gates (`ios.yml`, `catalog-full.yml`):
+- Link gate, every push, all 461 entries (`AEMULATOR_CATALOG_MODE=fast`).
+- Full import gate, every push, rotating shard `run_number % 8`; nightly all 8 shards
+  (`catalog-full.yml`, dispatchable from `main` with `inputs.ref`).
+
+Known format gaps: RAR (compressed members need a RAR LZ decoder — carve + mirror fallback only),
+Sony SIN/MMCF (header + MMCF table stripped, partition located by superblock scan).
