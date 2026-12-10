@@ -178,14 +178,16 @@ final class PayloadTests: XCTestCase {
 
     func testFullPayloadExtractsTheSystemPartition() throws {
         let blockSize = 4096
-        let payload = Data("system-partition-contents".utf8)
+        var padded = Data("system-partition-contents".utf8)
+        padded.append(contentsOf: [UInt8](repeating: 0, count: blockSize - padded.count))
+        let payload = padded
         var extent = Proto()
         extent.varint(1, 0)                       // start block
         extent.varint(2, 1)                       // one block
         var operation = Proto()
         operation.varint(1, 0)                    // REPLACE
         operation.varint(2, 0)                    // data offset
-        operation.varint(3, UInt64(payload.count))
+        operation.varint(3, UInt64(payload.count))   // REPLACE stores the extent bytes
         operation.message(6, extent.bytes)
         var info = Proto()
         info.varint(1, UInt64(blockSize))
@@ -202,9 +204,7 @@ final class PayloadTests: XCTestCase {
         file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).littleEndian) { Array($0) })
         file.append(contentsOf: manifest.bytes)
         file.append(contentsOf: [0, 0, 0, 0])     // empty signature
-        var blob = payload
-        blob.append(contentsOf: [UInt8](repeating: 0, count: blockSize - payload.count))
-        file.append(blob)
+        file.append(payload)
 
         let url = temp.appendingPathComponent("payload.bin")
         try file.write(to: url)
@@ -290,7 +290,7 @@ final class SuperImageTests: XCTestCase {
         // partition entry at header + 256: name "system"
         let name = Array("system".utf8)
         for (index, byte) in name.enumerated() { image[header + 256 + index] = byte }
-        put(1, header + 256 + 40)        // first extent index
+        put(0, header + 256 + 40)        // first extent index
         put(1, header + 256 + 44)        // extent count
 
         // extent entry: 8 sectors, linear at sector 100
