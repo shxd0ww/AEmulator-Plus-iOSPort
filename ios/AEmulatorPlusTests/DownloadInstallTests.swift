@@ -58,8 +58,9 @@ final class DownloadInstallTests: XCTestCase {
         XCTAssertTrue(entries.contains { $0.hasPrefix("boot") || $0.hasPrefix("kernel") },
                       "the boot image was not extracted")
         XCTAssertFalse(result.report.filesystem.isEmpty, "the report did not identify the filesystem")
-        print("report: \(result.report.summary) checks=\(result.report.checks.count) "
-              + "failures=\(result.report.failures) warnings=\(result.warnings)")
+        let checks = result.report.checks.map { "\($0.path)=\($0.present ? "yes" : "no")" }.joined(separator: " ")
+        print("report: \(result.report.summary) failures=\(result.report.failures) warnings=\(result.warnings)")
+        print("checks: \(checks)")
         XCTAssertEqual(result.report.filesystem, "ext4", "the system image was not recognised")
         XCTAssertFalse(result.report.androidVersion.isEmpty, "the Android version was not read from build.prop")
         XCTAssertTrue(result.report.isBootable, result.report.failures.joined(separator: "; "))

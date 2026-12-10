@@ -47,7 +47,8 @@ enum FirmwareInspector {
         "system/build.prop", "build.prop", "system/system/build.prop",
         "system/framework/framework-res.apk", "system/framework",
         "system/bin/linker64", "bin/linker64", "system/bin/linker", "bin/linker",
-        "system/bin/init", "bin/init", "init",
+        "system/bin/app_process", "bin/app_process", "system/framework/framework.jar",
+        "framework/framework.jar",
     ]
 
     /// Opens a system image with whichever reader matches and fills in the report.
@@ -85,8 +86,12 @@ enum FirmwareInspector {
                 report.abi = "armeabi-v7a"
             }
         }
-        if !["init", "bin/init", "system/bin/init"].contains(where: { paths.contains($0) }) {
-            report.failures.append("no init binary: this is not a bootable Android system")
+        // init lives in the boot ramdisk, not in /system: a system image proves it is Android by
+        // carrying app_process and the framework jar.
+        let framework = ["bin/app_process", "system/bin/app_process"]
+        let jar = ["framework/framework.jar", "system/framework/framework.jar"]
+        if !framework.contains(where: { paths.contains($0) }) && !jar.contains(where: { paths.contains($0) }) {
+            report.failures.append("no app_process or framework.jar: this is not a bootable Android system")
         }
     }
 
