@@ -1,15 +1,20 @@
 // MEGA serves file bytes encrypted with AES-128-CTR; the key and nonce come from the link fragment.
-// CryptoKit has no CTR mode, so this builds the counter blocks and XORs them through AES-ECB.
+// The counter blocks are encrypted in ECB mode through CommonCrypto (CryptoKit has no CTR mode)
+// and XORed with the file bytes.
 import Foundation
-import CryptoKit
+#if canImport(CommonCrypto)
+import CommonCrypto
+#endif
 
 enum MegaDecryptor {
     enum Failure: LocalizedError {
         case badKey
+        case unavailable
 
         var errorDescription: String? {
             switch self {
             case .badKey: return "MEGA: bad key"
+            case .unavailable: return "MEGA: AES is unavailable on this platform"
             }
         }
     }
@@ -23,6 +28,32 @@ enum MegaDecryptor {
         return out
     }
 
+    /// Encrypts 16-byte blocks in ECB mode, which is what a CTR keystream needs.
+    private static func ecb(key: Data, blocks: [Data]) throws -> [Data] {
+        #if canImport(CommonCrypto)
+        var context = CCCryptorRef(bitPattern: 0)
+        let status = key.withUnsafeBytes { raw -> CCCryptorStatus in
+            CCCryptorCreate(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(kCCOptionECBMode), raw.baseAddress, key.count, nil, &context)
+        }
+        guard status == kCCSuccess, let context else { throw Failure.unavailable }
+        defer { CCCryptorRelease(context) }
+        return try blocks.map { block in
+            var output = Data(count: 16)
+            var moved = 0
+            let result = block.withUnsafeBytes { input in
+                output.withUnsafeMutableBytes { out in
+                    CCCryptorUpdate(context, input.baseAddress, 16, out.baseAddress, 16, &moved)
+                }
+            }
+            guard result == kCCSuccess, moved == 16 else { throw Failure.unavailable }
+            return output
+        }
+        #else
+        throw Failure.unavailable
+        #endif
+    }
+
     static func decrypt(_ input: URL, to output: URL, key: Data, nonce: Data) throws {
         guard key.count == 16, nonce.count >= 8 else { throw Failure.badKey }
         FileManager.default.createFile(atPath: output.path, contents: nil)
@@ -31,7 +62,6 @@ enum MegaDecryptor {
         let source = try FileHandle(forReadingFrom: input)
         defer { try? source.close() }
 
-        let cipher = try AES(key: SymmetricKey(data: key))
         var blockIndex: UInt64 = 0
         var carry = Data()
         let chunk = 1 << 16
@@ -45,14 +75,20 @@ enum MegaDecryptor {
                 carry = pending
                 continue
             }
-            var stream = Data(capacity: blocks * 16)
-            for _ in 0..<blocks {
-                stream.append(try cipher.encrypt(counterBlock(nonce: nonce, block: blockIndex)))
-                blockIndex += 1
+            let counters = (0..<blocks).map { offset in
+                counterBlock(nonce: nonce, block: blockIndex + UInt64(offset))
             }
-            var plain = Data(count: blocks * 16)
-            for index in 0..<(blocks * 16) { plain[index] = pending[index] ^ stream[index] }
+            let stream = try ecb(key: key, blocks: counters)
+            var plain = Data(capacity: blocks * 16)
+            for index in 0..<blocks {
+                let encrypted = stream[index]
+                let start = index * 16
+                for offset in 0..<16 {
+                    plain.append(pending[start + offset] ^ encrypted[encrypted.startIndex + offset])
+                }
+            }
             try sink.write(contentsOf: plain)
+            blockIndex += UInt64(blocks)
             carry = Data(pending[(blocks * 16)...])
         }
         if !carry.isEmpty { try sink.write(contentsOf: carry) }
