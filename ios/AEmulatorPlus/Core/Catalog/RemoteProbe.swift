@@ -88,7 +88,7 @@ enum ProbeError: LocalizedError {
 /// What the probe learned about a ROM.
 struct ProbeResult {
     enum Container: String {
-        case zip, tar, sevenZip, xz, gzip, lz4, bzip2, payload, rawImage, sparse, boot, unknown
+        case zip, tar, sevenZip, xz, gzip, lz4, bzip2, payload, rawImage, sparse, boot, rar, kdz, nbh, sin, unknown
     }
 
     var container: Container = .unknown
@@ -172,6 +172,11 @@ enum RemoteProbe {
         case .sevenZip:
             result.systemMagic = try await magicOfSevenZip(file)
             result.systemEntry = "7z"
+        case .rar, .kdz, .nbh, .sin:
+            // Recognised container whose payload is only reachable after the full download.
+            result.systemMagic = result.container.rawValue
+            result.systemEntry = file.url.lastPathComponent
+            result.note = "payload read after download"
         case .unknown:
             let hex = head.prefix(8).map { String(format: "%02x", $0) }.joined()
             result.note = "unrecognised header \(hex)"
@@ -198,9 +203,19 @@ enum RemoteProbe {
         if has([0x42, 0x5A, 0x68]) { return .bzip2 }
         if has([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) { return .sevenZip }
         if has([0x3A, 0xFF, 0x26, 0xED]) { return .sparse }
+        if has([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]) { return .rar }
+        if has([0x28, 0x05, 0x00, 0x00, 0x24, 0x38, 0x22, 0x25]) { return .kdz }
+        if has([0xB0, 0x43, 0xA5, 0x1E]) { return .nbh }
+        if has([0x03, 0x53, 0x49, 0x4E]) { return .sin }
+        if has(Array("MMCF".utf8)) { return .sin }
         if has(Array("ANDROID!".utf8)) { return .boot }
         if bytes.count > 262, Array(bytes[257..<262]) == Array("ustar".utf8) { return .tar }
         if name.lowercased().hasSuffix(".tar.md5") || name.lowercased().hasSuffix(".tar") { return .tar }
+        if name.lowercased().hasSuffix(".iso") { return .rawImage }
+        if name.lowercased().hasSuffix(".nbh") { return .nbh }
+        if name.lowercased().hasSuffix(".kdz") || name.lowercased().hasSuffix(".dz") { return .kdz }
+        if name.lowercased().hasSuffix(".rar") { return .rar }
+        if name.lowercased().hasSuffix(".sin") || name.lowercased().hasSuffix(".ftf") { return .sin }
         if magic(of: bytes) != "unknown" { return .rawImage }
         if name.lowercased().hasSuffix(".img") || name.lowercased().hasSuffix(".bin") { return .rawImage }
         return .unknown
