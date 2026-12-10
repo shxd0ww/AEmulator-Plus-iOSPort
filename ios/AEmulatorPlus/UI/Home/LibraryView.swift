@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 private struct ScrollOffsetKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+
 }
 
 struct LibraryView: View {
@@ -88,6 +89,15 @@ struct LibraryView: View {
                 settingsFor = nil
             }
         }
+        .alert(L("heal_title"), isPresented: Binding(
+            get: { model.healMessage != nil },
+            set: { if !$0 { model.healMessage = nil } }
+        )) {
+            Button(L("ok")) { model.healMessage = nil }
+            Button(L("export_log")) { exportLog() }
+        } message: {
+            Text(model.healMessage ?? "")
+        }
         .fullScreenCover(item: $model.activeImage) { image in
             VmView(image: image)
         }
@@ -134,7 +144,7 @@ struct LibraryView: View {
                                 baseName: model.images.first(where: { $0.id == image.baseId })?.name,
                                 active: model.runningIds.contains(image.id),
                                 inFolder: folderId != nil,
-                                onStart: { model.activeImage = image },
+                                onStart: { Task { await model.open(image) } },
                                 onSettings: { settingsFor = image },
                                 onRename: { renameText = image.name; renameFor = image },
                                 onNewMachine: { containerName = image.name; copyData = false; containerFor = image },
@@ -337,6 +347,16 @@ struct LibraryView: View {
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { }
             content()
+        }
+    }
+
+    private func exportLog() {
+        let url = SharedFolders.shared.documents.appendingPathComponent("rom-download.log")
+        if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+            UIPasteboard.general.string = text
+            snack = L("log_copied")
+        } else {
+            snack = L("log_empty")
         }
     }
 }

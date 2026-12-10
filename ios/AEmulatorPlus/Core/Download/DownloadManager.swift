@@ -159,6 +159,42 @@ final class DownloadManager: NSObject, ObservableObject {
         return item
     }
 
+    /// The catalog path: the full fallback chain runs behind one item, so the card only ever shows
+    /// progress. It ends with the same verification and import hand-off as a plain download.
+    @discardableResult
+    func startChained(_ rom: CatalogRom) -> DownloadItem {
+        let fallback = URL(string: "https://archive.org")!
+        let item = DownloadItem(url: rom.directURL ?? fallback, fileName: sanitize(rom.downloadName),
+                                expectedSha256: rom.sha256, romName: rom.name, romId: rom.id)
+        publish {
+            item.phase = .downloading
+            item.detail = L("catalog_resolving")
+            self.items.insert(item, at: 0)
+        }
+        let logURL = SharedFolders.shared.documents.appendingPathComponent("rom-download.log")
+        let fetcher = RomFetcher(destination: destination, logURL: logURL)
+        Task { @MainActor in
+            do {
+                let (file, report) = try await fetcher.fetch(rom) { step, value in
+                    self.publish {
+                        item.detail = step
+                        if let value, item.total > 0 { item.received = Int64(Double(item.total) * value) }
+                    }
+                }
+                self.publish {
+                    item.detail = "\(report.container) \(report.systemMagic)"
+                    item.total = report.bytes
+                    item.received = report.bytes
+                }
+                self.adopt(item, file: file)
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.fail(item, message: message)
+            }
+        }
+        return item
+    }
+
     func pause(_ item: DownloadItem) {
         guard let task = item.task else { return }
         task.cancel { data in
@@ -347,10 +383,15 @@ extension DownloadManager: URLSessionDownloadDelegate {
             fail(item, message: DownloadError.http(http.statusCode).localizedDescription)
             return
         }
+        adopt(item, file: location)
+    }
+
+    /// Moves a finished file into place, checks it, and hands it to the importer.
+    func adopt(_ item: DownloadItem, file: URL) {
         do {
             let target = uniqueDestination(for: item.fileName)
             try? FileManager.default.removeItem(at: target)
-            try FileManager.default.moveItem(at: location, to: target)
+            try FileManager.default.moveItem(at: file, to: target)
             if case .mega(let key, let nonce) = item.transform {
                 let plain = target.deletingPathExtension().appendingPathExtension("mega-decrypted")
                 try MegaDecryptor.decrypt(target, to: plain, key: key, nonce: nonce)

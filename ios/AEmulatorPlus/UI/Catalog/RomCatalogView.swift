@@ -324,24 +324,9 @@ struct RomCatalogView: View {
             return
         }
         error = nil
-        resolving = rom.id
-        Task {
-            do {
-                let resolution = try await LinkResolver.resolve(rom)
-                await MainActor.run {
-                    resolving = nil
-                    let item = downloads.start(url: resolution.url, fileName: rom.downloadName,
-                                               sha256: rom.sha256, romName: rom.name, romId: rom.id,
-                                               transform: resolution.transform)
-                    dialogHidden = false
-                    _ = item
-                }
-            } catch {
-                await MainActor.run {
-                    resolving = nil
-                    self.error = error.localizedDescription
-                }
-            }
-        }
+        // The card only shows progress: resolution, mirrors, retries and validation all happen
+        // inside the fetcher, and a failure is reported only once every step has been tried.
+        _ = downloads.startChained(rom)
+        dialogHidden = false
     }
 }

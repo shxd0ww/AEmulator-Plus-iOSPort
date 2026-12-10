@@ -1500,3 +1500,13 @@
 "catalog_in_library" = "In library, ready to boot";
 "dl_error_forbidden" = "This link points at the app repository, not at a ROM:";
 "dl_error_no_file" = "No download file found on the page:";
+"catalog_retrying" = "Retrying the download";
+"catalog_fallback" = "Trying another link";
+"catalog_export_log" = "Export the download log";
+"catalog_last_resort" = "Could not install %1$@";
+"heal_repairing" = "Repairing the machine (%@)";
+"heal_needs_source" = "The machine is damaged (%@) and its firmware archive is gone. Download the ROM again from the catalog.";
+"heal_title" = "Machine check";
+"export_log" = "Export log";
+"log_copied" = "The download log is copied to the clipboard";
+"log_empty" = "There is no download log yet";

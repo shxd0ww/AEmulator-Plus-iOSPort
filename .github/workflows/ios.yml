@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 
@@ -141,6 +141,48 @@ jobs:
           grep -q "downloaded " /tmp/e2e.log || { echo "no download in the log"; exit 1; }
           grep -q "machine directory:" /tmp/e2e.log || { echo "no machine directory in the log"; exit 1; }
 
+      - name: Catalog gate (every ROM, ranged probe)
+        run: |
+          set -o pipefail
+          cd ios
+          if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=fast \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=1/1 \
+            TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-fast.json \
+            xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests/CatalogImportTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/catalog-fast.log; then
+            echo "a catalog ROM did not pass the probe"; exit 1
+          fi
+          if grep -q "Test skipped" /tmp/catalog-fast.log; then
+            echo "the catalog gate was skipped"; exit 1
+          fi
+          grep -q "catalog gate: " /tmp/catalog-fast.log || { echo "no catalog gate report"; exit 1; }
+
+      - name: Catalog gate (rotating full import)
+        run: |
+          set -o pipefail
+          cd ios
+          SHARD=$(( (${GITHUB_RUN_NUMBER:-1} % 8) + 1 ))
+          echo "full import shard $SHARD/8"
+          if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=$SHARD/8 \
+            TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-full-$SHARD.json \
+            xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests/CatalogImportTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/catalog-full.log; then
+            echo "a catalog ROM failed to download or import"; exit 1
+          fi
+          if grep -q "Test skipped" /tmp/catalog-full.log; then
+            echo "the full catalog gate was skipped"; exit 1
+          fi
+          grep -q "catalog gate: " /tmp/catalog-full.log || { echo "no full catalog report"; exit 1; }
+
       - name: Upload catalog audit reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -149,6 +191,10 @@ jobs:
           path: |
             /tmp/linkaudit.log
             /tmp/e2e.log
+            /tmp/catalog-fast.log
+            /tmp/catalog-fast.json
+            /tmp/catalog-full.log
+            /tmp/catalog-full-*.json
           if-no-files-found: warn
           retention-days: 30
 

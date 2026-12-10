@@ -85,6 +85,8 @@ final class LibraryModel: ObservableObject {
     @Published var importState = ImportState()
     @Published var runningIds: Set<String> = []
     @Published var activeImage: GuestImage? = nil
+    /// Set when a machine needed a repair, or could not be repaired, so the UI can say why.
+    @Published var healMessage: String? = nil
 
     let store = LibraryStore()
     private var importTask: Task<Void, Never>?
@@ -186,6 +188,104 @@ final class LibraryModel: ObservableObject {
                     if let download { DownloadManager.shared.fail(download, message: message) }
                 }
             }
+        }
+    }
+
+    /// Opening a machine verifies it first and repairs it in place, so a damaged install never
+    /// shows "Try again": it either heals silently or reports the exact cause once.
+    func open(_ image: GuestImage) async {
+        switch verify(image) {
+        case .ok:
+            activeImage = image
+        case .repairable(let why):
+            healMessage = LF("heal_repairing", why)
+            if await repair(image) {
+                healMessage = nil
+                activeImage = images.first(where: { $0.id == image.id }) ?? image
+            } else {
+                healMessage = LF("heal_needs_source", why)
+            }
+        case .broken(let why):
+            healMessage = why
+        }
+    }
+
+    // MARK: health and self-heal
+
+    enum Health {
+        case ok
+        case repairable(String)
+        case broken(String)
+    }
+
+    /// A machine is healthy only when its system image still opens and carries a build.prop.
+    func verify(_ image: GuestImage) -> Health {
+        let directory = URL(fileURLWithPath: image.dir)
+        let system = directory.appendingPathComponent("system.img")
+        guard FileManager.default.fileExists(atPath: system.path) else {
+            return .repairable("system.img is missing")
+        }
+        guard let fs = FileSystemFactory.open(system) else {
+            return .repairable("system.img does not open as a filesystem")
+        }
+        let nodes: [FsNode]
+        do { nodes = try fs.list() } catch { return .repairable("system.img: \(FirmwareInspector.describe(error))") }
+        guard !nodes.isEmpty else { return .repairable("system.img is empty") }
+        let paths = Set(nodes.map { $0.path })
+        let hasBuildProp = ["build.prop", "system/build.prop", "system/system/build.prop"]
+            .contains { paths.contains($0) }
+        guard hasBuildProp else { return .repairable("system.img has no build.prop") }
+        return .ok
+    }
+
+    /// Re-extracts a damaged machine from the archive it was installed from. Returns false when the
+    /// archive is gone, which is the one case that needs the user.
+    @discardableResult
+    func repair(_ image: GuestImage) async -> Bool {
+        let name = image.sourceName
+        guard !name.isEmpty else { return false }
+        let source = SharedFolders.shared.downloads.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: source.path) else { return false }
+        guard let index = images.firstIndex(where: { $0.id == image.id }) else { return false }
+        let directory = URL(fileURLWithPath: image.dir)
+        let staging = directory.deletingLastPathComponent()
+            .appendingPathComponent("repair-\(UUID().uuidString.prefix(6))")
+        let settings = AppPrefs.shared.defaultsForNewSystems
+        importState = ImportState(file: name, active: true, step: L("st_preparing"))
+        let step: (String, Double?) -> Void = { text, value in
+            Task { @MainActor in
+                self.importState.step = text
+                self.importState.progress = value
+            }
+        }
+        do {
+            let imported: FirmwareImporter.Result = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let importer = try FirmwareImporter()
+                        let result = try importer.import(url: source, vmDirectory: staging,
+                                                         settings: settings, progress: step)
+                        continuation.resume(returning: result)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+            try? FileManager.default.removeItem(at: directory)
+            try FileManager.default.moveItem(at: staging, to: directory)
+            var restored = imported.image
+            restored.id = image.id
+            restored.name = image.name
+            restored.dir = directory.path
+            restored.sourceName = image.sourceName
+            images[index] = restored
+            save()
+            importState = ImportState()
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            importState = ImportState()
+            return false
         }
     }
 

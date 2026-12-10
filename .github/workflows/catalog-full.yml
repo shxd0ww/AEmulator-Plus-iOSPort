@@ -1,0 +1,80 @@
+name: Catalog full import
+
+# Downloads, extracts and imports every ROM in both catalogs, in shards, and fails if one ROM
+# fails. The push workflow runs one rotating shard; this workflow covers all of them and runs
+# nightly, so every entry is fully verified on a schedule.
+
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: "Number of shards"
+        default: "8"
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-full-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: macos-15
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || brew link --overwrite xcodegen
+
+      - name: Generate the Xcode project
+        run: |
+          cd ios
+          xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          DEVICE=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro \(" | head -1 \
+            | sed -E 's/.*iPhone 16 Pro \(([0-9A-F-]{36})\).*/iPhone 16 Pro/')
+          echo "device=${DEVICE:-iPhone 16 Pro}" >> "$GITHUB_OUTPUT"
+
+      - name: Import catalog shard ${{ matrix.shard }}/8
+        run: |
+          set -o pipefail
+          cd ios
+          if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ matrix.shard }}/8 \
+            TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=2400 \
+            TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
+            xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests/CatalogImportTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/catalog-shard.log; then
+            echo "shard ${{ matrix.shard }} failed"; exit 1
+          fi
+          if grep -q "Test skipped" /tmp/catalog-shard.log; then
+            echo "the shard was skipped"; exit 1
+          fi
+          grep -q "catalog gate: " /tmp/catalog-shard.log || { echo "no shard report"; exit 1; }
+
+      - name: Upload the shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-shard-${{ matrix.shard }}
+          path: |
+            /tmp/catalog-shard.log
+            /tmp/catalog-shard-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 30
