@@ -19,10 +19,13 @@ final class ErofsReader: ReadableFileSystem {
         var rawBlock: UInt32
         var nid: UInt64
         var inodeOffset: Int
+        var xattrCount: Int = 0
         var layout: Int { Int((format >> 1) & 0x7) }
         var isExtended: Bool { (format & 1) == 1 }
         var isDirectory: Bool { (mode & 0xF000) == 0x4000 }
         var inodeSize: Int { isExtended ? 64 : 32 }
+        /// Inline data follows the inode and its inline xattr area.
+        var xattrSize: Int { xattrCount == 0 ? 0 : (xattrCount - 1) * 4 + 12 }
     }
 
     private let handle: FileHandle
@@ -74,7 +77,8 @@ final class ErofsReader: ReadableFileSystem {
         guard bytes.count >= 32 else { throw FsError.corrupt("erofs inode") }
         let format = bytes.u16(at: 0)
         var inode = Inode(format: format, mode: bytes.u16(at: 4), size: 0,
-                          rawBlock: bytes.u32(at: 16), nid: nid, inodeOffset: offset)
+                          rawBlock: bytes.u32(at: 16), nid: nid, inodeOffset: offset,
+                          xattrCount: Int(bytes.u16(at: 2)))
         if inode.isExtended {
             inode.size = bytes.u64(at: 8)
         } else {
@@ -94,7 +98,8 @@ final class ErofsReader: ReadableFileSystem {
             return Array(read(at: start, count: Int(inode.size)).prefix(Int(inode.size)))
         case 2: // flat inline
             let place = location(of: inode.nid)
-            let start = place.block * UInt64(sb.blockSize) + UInt64(place.offset + inode.inodeSize)
+            let start = place.block * UInt64(sb.blockSize)
+                + UInt64(place.offset + inode.inodeSize + inode.xattrSize)
             return Array(read(at: start, count: Int(inode.size)).prefix(Int(inode.size)))
         case 1, 3:
             throw FsError.unsupported("erofs compressed image (layout \(inode.layout)); "
@@ -120,15 +125,15 @@ final class ErofsReader: ReadableFileSystem {
             let block = Array(data[blockStart..<blockEnd])
             var slots: [(nid: UInt64, nameOffset: Int, type: UInt8)] = []
             var pos = 0
-            var limit = block.count
+            // The dirent array ends where the first name begins; names follow it in order.
+            let limit = block.count >= 12 ? Int(block.u16(at: 8)) : block.count
             while pos + 12 <= limit {
                 let nid = block.u64(at: pos)
                 let nameOffset = Int(block.u16(at: pos + 8))
                 let type = block.u8(at: pos + 10)
-                if nameOffset == 0 || nameOffset >= limit { break }
+                if nameOffset == 0 || nameOffset > block.count { break }
                 slots.append((nid, nameOffset, type))
                 pos += 12
-                limit = nameOffset
             }
             for (index, slot) in slots.enumerated() {
                 let start = slot.nameOffset
@@ -162,13 +167,25 @@ final class ErofsReader: ReadableFileSystem {
         return nodes
     }
 
-    func copyFile(_ path: String, to destination: URL, progress: ((Int64) -> Void)?) throws {
+    private func resolve(_ path: String) throws -> Inode {
         var current = try inode(UInt64(sb.rootNid))
         for component in path.split(separator: "/") {
             guard let entry = try entries(of: current).first(where: { $0.name == String(component) })
             else { throw FsError.corrupt("missing \(path)") }
             current = try inode(entry.nid)
         }
+        return current
+    }
+
+    /// Erofs symlinks are regular files whose data is the target path.
+    func linkTarget(of path: String) -> String? {
+        guard let node = try? resolve(path), (node.mode & 0xF000) == 0xA000,
+              let data = try? fileData(node), !data.isEmpty else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func copyFile(_ path: String, to destination: URL, progress: ((Int64) -> Void)?) throws {
+        let current = try resolve(path)
         let data = try fileData(current)
         try Data(data).write(to: destination)
         progress?(Int64(data.count))

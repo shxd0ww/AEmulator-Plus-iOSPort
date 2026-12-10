@@ -12,8 +12,10 @@ final class F2fsReader: ReadableFileSystem {
         let nodeIds: [UInt32]
 
         var isDirectory: Bool { (mode & 0xF000) == 0x4000 }
-        var isInlineData: Bool { (inlineFlags & 0x01) != 0 }
-        var isInlineDentry: Bool { (inlineFlags & 0x02) != 0 }
+        // i_inline: 0x01 inline xattr, 0x02 inline data, 0x04 inline dentry, 0x08 data exists.
+        var isInlineData: Bool { (inlineFlags & 0x02) != 0 }
+        var isInlineDentry: Bool { (inlineFlags & 0x04) != 0 }
+        var inlineXattrAddrs: Int { (inlineFlags & 0x01) != 0 ? 1 : 0 }
     }
 
     private struct DirEntry {
@@ -27,6 +29,8 @@ final class F2fsReader: ReadableFileSystem {
     private static let directorySlots = 214
     private static let dentryBitmapBytes = 27
     private static let dentryEntryBytes = 11
+    private static let dentryNameSlot = 8
+    private static let dentryReserved = 3
 
     private let handle: FileHandle
     private var blockSize = 4096
@@ -57,7 +61,8 @@ final class F2fsReader: ReadableFileSystem {
         blockCount = bytes.u64(at: 36)
         natBlockAddr = Int(bytes.u32(at: 84))
         rootIno = bytes.u32(at: 96)
-        let name = bytes.string(at: 124, length: 1024)
+        let rawName = Array(bytes[124..<min(bytes.count, 1148)])
+        let name = String(decoding: rawName, as: UTF16.self)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
         volumeName = name.isEmpty ? nil : name
     }
@@ -116,10 +121,12 @@ final class F2fsReader: ReadableFileSystem {
                      inlineFlags: data.u8(at: 3), addresses: addresses, nodeIds: nodeIds)
     }
 
+    /// The bytes that inline data, inline dentries and inline xattrs share: i_addr[] minus the
+    /// leading xattr addresses.
     private func inlineArea(_ inode: Inode) -> [UInt8] {
         let data = node(inode.number)
-        let start = F2fsReader.inodeAddressOffset
-        let length = F2fsReader.addressesPerInode * 4
+        let start = F2fsReader.inodeAddressOffset + inode.inlineXattrAddrs * 4
+        let length = F2fsReader.addressesPerInode * 4 - inode.inlineXattrAddrs * 4
         guard data.count >= start + length else { return [] }
         return Array(data[start..<(start + length)])
     }
@@ -168,11 +175,33 @@ final class F2fsReader: ReadableFileSystem {
 
     // MARK: directories
 
-    private func parseDentryBlock(_ data: [UInt8]) -> [DirEntry] {
-        let slots = F2fsReader.directorySlots
-        let entryStart = F2fsReader.dentryBitmapBytes + 3
-        let namesStart = entryStart + slots * F2fsReader.dentryEntryBytes
-        guard data.count >= namesStart + slots * 8 else { return [] }
+    /// Directory block geometry: a full 4 KiB block holds 214 entries; the inline area holds as
+    /// many as fit, so the counts are derived from its length.
+    private struct DentryGeometry {
+        let slots: Int
+        let entryStart: Int
+        let namesStart: Int
+    }
+
+    private func geometry(for length: Int, inline: Bool) -> DentryGeometry {
+        if !inline {
+            let start = F2fsReader.dentryBitmapBytes + F2fsReader.dentryReserved
+            return DentryGeometry(slots: F2fsReader.directorySlots, entryStart: start,
+                                  namesStart: start + F2fsReader.directorySlots * F2fsReader.dentryEntryBytes)
+        }
+        let perSlot = F2fsReader.dentryEntryBytes + F2fsReader.dentryNameSlot
+        let slots = length * 8 / (perSlot * 8 + 1)
+        let bitmap = (slots + 7) / 8
+        return DentryGeometry(slots: slots, entryStart: bitmap,
+                              namesStart: bitmap + slots * F2fsReader.dentryEntryBytes)
+    }
+
+    private func parseDentryBlock(_ data: [UInt8], inline: Bool = false) -> [DirEntry] {
+        let geometry = self.geometry(for: data.count, inline: inline)
+        let slots = geometry.slots
+        let entryStart = geometry.entryStart
+        let namesStart = geometry.namesStart
+        guard slots > 0, data.count >= namesStart + slots * F2fsReader.dentryNameSlot else { return [] }
         var result: [DirEntry] = []
         for slot in 0..<slots {
             let isUsed = (data[slot / 8] & (1 << (slot % 8))) != 0
@@ -182,7 +211,7 @@ final class F2fsReader: ReadableFileSystem {
             let nameLength = Int(data.u16(at: offset + 8))
             let type = data.u8(at: offset + 10)
             guard nameLength > 0, nameLength <= 255 else { continue }
-            let nameOffset = namesStart + slot * 8
+            let nameOffset = namesStart + slot * F2fsReader.dentryNameSlot
             guard nameOffset + nameLength <= data.count else { continue }
             let name = String(decoding: data[nameOffset..<(nameOffset + nameLength)], as: UTF8.self)
             if name == "." || name == ".." { continue }
@@ -193,7 +222,7 @@ final class F2fsReader: ReadableFileSystem {
 
     private func directoryEntries(_ inode: Inode) throws -> [DirEntry] {
         if inode.isInlineDentry {
-            return parseDentryBlock(inlineArea(inode))
+            return parseDentryBlock(inlineArea(inode), inline: true)
         }
         var entries: [DirEntry] = []
         for address in try dataBlocks(of: inode) where address != 0 {

@@ -42,7 +42,11 @@ targets:
   AEmulatorPlusTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [AEmulatorPlusTests]
+    sources:
+      - path: AEmulatorPlusTests
+        excludes: ["Fixtures"]
+      - path: AEmulatorPlusTests/Fixtures
+        buildPhase: resources
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
