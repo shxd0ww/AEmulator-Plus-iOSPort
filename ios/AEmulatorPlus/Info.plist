@@ -18,6 +18,10 @@
         <string>uk</string><string>tr</string><string>ar</string><string>hi</string><string>zh-Hans</string>
         <string>zh-Hant</string><string>ja</string><string>ko</string>
     </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key><true/>
+    </dict>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>UILaunchScreen</key>
     <dict>

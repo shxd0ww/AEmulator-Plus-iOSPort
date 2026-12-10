@@ -13,11 +13,23 @@ struct RemoteFile {
     private let session: URLSession
 
     static func open(_ url: URL, session: URLSession = .shared) async throws -> RemoteFile {
-        var request = URLRequest(url: url)
+        var request = RemoteProbe.request(for: url)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        request.setValue(RemoteProbe.userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 45
-        let (data, response) = try await session.data(for: request)
+        var (data, response) = try await session.data(for: request)
+        if let code = (response as? HTTPURLResponse)?.statusCode, code == 403, url.scheme == "http",
+           var upgraded = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            upgraded.scheme = "https"
+            if let secure = upgraded.url {
+                var retry = RemoteProbe.request(for: secure)
+                retry.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+                retry.timeoutInterval = 45
+                if let (body, upgradedResponse) = try? await session.data(for: retry) {
+                    data = body
+                    response = upgradedResponse
+                }
+            }
+        }
         guard let http = response as? HTTPURLResponse else { throw ProbeError.notHTTP(url) }
         guard (200..<300).contains(http.statusCode) else { throw ProbeError.status(http.statusCode, url) }
         let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? ""
@@ -39,9 +51,8 @@ struct RemoteFile {
         guard length > 0 else { return Data() }
         let end = min(offset + Int64(length), size) - 1
         guard end >= offset else { return Data() }
-        var request = URLRequest(url: url)
+        var request = RemoteProbe.request(for: url)
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
-        request.setValue(RemoteProbe.userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 60
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -101,6 +112,18 @@ enum RemoteProbe {
         "system.ext4.img", "system_b.img", "system_a.img", "system.img.ext4",
     ]
 
+    /// Every request: no transparent decompression (a ranged read of a .gz must not be decoded by
+    /// the session), a browser user agent, and a referer for the hosts that check one.
+    static func request(for url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let host = url.host {
+            request.setValue("https://\(host)/", forHTTPHeaderField: "Referer")
+        }
+        return request
+    }
+
     static func probe(_ url: URL, session: URLSession = .shared) async throws -> ProbeResult {
         let file = try await RemoteFile.open(url, session: session)
         return try await probe(file)
@@ -117,9 +140,14 @@ enum RemoteProbe {
         case .zip:
             let index = try await zipIndex(file)
             result.note = "\(index.count) entries"
-            if let pick = chooseEntry(index) {
-                result.systemEntry = pick.name
-                result.systemMagic = try await magicOfZipEntry(file, entry: pick)
+            for pick in rankedEntries(index).prefix(8) {
+                let magic = try await magicOfZipEntry(file, entry: pick)
+                if let magic, magic != "unknown" {
+                    result.systemEntry = pick.name
+                    result.systemMagic = magic
+                    break
+                }
+                if result.systemEntry == nil { result.systemEntry = pick.name }
             }
         case .tar:
             if let pick = try await tarEntry(file) {
@@ -283,6 +311,24 @@ enum RemoteProbe {
         return entries
     }
 
+    /// Every entry that could hold a partition, best first.
+    static func rankedEntries(_ entries: [RemoteZipEntry]) -> [RemoteZipEntry] {
+        let files = entries.filter { !$0.name.hasSuffix("/") && $0.uncompressedSize > 0 }
+        let names = systemNames
+        let preferred = files.filter { file in
+            let base = (file.name as NSString).lastPathComponent.lowercased()
+            return names.contains(base)
+        }
+        let images = files.filter { $0.name.lowercased().hasSuffix(".img") }
+            .sorted { $0.uncompressedSize > $1.uncompressedSize }
+        let data = files.filter {
+            let name = $0.name.lowercased()
+            return name.hasSuffix(".dat") || name.hasSuffix(".bin") || name.hasSuffix(".dat.br")
+        }
+        var seen = Set<String>()
+        return (preferred + images + data).filter { seen.insert($0.name).inserted }
+    }
+
     static func chooseEntry(_ entries: [RemoteZipEntry]) -> RemoteZipEntry? {
         let files = entries.filter { !$0.name.hasSuffix("/") && $0.uncompressedSize > 0 }
         for wanted in systemNames {
@@ -396,7 +442,7 @@ enum RemoteProbe {
         }
         do {
             switch container {
-            case .xz: try Xz.decompress([UInt8](prefix), sink: sink)
+            case .xz: Xz.decodePrefix([UInt8](prefix), sink: sink)
             case .gzip:
                 if let inflated = RawInflater()?.update(Data(prefix.dropFirst(10))) {
                     out = [UInt8](inflated.prefix(4096))

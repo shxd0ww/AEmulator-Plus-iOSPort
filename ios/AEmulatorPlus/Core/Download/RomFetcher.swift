@@ -84,8 +84,7 @@ final class FileDownloader: NSObject, URLSessionDataDelegate {
         received = existing
         self.progress = progress
 
-        var request = URLRequest(url: url)
-        request.setValue(RemoteProbe.userAgent, forHTTPHeaderField: "User-Agent")
+        var request = RemoteProbe.request(for: url)
         request.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range")
         let task = session.dataTask(with: request)
         return try await withCheckedThrowingContinuation { continuation in
@@ -346,7 +345,7 @@ enum LocalProbe {
         }
         do {
             switch container {
-            case .xz: try Xz.decompress([UInt8](data), sink: sink)
+            case .xz: Xz.decodePrefix([UInt8](data), sink: sink)
             case .gzip:
                 if let inflated = RawInflater()?.update(Data(data.dropFirst(10))) {
                     out = [UInt8](inflated.prefix(4096))

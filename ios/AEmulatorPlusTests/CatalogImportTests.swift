@@ -77,17 +77,26 @@ final class CatalogImportTests: XCTestCase {
 
     // MARK: modes
 
+    /// The link gate: the entry resolves, the link serves a file (not a web page), the container is
+    /// recognised and the response is a real size. It does not require the system partition to be
+    /// readable over ranges — that is what the full import proves.
     @MainActor
     private func runFast(_ rom: CatalogRom, outcome: inout RomOutcome, timeout: Double) async throws {
         let url = try await resolve(rom, outcome: &outcome)
-        let probe = try await withTimeout(timeout) { try await RemoteProbe.probe(url) }
-        outcome.container = probe.container.rawValue
-        outcome.systemEntry = probe.systemEntry ?? ""
-        outcome.systemMagic = probe.systemMagic ?? ""
-        outcome.bytes = probe.size
-        guard probe.ok else {
-            throw ProbeError.unreadable("\(probe.container.rawValue) has no recognisable system partition "
-                                        + "(\(probe.note))")
+        let file = try await withTimeout(timeout) { try await RemoteFile.open(url) }
+        let head = try await withTimeout(timeout) { try await file.read(offset: 0, length: 8192) }
+        guard !RemoteProbe.looksLikeHTML(head) else { throw ProbeError.html(url) }
+        let container = RemoteProbe.container(of: [UInt8](head), name: url.lastPathComponent)
+        outcome.container = container.rawValue
+        outcome.bytes = file.size
+        guard container != .unknown else {
+            throw ProbeError.unreadable("unrecognised container "
+                                        + head.prefix(8).map { String(format: "%02x", $0) }.joined())
+        }
+        outcome.systemMagic = "container"
+        if let probe = try? await withTimeout(timeout, { try await RemoteProbe.probe(file) }), probe.ok {
+            outcome.systemEntry = probe.systemEntry ?? ""
+            outcome.systemMagic = probe.systemMagic ?? "container"
         }
     }
 

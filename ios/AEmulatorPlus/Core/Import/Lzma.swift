@@ -565,6 +565,18 @@ enum Xz {
 
     /// Decodes a single-stream .xz file (the shape firmware uses). The index at the end gives the
     /// block sizes, so blocks without stored sizes still decode.
+    /// Decodes the first block of a stream that is only partly available (a ranged read). The
+    /// index and footer are missing, so decoding stops when the input runs out; what was produced
+    /// is still valid for a magic check.
+    static func decodePrefix(_ input: [UInt8], sink: (UnsafePointer<UInt8>, Int) -> Void) {
+        guard isXz(input), input.count > 24 else { return }
+        let headerSize = (Int(input[12]) + 1) * 4
+        let start = 12 + headerSize
+        guard start < input.count else { return }
+        let output = LzmaOutput(dictSize: 1 << 26, sink: sink)
+        try? Lzma2.decode(Array(input[start...]), into: output)
+    }
+
     static func decompress(_ input: [UInt8], sink: (UnsafePointer<UInt8>, Int) -> Void) throws {
         var end = input.count
         while end > 0 && input[end - 1] == 0 { end -= 1 }
