@@ -41,10 +41,13 @@ struct FirmwareReport {
 }
 
 enum FirmwareInspector {
+    /// A system partition image holds the tree at its root, so every path is checked with and
+    /// without the `system/` prefix.
     static let keyPaths = [
         "system/build.prop", "build.prop", "system/system/build.prop",
         "system/framework/framework-res.apk", "system/framework",
-        "system/bin/linker64", "system/bin/linker", "system/bin/init",
+        "system/bin/linker64", "bin/linker64", "system/bin/linker", "bin/linker",
+        "system/bin/init", "bin/init", "init",
     ]
 
     /// Opens a system image with whichever reader matches and fills in the report.
@@ -76,10 +79,13 @@ enum FirmwareInspector {
             report.abi = info.abi
         }
         if report.abi.isEmpty {
-            if paths.contains("system/bin/linker64") { report.abi = "arm64-v8a" }
-            else if paths.contains("system/bin/linker") { report.abi = "armeabi-v7a" }
+            if paths.contains("system/bin/linker64") || paths.contains("bin/linker64") {
+                report.abi = "arm64-v8a"
+            } else if paths.contains("system/bin/linker") || paths.contains("bin/linker") {
+                report.abi = "armeabi-v7a"
+            }
         }
-        if !paths.contains("system/bin/init") && !paths.contains("init") {
+        if !["init", "bin/init", "system/bin/init"].contains(where: { paths.contains($0) }) {
             report.failures.append("no init binary: this is not a bootable Android system")
         }
     }
