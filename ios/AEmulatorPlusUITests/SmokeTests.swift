@@ -14,6 +14,15 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["AEmulator Plus"].waitForExistence(timeout: 10))
     }
 
+    func testSystemImagesSheet() {
+        let app = XCUIApplication()
+        app.launch()
+        let button = app.buttons["System images"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20))
+        button.tap()
+        XCTAssertTrue(app.staticTexts["System images"].waitForExistence(timeout: 10))
+    }
+
     func testHelpSheet() {
         let app = XCUIApplication()
         app.launch()

@@ -75,7 +75,21 @@ final class CatalogStore: ObservableObject {
         load()
     }
 
+    var editableTextURL: URL { SharedFolders.shared.documents.appendingPathComponent("catalog.txt") }
+
     func load() {
+        // The thread's text index wins when the user drops one in Documents.
+        for candidate in [editableTextURL, Bundle.main.url(forResource: "catalog", withExtension: "txt")]
+            .compactMap({ $0 }) {
+            guard let text = try? String(contentsOf: candidate, encoding: .utf8) else { continue }
+            let roms = RomCatalogParser.roms(from: text)
+            guard !roms.isEmpty else { continue }
+            error = nil
+            self.roms = roms
+            source = candidate.lastPathComponent
+            generated = ""
+            return
+        }
         var data: Data?
         if let editable = try? Data(contentsOf: editableURL) {
             data = editable
