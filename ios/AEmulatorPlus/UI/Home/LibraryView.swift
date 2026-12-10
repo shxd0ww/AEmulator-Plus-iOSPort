@@ -19,6 +19,8 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var showCatalog = false
     @State private var showLibrary = false
+    @State private var showSystemImages = false
+    @State private var snack: String? = nil
 
     @State private var settingsFor: GuestImage? = nil
     @State private var deleteFor: GuestImage? = nil
@@ -40,6 +42,7 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 M3TopBar(title: "AEmulator Plus", collapsed: collapsed) {
                     M3IconButton(icon: "list.bullet", label: L("catalog_title")) { showCatalog = true }
+                    M3IconButton(icon: "externaldrive", label: L("system_images")) { showSystemImages = true }
                     M3IconButton(icon: "info.circle", label: L("help")) { showHelp = true }
                     M3IconButton(icon: "gearshape", label: L("settings")) { showSettings = true }
                 }
@@ -73,6 +76,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showCatalog) {
             RomCatalogView(onClose: { showCatalog = false })
         }
+        .sheet(isPresented: $showSystemImages) {
+            SystemImagesView(model: model, onClose: { showSystemImages = false })
+        }
         .sheet(isPresented: $showLibrary) {
             LibrarySheet(model: model, onClose: { showLibrary = false },
                          onImport: { showLibrary = false; importPicker = true })
@@ -87,14 +93,24 @@ struct LibraryView: View {
             VmView(image: image)
         }
         .overlay { dialogs }
+        .overlay(alignment: .bottom) {
+            if let snack {
+                M3Snackbar(text: snack)
+                    .padding(.bottom, 96)
+                    .transition(.opacity)
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                            withAnimation { self.snack = nil }
+                        }
+                    }
+            }
+        }
     }
 
     // MARK: content
 
     @ViewBuilder private var content: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12)], spacing: 12) {
-            StorageAccessCard()
-                .gridCellColumns(2)
             if model.importState.active || model.importState.error != nil || model.importState.done != nil {
                 ImportCard(state: model.importState,
                            onCancel: model.cancelImport,
@@ -123,6 +139,11 @@ struct LibraryView: View {
                                 onSettings: { settingsFor = image },
                                 onRename: { renameText = image.name; renameFor = image },
                                 onNewMachine: { containerName = image.name; copyData = false; containerFor = image },
+                                onMoveToSystem: {
+                                    model.moveToSystem(image) { error in
+                                        snack = error ?? LF("moved_to_system", image.name)
+                                    }
+                                },
                                 onReset: { resetFor = image },
                                 onDelete: { deleteFor = image },
                                 onMoveToFolder: { moveFor = image },
@@ -332,6 +353,7 @@ struct MachineCard: View {
     var onSettings: () -> Void
     var onRename: () -> Void
     var onNewMachine: () -> Void
+    var onMoveToSystem: () -> Void
     var onReset: () -> Void
     var onDelete: () -> Void
     var onMoveToFolder: () -> Void
@@ -364,6 +386,7 @@ struct MachineCard: View {
                             Button { onSettings() } label: { Label(L("settings"), systemImage: "slider.horizontal.3") }
                             Button { onRename() } label: { Label(L("rename"), systemImage: "pencil") }
                             Button { onNewMachine() } label: { Label(L("new_machine"), systemImage: "doc.on.doc") }
+                            Button { onMoveToSystem() } label: { Label(L("move_to_system"), systemImage: "externaldrive.badge.plus") }
                             Button { onMoveToFolder() } label: { Label(L("folder_move"), systemImage: "folder") }
                             Divider()
                             Button { onMoveEarlier() } label: { Label(L("nav_earlier"), systemImage: "arrow.up") }
@@ -508,24 +531,6 @@ struct FolderHeader: View {
 }
 
 // MARK: - small cards
-
-struct StorageAccessCard: View {
-    @Environment(\.m3) private var m3
-    var body: some View {
-        M3Card(container: m3.tertiaryContainer) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("storage_title")).font(AppFont.titleMedium).foregroundStyle(m3.onTertiaryContainer)
-                Text(L("storage_text")).font(AppFont.bodyMedium).foregroundStyle(m3.onTertiaryContainer)
-                M3Button(title: L("allow"), style: .filled) {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-                .padding(.top, 4)
-            }
-        }
-    }
-}
 
 struct EmptyState: View {
     @Environment(\.m3) private var m3

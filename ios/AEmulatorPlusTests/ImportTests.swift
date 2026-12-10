@@ -143,3 +143,200 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: out).count, 8192)
     }
 }
+
+// MARK: - OTA payload and dynamic partitions
+
+final class PayloadTests: XCTestCase {
+    private var temp: URL!
+
+    override func setUpWithError() throws {
+        temp = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-payload-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: temp)
+    }
+
+    // Minimal protobuf writer: enough of the wire format to build an update_metadata manifest.
+    private struct Proto {
+        var bytes: [UInt8] = []
+        mutating func varint(_ field: Int, _ value: UInt64) {
+            bytes.append(UInt8(field << 3))
+            var v = value
+            while v >= 0x80 { bytes.append(UInt8(v & 0x7F) | 0x80); v >>= 7 }
+            bytes.append(UInt8(v))
+        }
+        mutating func message(_ field: Int, _ body: [UInt8]) {
+            bytes.append(UInt8((field << 3) | 2))
+            var v = UInt64(body.count)
+            while v >= 0x80 { bytes.append(UInt8(v & 0x7F) | 0x80); v >>= 7 }
+            bytes.append(UInt8(v))
+            bytes += body
+        }
+    }
+
+    func testFullPayloadExtractsTheSystemPartition() throws {
+        let blockSize = 4096
+        let payload = Data("system-partition-contents".utf8)
+        var extent = Proto()
+        extent.varint(1, 0)                       // start block
+        extent.varint(2, 1)                       // one block
+        var operation = Proto()
+        operation.varint(1, 0)                    // REPLACE
+        operation.varint(2, 0)                    // data offset
+        operation.varint(3, UInt64(payload.count))
+        operation.message(6, extent.bytes)
+        var info = Proto()
+        info.varint(1, UInt64(blockSize))
+        var partition = Proto()
+        partition.message(1, Array("system".utf8))
+        partition.message(7, info.bytes)
+        partition.message(8, operation.bytes)
+        var manifest = Proto()
+        manifest.varint(3, UInt64(blockSize))
+        manifest.message(13, partition.bytes)
+
+        var file = Data([0x43, 0x72, 0x41, 0x55])
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(2).littleEndian) { Array($0) })
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).littleEndian) { Array($0) })
+        file.append(contentsOf: manifest.bytes)
+        file.append(contentsOf: [0, 0, 0, 0])     // empty signature
+        var blob = payload
+        blob.append(contentsOf: [UInt8](repeating: 0, count: blockSize - payload.count))
+        file.append(blob)
+
+        let url = temp.appendingPathComponent("payload.bin")
+        try file.write(to: url)
+
+        let parsed = try PayloadFile(url: url)
+        XCTAssertEqual(parsed.blockSize, blockSize)
+        XCTAssertEqual(parsed.partitions.count, 1)
+        let system = try XCTUnwrap(parsed.partitions.first)
+        XCTAssertEqual(system.name, "system")
+        XCTAssertTrue(parsed.problems(of: system).isEmpty)
+
+        let output = temp.appendingPathComponent("system.img")
+        try parsed.extract(system, to: output)
+        let written = try Data(contentsOf: output)
+        XCTAssertEqual(written.count, blockSize)
+        XCTAssertEqual(Array(written.prefix(payload.count)), Array(payload))
+    }
+
+    func testIncrementalPayloadIsReported() throws {
+        var operation = Proto()
+        operation.varint(1, 4)                    // SOURCE_COPY
+        var info = Proto()
+        info.varint(1, 4096)
+        var partition = Proto()
+        partition.message(1, Array("system".utf8))
+        partition.message(7, info.bytes)
+        partition.message(8, operation.bytes)
+        var manifest = Proto()
+        manifest.varint(3, 4096)
+        manifest.message(13, partition.bytes)
+
+        var file = Data([0x43, 0x72, 0x41, 0x55])
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(2).littleEndian) { Array($0) })
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).littleEndian) { Array($0) })
+        file.append(contentsOf: manifest.bytes)
+        file.append(contentsOf: [0, 0, 0, 0])
+        let url = temp.appendingPathComponent("incremental.bin")
+        try file.write(to: url)
+
+        let parsed = try PayloadFile(url: url)
+        let system = try XCTUnwrap(parsed.partitions.first)
+        XCTAssertTrue(parsed.problems(of: system).contains { $0.contains("incremental") })
+        XCTAssertThrowsError(try parsed.extract(system, to: temp.appendingPathComponent("x.img")))
+    }
+}
+
+final class SuperImageTests: XCTestCase {
+    func testLogicalPartitionExtentsAreRead() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aemu-super-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+
+        let blockSize = 4096
+        var image = [UInt8](repeating: 0, count: blockSize * 40)
+        func put(_ value: UInt32, _ offset: Int) {
+            image[offset] = UInt8(value & 0xFF)
+            image[offset + 1] = UInt8((value >> 8) & 0xFF)
+            image[offset + 2] = UInt8((value >> 16) & 0xFF)
+            image[offset + 3] = UInt8((value >> 24) & 0xFF)
+        }
+        // geometry at 4096: magic, struct size, checksum, max size, slot count, block size
+        put(0x616C_4472, 4096)
+        put(52, 4100)
+        put(4096, 4136)
+        put(2, 4140)
+        put(UInt32(blockSize), 4144)
+
+        // metadata header at 12288
+        let header = 12288
+        put(0x414C_5030, header)
+        image[header + 4] = 10           // major
+        put(256, header + 8)             // header size
+        let tables = 4096
+        put(UInt32(tables), header + 44)
+        // descriptors: partitions at 256, extents after one partition entry
+        put(256, header + 80)            // partitions offset (relative to header)
+        put(1, header + 84)              // one partition
+        put(52, header + 88)             // entry size
+        put(256 + 52, header + 92)       // extents offset
+        put(1, header + 96)
+        put(24, header + 100)
+
+        // partition entry at header + 256: name "system"
+        let name = Array("system".utf8)
+        for (index, byte) in name.enumerated() { image[header + 256 + index] = byte }
+        put(1, header + 256 + 40)        // first extent index
+        put(1, header + 256 + 44)        // extent count
+
+        // extent entry: 8 sectors, linear at sector 100
+        let extent = header + 256 + 52
+        let sectors = UInt64(8)
+        for index in 0..<8 { image[extent + index] = UInt8((sectors >> (8 * UInt64(index))) & 0xFF) }
+        put(0, extent + 8)               // LINEAR
+        let target = UInt64(100)
+        for index in 0..<8 { image[extent + 12 + index] = UInt8((target >> (8 * UInt64(index))) & 0xFF) }
+
+        // payload for the extent
+        let data = [UInt8](repeating: 0xAB, count: 8 * 512)
+        for (index, byte) in data.enumerated() { image[100 * 512 + index] = byte }
+
+        let url = temp.appendingPathComponent("super.img")
+        try Data(image).write(to: url)
+
+        let parsed = try SuperImage(url: url)
+        XCTAssertEqual(parsed.partitions.count, 1)
+        let system = try XCTUnwrap(parsed.partitions.first)
+        XCTAssertEqual(system.name, "system")
+        XCTAssertEqual(system.size, 4096)
+        let out = temp.appendingPathComponent("system.img")
+        try parsed.extract(system, to: out)
+        XCTAssertEqual(try Data(contentsOf: out).count, 4096)
+    }
+}
+
+final class FirmwareReportTests: XCTestCase {
+    func testSummaryAndBootability() {
+        var report = FirmwareReport()
+        report.container = "zip"
+        report.filesystem = "ext4"
+        report.androidVersion = "4.4.2"
+        report.abi = "armeabi-v7a"
+        report.entryCount = 120
+        XCTAssertTrue(report.isBootable)
+        XCTAssertEqual(report.summary, "zip · ext4 · Android 4.4.2 · armeabi-v7a · 120 files")
+        report.failures.append("no init binary")
+        XCTAssertFalse(report.isBootable)
+    }
+
+    func testFactoryRejectsGarbage() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("garbage-" + UUID().uuidString)
+        try Data(repeating: 0x5A, count: 8192).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertNil(FileSystemFactory.open(url))
+    }
+}

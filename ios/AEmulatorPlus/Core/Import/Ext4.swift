@@ -29,6 +29,7 @@ struct Ext4Superblock {
     var firstDataBlock: Int
     var descSize: Int
     var featureIncompat: UInt32
+    var volumeName: String?
 
     static func parse(_ data: Data) -> Ext4Superblock? {
         guard data.count >= 2048, data.u16(at: 1024 + 0x38) == 0xEF53 else { return nil }
@@ -37,6 +38,9 @@ struct Ext4Superblock {
         let incompat = data.u32(at: 1024 + 0x60)
         let inodeSize = data.u16(at: 1024 + 0x58)
         let descSize = data.u16(at: 1024 + 0xFE)
+        let name = data.string(at: 1024 + 0x78, length: 16).replacingOccurrences(of: "\0", with: "")
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        _ = trimmedName
         return Ext4Superblock(
             blockSize: blockSize,
             blocksCount: Int(data.u32(at: 1024 + 0x04)),
@@ -46,7 +50,8 @@ struct Ext4Superblock {
             inodeSize: inodeSize == 0 ? 128 : Int(inodeSize),
             firstDataBlock: Int(data.u32(at: 1024 + 0x14)),
             descSize: descSize == 0 ? 32 : Int(descSize),
-            featureIncompat: incompat
+            featureIncompat: incompat,
+            volumeName: trimmedName.isEmpty ? nil : trimmedName
         )
     }
 }

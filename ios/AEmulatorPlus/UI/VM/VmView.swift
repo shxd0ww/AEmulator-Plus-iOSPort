@@ -118,7 +118,21 @@ struct VmView: View {
         let guestHeight = CGFloat(engine.height)
         let scale = min(area.width / guestWidth, area.height / guestHeight)
         return ZStack {
-            if let frame = engine.frame {
+            if EngineBridge.metalAvailable {
+                MetalScreen(engine: engine)
+                    .aspectRatio(guestWidth / guestHeight, contentMode: .fit)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                engine.touch(action: 2, x: Int(value.location.x / scale),
+                                             y: Int(value.location.y / scale))
+                            }
+                            .onEnded { value in
+                                engine.touch(action: 1, x: Int(value.location.x / scale),
+                                             y: Int(value.location.y / scale))
+                            }
+                    )
+            } else if let frame = engine.frame {
                 Image(decorative: frame, scale: 1)
                     .resizable()
                     .interpolation(.none)
@@ -137,7 +151,7 @@ struct VmView: View {
             } else {
                 bootScreen
             }
-            if !engine.booted && engine.frame == nil {
+            if !engine.booted && !engine.hasScanout {
                 bootScreen
             }
         }
@@ -401,7 +415,7 @@ struct VmView: View {
     }
 
     private func screenshot() {
-        guard let frame = engine.frame else {
+        guard let frame = engine.captureImage() ?? engine.frame else {
             showToast(L("m_failed"))
             return
         }

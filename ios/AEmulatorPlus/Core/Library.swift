@@ -13,16 +13,33 @@ final class LibraryStore {
         libraryFile = root.appendingPathComponent("library.json")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: vmRoot, withIntermediateDirectories: true)
+        migrateLegacyMachines()
     }
 
-    var vmRoot: URL { root.appendingPathComponent("VMs", isDirectory: true) }
+    /// Machines used to live in Application Support. Move them into the shared Systems folder so
+    /// their files are visible in Files, as the Android app's systems are.
+    private func migrateLegacyMachines() {
+        let legacy = root.appendingPathComponent("VMs", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: legacy.path) else { return }
+        let entries = (try? FileManager.default.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil)) ?? []
+        for entry in entries {
+            let target = vmRoot.appendingPathComponent(entry.lastPathComponent, isDirectory: true)
+            guard !FileManager.default.fileExists(atPath: target.path) else { continue }
+            try? FileManager.default.moveItem(at: entry, to: target)
+        }
+        try? FileManager.default.removeItem(at: legacy)
+    }
+
+    /// Machines live in Documents/Systems/<id>, the shared folder the Files app shows.
+    var vmRoot: URL { SharedFolders.shared.systems }
 
     func vmDirectory(for id: String) -> URL {
         vmRoot.appendingPathComponent(id, isDirectory: true)
     }
 
+    /// Downloaded firmware lands in Documents/Downloads so it is visible in Files.
     func firmwareFolder() -> URL {
-        root.appendingPathComponent("firmware", isDirectory: true)
+        SharedFolders.shared.downloads
     }
 
     private struct Payload: Codable {
@@ -76,6 +93,9 @@ final class LibraryModel: ObservableObject {
         let loaded = store.load()
         images = loaded.0
         layout = loaded.1
+        DownloadManager.shared.onReady = { [weak self] item, url in
+            self?.importFiles([url], download: item)
+        }
     }
 
     func refresh() {
@@ -120,8 +140,12 @@ final class LibraryModel: ObservableObject {
 
     // MARK: import
 
-    func importFiles(_ urls: [URL]) {
-        guard !urls.isEmpty, !importState.active else { return }
+    func importFiles(_ urls: [URL], download: DownloadItem? = nil) {
+        guard !urls.isEmpty else { return }
+        guard !importState.active else {
+            if let download { DownloadManager.shared.fail(download, message: L("import_busy")) }
+            return
+        }
         importState = ImportState(file: urls[0].lastPathComponent, active: true, step: L("import_start"))
         let settings = AppPrefs.shared.defaultsForNewSystems
         let store = self.store
@@ -150,12 +174,16 @@ final class LibraryModel: ObservableObject {
                     self.importState.done = imported.last
                     self.importState.warnings = imported.last?.warnings ?? []
                     self.save()
+                    if let download, let image = imported.last {
+                        DownloadManager.shared.complete(download, machineId: image.id)
+                    }
                 }
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 await MainActor.run {
                     self.importState.active = false
                     self.importState.error = message
+                    if let download { DownloadManager.shared.fail(download, message: message) }
                 }
             }
         }
@@ -257,6 +285,93 @@ final class LibraryModel: ObservableObject {
                 self.save()
             }
         }
+    }
+
+    // MARK: system images (the firmware part of a machine, stored on its own)
+
+    struct SystemImage: Identifiable {
+        let id: String
+        let url: URL
+        let bytes: Int64
+        let modified: Date
+    }
+
+    var systemRoot: URL {
+        let url = SharedFolders.shared.documents.appendingPathComponent("System", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func systemImages() -> [SystemImage] {
+        let manager = FileManager.default
+        let entries = (try? manager.contentsOfDirectory(at: systemRoot,
+                                                       includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])) ?? []
+        var result: [SystemImage] = []
+        for entry in entries {
+            let values = try? entry.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
+            let isDirectory = values?.isDirectory ?? false
+            let bytes: Int64
+            if isDirectory {
+                bytes = directorySize(entry)
+            } else {
+                bytes = Int64(values?.fileSize ?? 0)
+            }
+            result.append(SystemImage(id: entry.lastPathComponent, url: entry, bytes: bytes,
+                                      modified: values?.contentModificationDate ?? Date()))
+        }
+        return result.sorted { $0.modified > $1.modified }
+    }
+
+    /// Copies the firmware files of a machine into Documents/System so they can be reused, moved
+    /// to a PC through Files, or booted by another machine.
+    func moveToSystem(_ image: GuestImage, completion: @escaping (String?) -> Void) {
+        let source = URL(fileURLWithPath: image.dir)
+        let name = image.name.replacingOccurrences(of: "/", with: "-")
+        let destination = systemRoot.appendingPathComponent(name, isDirectory: true)
+        Task.detached(priority: .userInitiated) {
+            let manager = FileManager.default
+            do {
+                try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+                for file in ["system.img", "boot.img", "kernel", "ramdisk", "dtb", "cmdline"] {
+                    let from = source.appendingPathComponent(file)
+                    guard manager.fileExists(atPath: from.path) else { continue }
+                    let to = destination.appendingPathComponent(file)
+                    if manager.fileExists(atPath: to.path) { try manager.removeItem(at: to) }
+                    try manager.copyItem(at: from, to: to)
+                }
+                let info = destination.appendingPathComponent("source.txt")
+                let stamp = ISO8601DateFormatter().string(from: Date())
+                try? "Imported from \(image.sourceName) by AEmulator Plus\n\(stamp)\n"
+                    .write(to: info, atomically: true, encoding: .utf8)
+                await MainActor.run { completion(nil) }
+            } catch {
+                await MainActor.run { completion(error.localizedDescription) }
+            }
+        }
+    }
+
+    func deleteSystemImage(_ item: SystemImage) {
+        try? FileManager.default.removeItem(at: item.url)
+    }
+
+    /// Dry run used by the import sheet: reports the container, partitions and filesystem.
+    func inspect(_ url: URL) async -> FirmwareReport? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        return await Task.detached(priority: .userInitiated) { () -> FirmwareReport? in
+            guard let importer = try? FirmwareImporter() else { return nil }
+            return try? importer.inspect(url: url) { _, _ in }
+        }.value
+    }
+
+    private func directorySize(_ url: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(at: url,
+                                                             includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in enumerator {
+            total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return total
     }
 
     func recordBoot(_ image: GuestImage, milliseconds: Int64) {

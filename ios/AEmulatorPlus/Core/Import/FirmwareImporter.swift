@@ -7,6 +7,7 @@ final class FirmwareImporter {
     struct Result {
         var image: GuestImage
         var warnings: [String]
+        var report: FirmwareReport
     }
 
     struct Candidates {
@@ -17,6 +18,8 @@ final class FirmwareImporter {
         var newDat: URL?
         var props: [String: String] = [:]
         var warnings: [String] = []
+        var container = ""
+        var partitions: [FirmwareReport.Partition] = []
     }
 
     private let fileManager = FileManager.default
@@ -105,6 +108,12 @@ final class FirmwareImporter {
         try makeUserdata(at: vmDirectory.appendingPathComponent("cache.img"), extraDirs: ["lost+found", "recovery"])
 
         progress(L("st_preparing"), 0.9)
+        var report = FirmwareReport(source: url.lastPathComponent, container: candidates.container,
+                                    partitions: candidates.partitions)
+        if candidates.systemTree == nil {
+            FirmwareInspector.inspectImage(systemURL, report: &report)
+            for failure in report.failures { candidates.warnings.append(failure) }
+        }
         var finalInfo = info
         if let reader = Ext4Reader(url: systemURL) {
             if candidates.props.isEmpty,
@@ -128,7 +137,35 @@ final class FirmwareImporter {
         image.engine = arch == .arm64 ? EngineKind.native.rawValue : EngineKind.qemu.rawValue
         image.abi = finalInfo.abi
         progress(L("import_ready"), 1)
-        return Result(image: image, warnings: candidates.warnings)
+        return Result(image: image, warnings: candidates.warnings, report: report)
+    }
+
+    /// Dry run: unpacks the firmware and reports what it contains without writing a machine.
+    func inspect(url: URL, progress: @escaping (String, Double?) -> Void) throws -> FirmwareReport {
+        progress(L("st_preparing"), 0.1)
+        var warnings: [String] = []
+        var candidates = try collect(from: url, into: staging, depth: 0, warnings: &warnings)
+        candidates.warnings.append(contentsOf: warnings)
+        var report = FirmwareReport(source: url.lastPathComponent, container: candidates.container,
+                                    partitions: candidates.partitions)
+        report.warnings = candidates.warnings
+        if let tree = candidates.systemTree {
+            report.filesystem = "directory tree"
+            let prop = tree.appendingPathComponent("build.prop")
+            if let data = try? Data(contentsOf: prop) {
+                let info = BuildProp.info(from: BuildProp.parse(data))
+                report.androidVersion = info.release
+                report.apiLevel = info.api
+                report.abi = info.abi
+            }
+        } else if let image = candidates.systemImage {
+            progress(L("import_running"), 0.5)
+            FirmwareInspector.inspectImage(image, report: &report)
+        } else {
+            report.failures.append("no system partition found")
+        }
+        progress(L("import_ready"), 1)
+        return report
     }
 
     // MARK: - unpacking
@@ -143,16 +180,19 @@ final class FirmwareImporter {
         if isZip(url) {
             guard let zip = ZipArchive(url: url) else { throw ImportError.corrupt(url.lastPathComponent) }
             try zip.extractAll(to: directory)
+            result.container = "zip"
             files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         } else if isGzip(url) {
             let tar = directory.appendingPathComponent("payload.tar")
             try Gzip.decompress(url, to: tar)
+            result.container = "gzip"
             if let archive = TarArchive(url: tar) { try archive.extractAll(to: directory) }
             try? fileManager.removeItem(at: tar)
             files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         } else if isTar(url) {
             guard let archive = TarArchive(url: url) else { throw ImportError.corrupt(url.lastPathComponent) }
             try archive.extractAll(to: directory)
+            result.container = "tar"
             files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         } else if url.pathExtension.lowercased() == "win" || url.pathExtension.lowercased().hasPrefix("win") {
             if let archive = TarArchive(url: url), let entry = archive.entries.first(where: { $0.type == "0" || $0.type == "\0" }) {
@@ -161,6 +201,32 @@ final class FirmwareImporter {
                 result.systemImage = out
             }
             return result
+        } else if isXz(url) {
+            let tar = directory.appendingPathComponent("payload.tar")
+            try decompress(url, to: tar) { data, sink in try Xz.decompress(data, sink: sink) }
+            if let archive = TarArchive(url: tar) { try archive.extractAll(to: directory) }
+            try? fileManager.removeItem(at: tar)
+            result.container = "xz"
+            files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } else if isLz4(url) {
+            let tar = directory.appendingPathComponent("payload.tar")
+            try decompress(url, to: tar) { data, sink in try Lz4.decompress(data, sink: sink) }
+            if let archive = TarArchive(url: tar) { try archive.extractAll(to: directory) }
+            try? fileManager.removeItem(at: tar)
+            result.container = "lz4"
+            files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } else if isBzip2(url) {
+            let tar = directory.appendingPathComponent("payload.tar")
+            try decompress(url, to: tar) { data, sink in try Bzip2.decompress(data, sink: sink) }
+            if let archive = TarArchive(url: tar) { try archive.extractAll(to: directory) }
+            try? fileManager.removeItem(at: tar)
+            result.container = "bzip2"
+            files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } else if isSevenZip(url) {
+            let archive = try SevenZipArchive(url: url)
+            try archive.extractAll(to: directory)
+            result.container = "7z"
+            files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         } else if isNbh(url) {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             if let system = NbhImage.extractSystem(data) {
@@ -225,6 +291,22 @@ final class FirmwareImporter {
                 }
                 if name == "system.img" || name == "system.img.ext4" || name == "system.ext4" {
                     if result.systemImage == nil { result.systemImage = entry }
+                } else if name == "payload.bin" {
+                    if result.systemImage == nil {
+                        try extractPayload(entry, into: dir, result: &result)
+                    }
+                } else if name == "super.img" || name == "super_empty.img" {
+                    if result.systemImage == nil {
+                        try extractSuper(entry, into: dir, result: &result)
+                    }
+                } else if name.hasSuffix(".sfs") {
+                    if result.systemTree == nil, let fs = FileSystemFactory.open(entry) {
+                        let tree = dir.appendingPathComponent("sfs-tree")
+                        try fs.extract(to: tree) { _, _ in }
+                        result.systemTree = tree
+                        result.partitions.append(.init(name: entry.lastPathComponent,
+                                                       bytes: fs.byteCount, filesystem: fs.kind))
+                    }
                 } else if name == "system.transfer.list" {
                     result.transferList = entry
                 } else if name == "system.new.dat" || name == "system.new.dat.br" {
@@ -261,7 +343,62 @@ final class FirmwareImporter {
         return result
     }
 
+    // MARK: - OTA payload and dynamic partitions
+
+    /// payload.bin carries the images of a full OTA. The system partition is unpacked as-is; the
+    /// boot partition, when present, becomes the kernel/ramdisk pair.
+    private func extractPayload(_ url: URL, into directory: URL, result: inout Candidates) throws {
+        let payload = try PayloadFile(url: url)
+        for partition in payload.partitions {
+            result.partitions.append(.init(name: partition.name, bytes: Int64(partition.size),
+                                           filesystem: nil))
+        }
+        guard let system = payload.partitions.first(where: { $0.name == "system" }) else {
+            throw ImportError.unsupported("payload.bin has no system partition")
+        }
+        let issues = payload.problems(of: system)
+        if !issues.isEmpty { throw ImportError.unsupported(issues.joined(separator: "; ")) }
+        let output = directory.appendingPathComponent("system.img")
+        try payload.extract(system, to: output) { _ in }
+        result.systemImage = output
+        result.container = result.container.isEmpty ? "payload.bin" : result.container
+
+        if let boot = payload.partitions.first(where: { $0.name == "boot" }),
+           payload.problems(of: boot).isEmpty {
+            let bootURL = directory.appendingPathComponent("boot.img")
+            if (try? payload.extract(boot, to: bootURL)) != nil { result.bootImage = bootURL }
+        }
+    }
+
+    /// super.img holds the logical partitions of Android 10+ firmware; system is extracted to a
+    /// plain ext4 image, vendor/product are recorded in the report.
+    private func extractSuper(_ url: URL, into directory: URL, result: inout Candidates) throws {
+        let superImage = try SuperImage(url: url)
+        for partition in superImage.partitions {
+            result.partitions.append(.init(name: partition.name, bytes: partition.size,
+                                           filesystem: nil))
+        }
+        guard let system = superImage.partitions.first(where: { $0.name == "system" }) else {
+            throw ImportError.unsupported("super.img has no system partition")
+        }
+        let output = directory.appendingPathComponent("system.img")
+        try superImage.extract(system, to: output) { _ in }
+        result.systemImage = output
+        result.container = result.container.isEmpty ? "super.img" : result.container
+    }
+
     // MARK: - helpers
+
+    private func decompress(_ url: URL, to output: URL,
+                            using body: ([UInt8], @escaping (UnsafePointer<UInt8>, Int) -> Void) throws -> Void) throws {
+        let data = [UInt8](try Data(contentsOf: url, options: .mappedIfSafe))
+        fileManager.createFile(atPath: output.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: output)
+        defer { try? handle.close() }
+        try body(data) { pointer, count in
+            try? handle.write(contentsOf: Data(bytes: pointer, count: count))
+        }
+    }
 
     private func writeSystemImage(_ source: URL, to destination: URL) throws {
         let head = headOfFile(source, count: 4096) ?? Data()
@@ -319,6 +456,26 @@ final class FirmwareImporter {
             total += Int64(size)
         }
         return total
+    }
+
+    private func isXz(_ url: URL) -> Bool {
+        guard let head = headOfFile(url, count: 6) else { return false }
+        return Array(head.prefix(6)) == [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]
+    }
+
+    private func isLz4(_ url: URL) -> Bool {
+        guard let head = headOfFile(url, count: 4) else { return false }
+        return Array(head.prefix(4)) == [0x04, 0x22, 0x4D, 0x18]
+    }
+
+    private func isBzip2(_ url: URL) -> Bool {
+        guard let head = headOfFile(url, count: 3) else { return false }
+        return Array(head.prefix(3)) == [0x42, 0x5A, 0x68]
+    }
+
+    private func isSevenZip(_ url: URL) -> Bool {
+        guard let head = headOfFile(url, count: 6) else { return false }
+        return Array(head.prefix(6)) == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]
     }
 
     private func isZip(_ url: URL) -> Bool {

@@ -28,12 +28,36 @@ like `AppPrefs.wrap()`.
 
 **Importer.** `Core/Import` is a real firmware pipeline, not a stub:
 
-* containers: ZIP, TAR, TAR.MD5, gzip/TGZ, TWRP `.win` backups, HTC NBH, Motorola SBF,
-  Spreadtrum PAC, Sony SIN/FTF, ISO 9660 (Android-x86), raw and Android-sparse images;
-* OTA payloads: `system.new.dat` + `system.transfer.list`, Brotli `.br`;
-* partitions: ext4 reader (block maps and extents) and an ext4 **writer** that produces a
-  mountable image from an unpacked `system/` tree, written sparsely on disk;
-* boot images v0-v4 (kernel/ramdisk/dtb/cmdline), `build.prop` metadata, `data.img`/`cache.img`.
+* containers: ZIP, TAR, TAR.MD5, gzip/TGZ, **xz**, **lz4**, **bzip2**, **7z**, TWRP `.win`
+  backups, HTC NBH, Motorola SBF, Spreadtrum PAC, Sony SIN/FTF, ISO 9660 (Android-x86), raw and
+  Android-sparse images;
+* OTA payloads: `system.new.dat` + `system.transfer.list`, Brotli `.br`, and **`payload.bin`**
+  (full OTA, `update_metadata.proto`): REPLACE, REPLACE_XZ, REPLACE_BZ, ZERO and DISCARD
+  operations are applied; incremental operations (BSDIFF/SOURCE_COPY/PUFFDIFF) are detected and
+  reported instead of producing a wrong image;
+* dynamic partitions: **`super.img`** (liblp metadata, linear and zero extents) is parsed and the
+  `system` logical partition is extracted; the other partitions are listed in the report;
+* filesystems, read in-process with no external tools: ext4 (block maps and extents),
+  **squashfs** (gzip, xz, lz4, lzo, zstd and uncompressed metadata/data blocks, fragments,
+  symlinks), **cramfs**, **f2fs**, **erofs** and **yaffs2**; a squashfs `system.sfs` or an erofs
+  system image is unpacked into a tree and rebuilt as ext4;
+* an ext4 **writer** that produces a mountable image from an unpacked `system/` tree, written
+  sparsely on disk;
+* boot images v0-v4 (kernel/ramdisk/dtb/cmdline), `build.prop` metadata, `data.img`/`cache.img`;
+* a **firmware report** (`Core/Import/FirmwareReport.swift`): container, partitions, filesystem,
+  Android version, ABI, file count and the presence of the files a boot needs
+  (`system/bin/init`, `linker`/`linker64`, `framework-res.apk`, `build.prop`). Failures are shown
+  instead of importing an image that cannot boot.
+
+**Display and audio.** `Core/Engine/MetalScreen.swift` uploads the engine's virtio-gpu scanout
+into a `bgra8` texture and draws it with Metal, aspect-fitted, with the CGImage path kept for
+screenshots and for hosts without a Metal device. `Core/Engine/AudioOutput.swift` runs an
+`AVAudioEngine` source node that pulls the engine's S16 stereo FIFO at the guest's sample rate.
+
+**System images.** *Move to system* copies a machine's firmware (`system.img`, `boot.img`,
+`kernel`, `ramdisk`, `dtb`, `cmdline`) into `Documents/System/<name>`; the *System images* screen
+lists what is there with its size and date, and can export it through the share sheet or delete
+it. The folder is visible in Files, like the Android app's systems folder.
 
 **Engine.** The Android app ships a patched QEMU 8.2.4 linux-user binary: guest programs call
 Linux syscalls on the Android kernel and the patch set adds the binder driver, framebuffer, TLS
@@ -79,6 +103,9 @@ launcher reaches the guest mailbox and captures the 540x960 screen to PNG.
 | patched QEMU linux-user | `engine/` (ARM machine, binder, devices) |
 | `native/` HAL shims | engine devices + `EngineBridge.swift` |
 | Android storage access framework | `fileImporter` + Documents sharing |
+| `SystemManager` / "move to system" | `LibraryModel.moveToSystem` + `UI/Settings/SystemImagesView.swift` |
+| SurfaceFlinger/gralloc HWC2 shim | `Core/Engine/MetalScreen.swift` (Metal texture upload) |
+| AudioFlinger HAL shim | `Core/Engine/AudioOutput.swift` (AVAudioEngine source node) |
 
 ## Build
 
@@ -111,7 +138,13 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
   in software, so the JIT setting only selects the optional faster path on builds that have it.
 * **Unmodelled hardware.** Vendor kernels that need a specific GPU, camera or modem block early;
   the boot chain falls back to the generic kernel and the log names the missing device.
-* **Squashfs** (`system.sfs`) is not unpacked on-device; convert it to `system.img` first.
+* **Compressed erofs.** Uncompressed erofs images are read; lz4-compressed erofs (some Android 13+
+  GSIs) reports a precise error, because decoding it needs the full cluster decoder. Convert with
+  `fsck.erofs --extract` on a PC and import the resulting tree.
+* **f2fs double-indirect files.** Files that need the double-indirect node are reported as
+  unsupported rather than truncated; system partitions are usually ext4/erofs/squashfs.
+* **yaffs2** images are reconstructed by scanning the NAND tags of 2 KiB/64 B and 4 KiB/128 B
+  dumps; images with OOB layouts other than those two are rejected.
 * **Background work.** Imports run while the app is in the foreground; iOS suspends apps instead
   of offering Android's foreground services.
 * **Binder** is a userspace implementation of the protocol, not a kernel driver.

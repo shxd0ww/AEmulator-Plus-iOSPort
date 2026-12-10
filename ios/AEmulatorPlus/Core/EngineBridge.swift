@@ -1,10 +1,14 @@
 // Swift wrapper over the C engine: framebuffer, input, audio, binder and statistics.
 import Foundation
 import CoreGraphics
+#if canImport(MetalKit)
+import MetalKit
+#endif
 import UIKit
 
 final class EngineBridge: ObservableObject {
     @Published var frame: CGImage? = nil
+    @Published var hasScanout = false
     @Published var status: String = ""
     @Published var booted = false
     @Published var failed = false
@@ -21,6 +25,8 @@ final class EngineBridge: ObservableObject {
     private(set) var width: Int
     private(set) var height: Int
     let image: GuestImage
+    private var audio: AudioOutput?
+    private var audioScratch = [Int16]()
 
     init(image: GuestImage, width: Int, height: Int) {
         self.image = image
@@ -107,6 +113,8 @@ final class EngineBridge: ObservableObject {
             vm = nil
             return "engine thread failed to start"
         }
+        audio = AudioOutput(bridge: self)
+        audio?.start()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             self?.poll()
         }
@@ -131,12 +139,27 @@ final class EngineBridge: ObservableObject {
         var h: Int32 = 0
         var generation: UInt64 = 0
         if let pixels = aemu_vm_gpu_frame(vm, &w, &h, &generation), w > 0, h > 0 {
-            if generation != lastGeneration || lastImage == nil {
+            hasScanout = true
+            // The Metal view reads the scanout directly; the CGImage is only for screenshots.
+            if !EngineBridge.metalAvailable, generation != lastGeneration || lastImage == nil {
                 lastGeneration = generation
                 lastImage = EngineBridge.makeImage(pixels, Int(w), Int(h))
                 frame = lastImage
             }
         }
+    }
+
+    static var metalAvailable: Bool {
+        #if canImport(MetalKit)
+        return MTLCreateSystemDefaultDevice() != nil
+        #else
+        return false
+        #endif
+    }
+
+    func captureImage() -> CGImage? {
+        guard let pixels = gpuPixels(), let size = gpuSize() else { return nil }
+        return EngineBridge.makeImage(pixels, size.width, size.height)
     }
 
     static func makeImage(_ pixels: UnsafePointer<UInt32>, _ width: Int, _ height: Int) -> CGImage? {
@@ -152,10 +175,53 @@ final class EngineBridge: ObservableObject {
     }
 
     func stop() {
+        audio?.stop()
+        audio = nil
         guard let vm else { return }
         aemu_vm_stop(vm)
         timer?.invalidate()
         timer = nil
+    }
+
+    // MARK: - GPU scanout (Metal path)
+
+    func gpuSize() -> (width: Int, height: Int)? {
+        guard let vm else { return nil }
+        var w: Int32 = 0
+        var h: Int32 = 0
+        var generation: UInt64 = 0
+        guard let pixels = aemu_vm_gpu_frame(vm, &w, &h, &generation), w > 0, h > 0 else { return nil }
+        _ = pixels
+        return (Int(w), Int(h))
+    }
+
+    func gpuPixels() -> UnsafePointer<UInt32>? {
+        guard let vm else { return nil }
+        var w: Int32 = 0
+        var h: Int32 = 0
+        var generation: UInt64 = 0
+        return aemu_vm_gpu_frame(vm, &w, &h, &generation)
+    }
+
+    // MARK: - audio
+
+    func audioSampleRate() -> Int {
+        guard let vm else { return 48000 }
+        return Int(aemu_vm_audio_rate(vm))
+    }
+
+    func readAudio(into samples: UnsafeMutablePointer<Float>, frames: Int) {
+        guard let vm, frames > 0 else {
+            if frames > 0 { samples.update(repeating: 0, count: frames * 2) }
+            return
+        }
+        if audioScratch.count < frames * 2 { audioScratch = [Int16](repeating: 0, count: frames * 2) }
+        let read = audioScratch.withUnsafeMutableBufferPointer { buffer -> Int in
+            Int(aemu_vm_audio_read(vm, buffer.baseAddress, Int32(frames)))
+        }
+        for index in 0..<(frames * 2) {
+            samples[index] = index < read * 2 ? Float(audioScratch[index]) / 32768.0 : 0
+        }
     }
 
     func setPaused(_ paused: Bool) {
