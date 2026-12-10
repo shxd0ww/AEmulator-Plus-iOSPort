@@ -38,7 +38,7 @@ like `AppPrefs.wrap()`.
 * dynamic partitions: **`super.img`** (liblp metadata, linear and zero extents) is parsed and the
   `system` logical partition is extracted; the other partitions are listed in the report;
 * filesystems, read in-process with no external tools: ext4 (block maps and extents),
-  **squashfs** (gzip, xz, lz4, lzo, zstd and uncompressed metadata/data blocks, fragments,
+  **squashfs** (gzip, xz, lz4, lzo and uncompressed metadata/data blocks, fragments,
   symlinks), **cramfs**, **f2fs**, **erofs** and **yaffs2**; a squashfs `system.sfs` or an erofs
   system image is unpacked into a tree and rebuilt as ext4;
 * an ext4 **writer** that produces a mountable image from an unpacked `system/` tree, written

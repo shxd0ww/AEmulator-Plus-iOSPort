@@ -81,6 +81,8 @@ final class SquashfsReader: ReadableFileSystem {
             }
             guard status == Z_OK else { throw FsError.corrupt("squashfs gzip block") }
             return Array(out[0..<Int(outLength)])
+        case 3:
+            return try Lzo.decompress(data, expected: expected)
         case 4:
             return try Xz.decompress(data)
         case 5:
@@ -88,6 +90,9 @@ final class SquashfsReader: ReadableFileSystem {
             out.reserveCapacity(expected)
             try Lz4.decodeBlock(data[...], into: &out, expected: 0)
             return out
+        case 6:
+            throw FsError.unsupported("squashfs zstd image; repack with "
+                + "`unsquashfs` + `mksquashfs -comp gzip` (Android images use gzip, xz or lz4)")
         default:
             throw FsError.unsupported("squashfs compression \(sb.compression)")
         }
