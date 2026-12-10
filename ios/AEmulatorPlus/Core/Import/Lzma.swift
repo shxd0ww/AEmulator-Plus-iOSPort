@@ -568,7 +568,7 @@ enum Xz {
     /// Decodes the first block of a stream that is only partly available (a ranged read). The
     /// index and footer are missing, so decoding stops when the input runs out; what was produced
     /// is still valid for a magic check.
-    static func decodePrefix(_ input: [UInt8], sink: (UnsafePointer<UInt8>, Int) -> Void) {
+    static func decodePrefix(_ input: [UInt8], sink: @escaping (UnsafePointer<UInt8>, Int) -> Void) {
         guard isXz(input), input.count > 24 else { return }
         let headerSize = (Int(input[12]) + 1) * 4
         let start = 12 + headerSize
