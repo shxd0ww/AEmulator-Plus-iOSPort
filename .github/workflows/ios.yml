@@ -107,23 +107,39 @@ jobs:
         run: |
           set -o pipefail
           cd ios
-          AEMULATOR_LINK_AUDIT=1 xcodebuild test \
+          # TEST_RUNNER_ variables reach the test process; the guard below fails the job if the
+          # audit did not actually run, so a skipped test can never look like a pass.
+          if ! TEST_RUNNER_AEMULATOR_LINK_AUDIT=1 xcodebuild test \
             -project AEmulatorPlus.xcodeproj \
             -scheme AEmulatorPlus \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusTests/CatalogTests/testLinkResolutionOverNetwork \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/linkaudit.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/linkaudit.log; then
+            echo "the catalog link audit failed"; exit 1
+          fi
+          if grep -q "Test skipped" /tmp/linkaudit.log; then
+            echo "the catalog link audit was skipped"; exit 1
+          fi
+          grep -q "catalog link audit:" /tmp/linkaudit.log || { echo "no audit report in the log"; exit 1; }
+          grep -E "^(OK|WEB|KNOWN|FAIL)" -A0 /tmp/linkaudit.log | sed -n '1,5p'
 
       - name: End-to-end ROM download, extract and install
         run: |
           set -o pipefail
           cd ios
-          AEMULATOR_E2E_DOWNLOAD=1 xcodebuild test \
+          if ! TEST_RUNNER_AEMULATOR_E2E_DOWNLOAD=1 xcodebuild test \
             -project AEmulatorPlus.xcodeproj \
             -scheme AEmulatorPlus \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusTests/DownloadInstallTests \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/e2e.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/e2e.log; then
+            echo "the download and install test failed"; exit 1
+          fi
+          if grep -q "Test skipped" /tmp/e2e.log; then
+            echo "the download and install test was skipped"; exit 1
+          fi
+          grep -q "downloaded " /tmp/e2e.log || { echo "no download in the log"; exit 1; }
+          grep -q "machine directory:" /tmp/e2e.log || { echo "no machine directory in the log"; exit 1; }
 
       - name: Upload catalog audit reports
         if: always()
