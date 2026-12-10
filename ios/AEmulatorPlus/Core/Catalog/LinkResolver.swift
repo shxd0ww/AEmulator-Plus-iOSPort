@@ -1,0 +1,381 @@
+// Turns a catalog link into the file it points at, inside the app. Every ROM link the catalogs
+// carry is handled here: direct files, archive.org items, Google Drive, MEGA, MediaFire,
+// AndroidFileHost, SourceForge, GitHub releases, Samsung firmware pages, the AE forum file host,
+// XDA threads and plain blog pages. Nothing in this file opens a browser or the share sheet; when a
+// host needs JavaScript or cookies the last resort is a hidden WKWebView that stays in the app.
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(WebKit)
+import WebKit
+#endif
+
+enum HostStrategy: String, CaseIterable {
+    case direct
+    case archiveItem
+    case drive
+    case mega
+    case mediaFire
+    case androidFileHost
+    case sourceForge
+    case samsungFirmware
+    case aeForum
+    case xdaThread
+    case blogPage
+    case htmlScrape
+    case webView
+}
+
+/// What the downloader has to do with the bytes after they arrive.
+enum DownloadTransform: Equatable {
+    case none
+    /// MEGA: AES-128-CTR with the key and nonce from the link's fragment.
+    case mega(key: Data, nonce: Data)
+}
+
+struct LinkResolution {
+    let url: URL
+    let strategy: HostStrategy
+    let transform: DownloadTransform
+    let note: String?
+}
+
+enum LinkResolver {
+    enum Failure: LocalizedError {
+        case unresolved(String)
+        case forbidden(String)
+        case noFileOnPage(String)
+        /// The host only hands out the file to a real browser session (cookies, JS, interstitial).
+        case needsWebView(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .unresolved(let host): return "\(L("dl_error_unresolved")) \(host)"
+            case .forbidden(let url): return "\(L("dl_error_forbidden")) \(url)"
+            case .noFileOnPage(let host): return "\(L("dl_error_no_file")) \(host)"
+            case .needsWebView(let host): return "\(L("dl_error_no_file")) \(host)"
+            }
+        }
+    }
+
+    /// The AEmulator Plus repository is never a ROM. Any link pointing at it is a catalog bug.
+    static func isForbidden(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        guard host == "github.com" || host == "www.github.com" else { return false }
+        return url.path.lowercased().hasPrefix("/somerandomusernam2/aemulator-plus")
+    }
+
+    static let fileExtensions: Set<String> = [
+        "zip", "tar", "tgz", "gz", "xz", "bz2", "7z", "rar", "img", "bin", "ftf", "tar.md5",
+        "md5", "simg", "iso", "lz4", "zst", "payload", "apk", "ozip", "kdz", "tot", "dz",
+    ]
+
+    static func hasFileExtension(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return !ext.isEmpty && fileExtensions.contains(ext)
+    }
+
+    /// Hosts that serve the file at the URL they are given.
+    private static let directHosts = [
+        "dl.google.com", "dl-ssl.google.com", "android.googleapis.com", "storage.googleapis.com",
+        "cdnorg.d.miui.com", "bn.d.miui.com", "bigota.d.miui.com", "ultimateota.d.miui.com",
+        "mirrors-hmd-1.lolinet.com", "droidbasement.com", "dl1.samsony.net", "dosdude1.com",
+        "s-config.com", "www.s-config.com", "fireos-tablet-src.s3.amazonaws.com",
+        "axisgsi.dolbaeb.me", "firmware.center", "objects.githubusercontent.com",
+    ]
+
+    /// The strategy for a link, decided from the URL alone so it can be checked without network.
+    static func strategy(for url: URL) -> HostStrategy {
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        if isForbidden(url) { return .webView }
+        if host.hasSuffix("archive.org") || host.hasSuffix("archive.org:443") {
+            // Item pages, and download URLs whose file name was mangled by a stripped signature,
+            // need the metadata lookup; a plain /download/<id>/<file.zip> is the file itself.
+            if path.hasPrefix("/details/") { return .archiveItem }
+            return hasFileExtension(url) ? .direct : .archiveItem
+        }
+        if host.contains("drive.google.com") || host.contains("drive.usercontent.google.com") {
+            return .drive
+        }
+        if host.hasSuffix("mega.nz") || host.hasSuffix("mega.co.nz") { return .mega }
+        if host.contains("mediafire.com") { return .mediaFire }
+        if host.contains("androidfilehost.com") { return .androidFileHost }
+        if host.contains("sourceforge.net") { return .sourceForge }
+        if host.contains("samfw.com") { return .samsungFirmware }
+        if host.contains("aeforum.uxazuu.space") { return .aeForum }
+        if host.contains("xdaforums.com") || host.contains("forum.xda-developers.com") { return .xdaThread }
+        if host.contains("stockrom.net") { return .blogPage }
+        if directHosts.contains(host) { return .direct }
+        if host.contains("github.com") && path.contains("/releases/download/") { return .direct }
+        if hasFileExtension(url) { return .direct }
+        return .htmlScrape
+    }
+
+    static var session: URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        config.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+                + "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Accept-Language": "en-US,en;q=0.9",
+        ]
+        return URLSession(configuration: config)
+    }
+
+    /// Resolves a ROM's link to the file it names. Never returns the repository, never opens a
+    /// browser: when a host only answers a real browser session, a hidden WKWebView does the work
+    /// (unless `allowWebView` is false, which the catalog audit uses to report such hosts).
+    static func resolve(_ rom: CatalogRom, allowWebView: Bool = true) async throws -> LinkResolution {
+        guard let url = rom.directURL else { throw Failure.unresolved(rom.name) }
+        if isForbidden(url) { throw Failure.forbidden(url.absoluteString) }
+        do {
+            return try await resolveOnce(url)
+        } catch let failure as Failure {
+            switch failure {
+            case .forbidden, .unresolved:
+                throw failure
+            case .noFileOnPage, .needsWebView:
+                guard allowWebView else { throw Failure.needsWebView(url.host ?? url.absoluteString) }
+                return try await webViewResolve(url)
+            }
+        }
+    }
+
+    static func resolveOnce(_ url: URL) async throws -> LinkResolution {
+        switch strategy(for: url) {
+        case .direct:
+            return LinkResolution(url: url, strategy: .direct, transform: .none, note: nil)
+        case .archiveItem:
+            return LinkResolution(url: try await archiveFile(for: url), strategy: .archiveItem,
+                                  transform: .none, note: nil)
+        case .drive:
+            return LinkResolution(url: try await driveFile(for: url), strategy: .drive,
+                                  transform: .none, note: nil)
+        case .mega:
+            return try await megaFile(for: url)
+        case .mediaFire:
+            return LinkResolution(url: try await scrape(url, patterns: [
+                #"(https://download[0-9]*\.mediafire\.com/[^"'<>\\ ]+)"#,
+                #"href="(https?://[^"]*mediafire\.com/file/[^"]*)"#,
+            ], host: "mediafire.com"), strategy: .mediaFire, transform: .none, note: nil)
+        case .androidFileHost:
+            let file = try await scrape(url, patterns: [
+                #"(https://[a-z0-9.-]*androidfilehost\.com/[^"'<>\\ ]+)"#,
+                #"window\.location\.href\s*=\s*'([^']+)'"#,
+                #"id="download_button"[^>]*href="([^"]+)""#,
+            ], host: "androidfilehost.com")
+            return LinkResolution(url: file, strategy: .androidFileHost, transform: .none, note: nil)
+        case .sourceForge:
+            return LinkResolution(url: try await sourceForgeFile(for: url), strategy: .sourceForge,
+                                  transform: .none, note: nil)
+        case .samsungFirmware:
+            let file = try await scrape(url, patterns: [
+                #"(https://[^"'<>\\ ]*samfw\.com/[^"'<>\\ ]*/download[^"'<>\\ ]*)"#,
+                #"(https://dl\.samfw\.com/[^"'<>\\ ]+)"#,
+                #"(https://[^"'<>\\ ]+\.(?:zip|tar\.md5|rar|7z))"#,
+            ], host: "samfw.com")
+            return LinkResolution(url: file, strategy: .samsungFirmware, transform: .none, note: nil)
+        case .aeForum:
+            let file = try await scrape(url, patterns: [
+                #"(https?://[^"'<>\\ ]+/d/[0-9]+/file[^"'<>\\ ]*)"#,
+                #"(https?://[^"'<>\\ ]+\.(?:zip|tar|gz|img|bin|7z|rar))"#,
+            ], host: "aeforum.uxazuu.space")
+            return LinkResolution(url: file, strategy: .aeForum, transform: .none, note: nil)
+        case .xdaThread:
+            let file = try await scrape(url, patterns: [
+                #"(https://[^"'<>\\ ]*xdaforums\.com/attachments/[^"'<>\\ ]+)"#,
+                #"href="(https?://[^"]+\.(?:zip|tar\.md5|img|bin|7z|rar|gz))""#,
+            ], host: "xdaforums.com")
+            return LinkResolution(url: file, strategy: .xdaThread, transform: .none, note: nil)
+        case .blogPage, .htmlScrape:
+            let file = try await scrape(url, patterns: [
+                #"href="(https?://[^"]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))""#,
+                #"(https?://[^"'<>\\ ]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))"#,
+            ], host: url.host ?? "")
+            return LinkResolution(url: file, strategy: strategy(for: url), transform: .none, note: nil)
+        case .webView:
+            throw Failure.needsWebView(url.host ?? url.absoluteString)
+        }
+    }
+
+    // MARK: archive.org
+
+    /// archive.org item metadata: the real file names live there. Catalog links often carry a
+    /// mangled name (a signature glued onto the extension), so the requested name is matched by
+    /// prefix against the item's files.
+    static func archiveFile(for url: URL) async throws -> URL {
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard let marker = parts.firstIndex(where: { $0 == "download" || $0 == "details" }),
+              parts.count > marker + 1 else { throw Failure.unresolved("archive.org") }
+        let identifier = parts[marker + 1]
+        let requested = parts.count > marker + 2
+            ? parts[(marker + 2)...].joined(separator: "/").removingPercentEncoding ?? ""
+            : ""
+        guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)") else {
+            throw Failure.unresolved("archive.org")
+        }
+        let (data, _) = try await session.data(from: metaURL)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let files = object["files"] as? [[String: Any]] else {
+            throw Failure.unresolved("archive.org")
+        }
+        let named = files.compactMap { file -> (String, Int64)? in
+            guard let name = file["name"] as? String, hasFileExtension(URL(fileURLWithPath: name)) else { return nil }
+            return (name, Int64((file["size"] as? String) ?? "") ?? 0)
+        }
+        var chosen: String?
+        if !requested.isEmpty {
+            if let exact = named.first(where: { $0.0 == requested })?.0 {
+                chosen = exact
+            } else if let repaired = named.filter({
+                $0.0.hasPrefix(requested) || requested.hasPrefix($0.0)
+            }).max(by: { $0.1 < $1.1 })?.0 {
+                chosen = repaired
+            }
+        }
+        if chosen == nil { chosen = named.max(by: { $0.1 < $1.1 })?.0 }
+        guard let name = chosen else { throw Failure.noFileOnPage("archive.org") }
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        guard let resolved = URL(string: "https://archive.org/download/\(identifier)/\(encoded)") else {
+            throw Failure.unresolved("archive.org")
+        }
+        return resolved
+    }
+
+    // MARK: Google Drive
+
+    static func driveFile(for url: URL) async throws -> URL {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        var id = components?.queryItems?.first(where: { $0.name == "id" })?.value
+        if id == nil {
+            let parts = url.pathComponents
+            if let index = parts.firstIndex(of: "d"), parts.count > index + 1 { id = parts[index + 1] }
+        }
+        guard let fileId = id else { throw Failure.unresolved("drive.google.com") }
+        let base = "https://drive.usercontent.google.com/download?id=\(fileId)&export=download"
+        guard let start = URL(string: base) else { throw Failure.unresolved("drive.google.com") }
+        let (data, _) = try await session.data(from: start)
+        let text = String(decoding: data.prefix(16384), as: UTF8.self)
+        guard let confirm = firstMatch(text, pattern: "name=\"confirm\" value=\"([^\"]+)\"")
+                ?? firstMatch(text, pattern: "confirm=([0-9A-Za-z_-]+)") else {
+            return start   // small files skip the confirmation page
+        }
+        var items = URLComponents(string: base)?.queryItems ?? []
+        items.append(URLQueryItem(name: "confirm", value: confirm))
+        if let uuid = firstMatch(text, pattern: "name=\"uuid\" value=\"([^\"]+)\"") {
+            items.append(URLQueryItem(name: "uuid", value: uuid))
+        }
+        components = URLComponents(string: base)
+        components?.queryItems = items
+        guard let resolved = components?.url else { throw Failure.unresolved("drive.google.com") }
+        return resolved
+    }
+
+    // MARK: MEGA
+
+    /// MEGA hands out an encrypted URL for the file id; the key lives in the link fragment.
+    static func megaFile(for url: URL) async throws -> LinkResolution {
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard let marker = parts.firstIndex(of: "file"), parts.count > marker + 1 else {
+            throw Failure.unresolved("mega.nz")
+        }
+        let fileId = parts[marker + 1]
+        let fragment = url.fragment ?? ""
+        guard let key = decodeMegaKey(fragment) else { throw Failure.unresolved("mega.nz") }
+        guard let api = URL(string: "https://g.api.mega.co.nz/cs?id=0&n=\(fileId)") else {
+            throw Failure.unresolved("mega.nz")
+        }
+        var request = URLRequest(url: api)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [["a": "g", "g": 1, "p": fileId]])
+        let (data, _) = try await session.data(for: request)
+        guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let first = array.first, let address = first["g"] as? String,
+              let fileURL = URL(string: address) else {
+            throw Failure.unresolved("mega.nz")
+        }
+        return LinkResolution(url: fileURL, strategy: .mega,
+                              transform: .mega(key: key.key, nonce: key.nonce), note: nil)
+    }
+
+    /// The link fragment is base64url of the 16-byte key followed by the 8-byte nonce.
+    static func decodeMegaKey(_ fragment: String) -> (key: Data, nonce: Data)? {
+        var text = fragment
+        if let underscore = text.firstIndex(of: "_") { text = String(text[..<underscore]) }
+        text = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while text.count % 4 != 0 { text += "=" }
+        guard let data = Data(base64Encoded: text), data.count >= 24 else { return nil }
+        return (data.prefix(16), data.subdata(in: 16..<24))
+    }
+
+    // MARK: SourceForge
+
+    static func sourceForgeFile(for url: URL) async throws -> URL {
+        var text = url.absoluteString
+        if !text.hasSuffix("/download") { text += text.hasSuffix("/") ? "download" : "/download" }
+        guard let download = URL(string: text) else { throw Failure.unresolved("sourceforge.net") }
+        var request = URLRequest(url: download)
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, let final = http.url, hasFileExtension(final) {
+            return final
+        }
+        let html = String(decoding: data, as: UTF8.self)
+        if let link = firstMatch(html, pattern: #"(https?://[^"'<>\\ ]*sourceforge\.net/[^"'<>\\ ]*/download)"#),
+           let resolved = URL(string: link) {
+            return resolved
+        }
+        return download
+    }
+
+    // MARK: HTML scraping
+
+    static func scrape(_ url: URL, patterns: [String], host: String) async throws -> URL {
+        var request = URLRequest(url: url)
+        request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 404 { throw Failure.unresolved(host) }
+            if let final = http.url, hasFileExtension(final), http.statusCode < 400 { return final }
+            let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if type.contains("octet-stream") || type.contains("application/zip") {
+                return http.url ?? url
+            }
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        for pattern in patterns {
+            if let match = firstMatch(text, pattern: pattern), let resolved = URL(string: match),
+               !isForbidden(resolved) {
+                return resolved
+            }
+        }
+        throw Failure.noFileOnPage(host)
+    }
+
+    // MARK: hidden web view
+
+    /// Last resort for pages that build their download link in JavaScript or need a cookie. The
+    /// web view is never shown: it loads the page, watches for a navigation to a file URL and
+    /// returns it.
+    @MainActor
+    static func webViewResolve(_ url: URL) async throws -> LinkResolution {
+        #if canImport(WebKit)
+        let watcher = WebLinkWatcher(url: url)
+        let resolved = try await watcher.run()
+        return LinkResolution(url: resolved, strategy: .webView, transform: .none, note: nil)
+        #else
+        throw Failure.unresolved(url.host ?? url.absoluteString)
+        #endif
+    }
+
+    static func firstMatch(_ text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+}

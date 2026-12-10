@@ -1,253 +1,257 @@
-// The ROM catalog: the XDA "AEmulator ROMs index" thread turned into an editable JSON file.
-// The bundled copy is read-only; a copy in Documents/catalog.json wins when present so the list can
-// be edited on the device (or replaced by a mirror list) without rebuilding the app.
+// The ROM catalog, mirroring RomCatalog.kt / CatalogLoader.kt in the Android app. Two bundled files
+// keep the sources apart so neither can overwrite the other: catalog_aemulator.json is the original
+// app's catalog (the ROM-submission worker, 13 variants with version folders) and catalog_xda.json is
+// the XDA index thread, which the app shows as its own section. A copy in Documents wins, so the list
+// can be edited on the device without a rebuild.
 import Foundation
 import Combine
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 
-struct CatalogRom: Codable, Identifiable {
+/// One ROM. The original catalog's fields (name/romVersion/submittedBy/notes) and the thread's
+/// fields (device/android/skin/status/comment) share one type, the way `CatalogRom` does on Android.
+struct CatalogRom: Codable, Identifiable, Equatable {
     var id: String
-    var name: String
-    var device: String
-    var android: String
-    var arch: String?
+    var name: String = ""
+    var device: String = ""
+    var android: String = ""
+    var skin: String = ""
+    /// 0 no boot, 1 issues, 2 works, anything else unknown (thread catalog only).
+    var status: Int = -1
+    var comment: String = ""
+    var romVersion: String = ""
+    var submittedBy: String = ""
+    var emulatorVersion: String = ""
+    var notes: String = ""
+    var variant: String = ""
+    var versionCategory: String = ""
     var size: Int64?
     var sha256: String?
-    var url: String?
-    var page: String?
+    var url: String = ""
     var format: String?
-    var manual: Bool?
-    var notes: String?
 
     var directURL: URL? {
-        guard let url, let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
+        guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else { return nil }
         return parsed
     }
 
-    var pageURL: URL? {
-        guard let page, let parsed = URL(string: page) else { return nil }
-        return parsed
-    }
+    var hasLink: Bool { directURL != nil }
 
-    var isManual: Bool { (manual ?? false) || directURL == nil }
-
-    /// The file name the download is saved under: the real one from the URL when there is one.
+    /// The name the file is saved under: the one the URL carries, else the ROM's own name.
     var downloadName: String {
-        if let url, let last = URL(string: url)?.lastPathComponent, !last.isEmpty, last != "/" {
+        if let last = directURL?.lastPathComponent.removingPercentEncoding, !last.isEmpty, last != "/" {
             return last
         }
-        let base = name.replacingOccurrences(of: " ", with: "-")
+        let base = (name.isEmpty ? device : name).replacingOccurrences(of: " ", with: "-")
         return base + (format.map { "." + $0 } ?? ".zip")
     }
 
+    var sizeLabel: String? {
+        guard let size, size > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    /// "Android 4.4.4 · 12.3 MB", the line under the device name on the original card.
     var versionLabel: String {
-        var parts = ["Android " + android]
-        if let arch, !arch.isEmpty { parts.append(arch) }
-        if let size, size > 0 {
-            parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-        }
+        var parts: [String] = []
+        if !android.isEmpty { parts.append("Android " + android) }
+        if !skin.isEmpty { parts.append(skin) }
+        if let sizeLabel { parts.append(sizeLabel) }
         return parts.joined(separator: " · ")
     }
+
+    init(id: String) { self.id = id }
+
+    /// Tolerant decoding: a catalog file may leave out any field it has no value for.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        device = try c.decodeIfPresent(String.self, forKey: .device) ?? ""
+        android = try c.decodeIfPresent(String.self, forKey: .android) ?? ""
+        skin = try c.decodeIfPresent(String.self, forKey: .skin) ?? ""
+        status = try c.decodeIfPresent(Int.self, forKey: .status) ?? -1
+        comment = try c.decodeIfPresent(String.self, forKey: .comment) ?? ""
+        romVersion = try c.decodeIfPresent(String.self, forKey: .romVersion) ?? ""
+        submittedBy = try c.decodeIfPresent(String.self, forKey: .submittedBy) ?? ""
+        emulatorVersion = try c.decodeIfPresent(String.self, forKey: .emulatorVersion) ?? ""
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        variant = try c.decodeIfPresent(String.self, forKey: .variant) ?? ""
+        versionCategory = try c.decodeIfPresent(String.self, forKey: .versionCategory) ?? ""
+        size = try c.decodeIfPresent(Int64.self, forKey: .size)
+        sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        format = try c.decodeIfPresent(String.self, forKey: .format)
+    }
+
+    /// Search covers everything the card shows.
+    var searchText: String {
+        [name, device, android, skin, romVersion, notes, submittedBy, variant, versionCategory]
+            .joined(separator: " ").lowercased()
+    }
+}
+
+struct CatalogSubsection: Codable, Identifiable {
+    var name: String
+    var roms: [CatalogRom] = []
+    var id: String { name }
+
+    init(name: String, roms: [CatalogRom] = []) {
+        self.name = name
+        self.roms = roms
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        roms = try c.decodeIfPresent([CatalogRom].self, forKey: .roms) ?? []
+    }
+}
+
+struct CatalogSection: Codable, Identifiable {
+    var name: String
+    var comment: String = ""
+    var source: String?
+    var roms: [CatalogRom] = []
+    var subsections: [CatalogSubsection] = []
+    var id: String { name }
+
+    init(name: String, comment: String = "", source: String? = nil,
+         roms: [CatalogRom] = [], subsections: [CatalogSubsection] = []) {
+        self.name = name
+        self.comment = comment
+        self.source = source
+        self.roms = roms
+        self.subsections = subsections
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        comment = try c.decodeIfPresent(String.self, forKey: .comment) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        roms = try c.decodeIfPresent([CatalogRom].self, forKey: .roms) ?? []
+        subsections = try c.decodeIfPresent([CatalogSubsection].self, forKey: .subsections) ?? []
+    }
+
+    var romCount: Int { roms.count + subsections.reduce(0) { $0 + $1.roms.count } }
+    var allRoms: [CatalogRom] { roms + subsections.flatMap(\.roms) }
 }
 
 struct CatalogFile: Codable {
     var version: Int
     var source: String
     var generated: String
-    var roms: [CatalogRom]
+    var sections: [CatalogSection]
+
+    var romCount: Int { sections.reduce(0) { $0 + $1.romCount } }
 }
 
 @MainActor
 final class CatalogStore: ObservableObject {
     static let shared = CatalogStore()
 
-    @Published private(set) var roms: [CatalogRom] = []
+    /// The original app's catalog file name, and the XDA thread's. Kept apart on purpose.
+    static let originalFile = "catalog_aemulator"
+    static let xdaFile = "catalog_xda"
+
+    @Published private(set) var original: CatalogFile?
+    @Published private(set) var xda: CatalogFile?
     @Published private(set) var source: String = ""
     @Published private(set) var generated: String = ""
     @Published var error: String?
-
-    var editableURL: URL { SharedFolders.shared.documents.appendingPathComponent("catalog.json") }
 
     init() {
         load()
     }
 
-    var editableTextURL: URL { SharedFolders.shared.documents.appendingPathComponent("catalog.txt") }
+    /// The sections the Download ROMs screen lists: the original catalog first, then the XDA index
+    /// as its own section, never merged into the originals.
+    var sections: [CatalogSection] {
+        var result = original?.sections ?? []
+        if let xda {
+            for section in xda.sections {
+                result.append(CatalogSection(name: section.name,
+                                             comment: section.comment,
+                                             source: xda.source,
+                                             roms: section.roms,
+                                             subsections: section.subsections))
+            }
+        }
+        return result
+    }
+
+    var allRoms: [CatalogRom] { sections.flatMap(\.allRoms) }
+
+    var romCount: Int { sections.reduce(0) { $0 + $1.romCount } }
+
+    var categoryCount: Int { sections.count }
+
+    func roms(in section: CatalogSection, subsection: CatalogSubsection?) -> [CatalogRom] {
+        subsection?.roms ?? section.roms
+    }
+
+    func rom(withId id: String) -> CatalogRom? { allRoms.first { $0.id == id } }
+
+    /// Ranked search across both catalogs, the way CatalogSearch.kt scores hits.
+    func search(_ query: String, limit: Int = 200) -> [CatalogRom] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return [] }
+        var scored: [(Int, CatalogRom)] = []
+        for rom in allRoms {
+            let name = rom.name.lowercased()
+            let device = rom.device.lowercased()
+            var score = 0
+            if name.hasPrefix(needle) { score += 8 }
+            if device.hasPrefix(needle) { score += 6 }
+            if name.contains(needle) { score += 4 }
+            if device.contains(needle) { score += 3 }
+            if rom.searchText.contains(needle) { score += 1 }
+            if score > 0 { scored.append((score, rom)) }
+        }
+        return scored.sorted { lhs, rhs in
+            lhs.0 == rhs.0 ? lhs.1.name.localizedCaseInsensitiveCompare(rhs.1.name) == .orderedAscending
+                           : lhs.0 > rhs.0
+        }.prefix(limit).map(\.1)
+    }
+
+    func editableURL(for file: String) -> URL {
+        SharedFolders.shared.documents.appendingPathComponent(file + ".json")
+    }
 
     func load() {
-        // The thread's text index wins when the user drops one in Documents.
-        for candidate in [editableTextURL, Bundle.main.url(forResource: "catalog", withExtension: "txt")]
-            .compactMap({ $0 }) {
-            guard let text = try? String(contentsOf: candidate, encoding: .utf8) else { continue }
-            let roms = RomCatalogParser.roms(from: text)
-            guard !roms.isEmpty else { continue }
-            error = nil
-            self.roms = roms
-            source = candidate.lastPathComponent
-            generated = ""
-            return
-        }
+        var problems: [String] = []
+        original = load(file: Self.originalFile, problems: &problems)
+        xda = load(file: Self.xdaFile, problems: &problems)
+        error = problems.isEmpty ? nil : problems.joined(separator: "\n")
+        source = original?.source ?? ""
+        generated = original?.generated ?? ""
+    }
+
+    private func load(file: String, problems: inout [String]) -> CatalogFile? {
+        let editable = editableURL(for: file)
         var data: Data?
-        if let editable = try? Data(contentsOf: editableURL) {
-            data = editable
-        } else if let bundled = Bundle.main.url(forResource: "catalog", withExtension: "json") {
+        if let local = try? Data(contentsOf: editable) {
+            data = local
+        } else if let bundled = Bundle.main.url(forResource: file, withExtension: "json") {
             data = try? Data(contentsOf: bundled)
         }
-        guard let data, let file = try? JSONDecoder().decode(CatalogFile.self, from: data) else {
-            error = L("catalog_error")
-            return
+        guard let data, let parsed = try? JSONDecoder().decode(CatalogFile.self, from: data) else {
+            problems.append("\(file).json: \(L("catalog_error"))")
+            return nil
         }
-        error = nil
-        roms = file.roms
-        source = file.source
-        generated = file.generated
+        return parsed
     }
 
-    /// Puts an editable copy in Documents so the list can be changed without a rebuild.
+    /// Puts editable copies in Documents so the lists can be changed without a rebuild.
     func installEditableCopy() {
-        guard !FileManager.default.fileExists(atPath: editableURL.path),
-              let bundled = Bundle.main.url(forResource: "catalog", withExtension: "json") else { return }
-        try? FileManager.default.copyItem(at: bundled, to: editableURL)
-    }
-
-    struct Section: Identifiable {
-        let id: String
-        let title: String
-        let roms: [CatalogRom]
-    }
-
-    /// Grouped by Android generation, oldest first, the way the thread's index reads.
-    var sections: [Section] {
-        var buckets: [String: [CatalogRom]] = [:]
-        for rom in roms {
-            let major = rom.android.split(separator: ".").first.map(String.init) ?? "?"
-            let key = major == "?" ? "?" : major
-            buckets[key, default: []].append(rom)
+        for file in [Self.originalFile, Self.xdaFile] {
+            let target = editableURL(for: file)
+            guard !FileManager.default.fileExists(atPath: target.path),
+                  let bundled = Bundle.main.url(forResource: file, withExtension: "json") else { continue }
+            try? FileManager.default.copyItem(at: bundled, to: target)
         }
-        let keys = buckets.keys.sorted { lhs, rhs in
-            (Int(lhs) ?? 99) < (Int(rhs) ?? 99)
-        }
-        return keys.map { key in
-            let title = key == "?" ? L("catalog_unknown_version") : "Android \(key).x"
-            let sorted = (buckets[key] ?? []).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            return Section(id: key, title: title, roms: sorted)
-        }
-    }
-}
-
-/// Turns a thread link into the file it points at: Google Drive's confirmation page, MediaFire's
-/// signed link, PixelDrain's API and archive.org item pages all need a lookup first.
-enum LinkResolver {
-    enum Failure: LocalizedError {
-        case unresolved(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .unresolved(let host): return "\(L("dl_error_unresolved")) \(host)"
-            }
-        }
-    }
-
-    private static var session: URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
-        config.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AEmulatorPlus"]
-        return URLSession(configuration: config)
-    }
-
-    static func resolve(_ rom: CatalogRom) async throws -> URL {
-        guard let direct = rom.directURL else { throw Failure.unresolved(rom.page ?? rom.name) }
-        let host = direct.host?.lowercased() ?? ""
-        if host.contains("drive.google.com") || (host.contains("drive.usercontent.google.com")) {
-            return try await resolveDrive(direct)
-        }
-        if host.contains("mediafire.com") {
-            return try await resolveMediaFire(direct)
-        }
-        if host.contains("pixeldrain.com") && direct.path.contains("/u/") {
-            let id = direct.lastPathComponent
-            guard let url = URL(string: "https://pixeldrain.com/api/file/\(id)") else {
-                throw Failure.unresolved(host)
-            }
-            return url
-        }
-        if host.contains("archive.org") && direct.path.hasPrefix("/details/") {
-            return try await resolveArchiveItem(direct)
-        }
-        return direct
-    }
-
-    private static func resolveDrive(_ url: URL) async throws -> URL {
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        var id = components?.queryItems?.first(where: { $0.name == "id" })?.value
-        if id == nil {
-            // /file/d/<id>/view
-            let parts = url.pathComponents
-            if let index = parts.firstIndex(of: "d"), parts.count > index + 1 { id = parts[index + 1] }
-        }
-        guard let fileId = id else { throw Failure.unresolved("drive.google.com") }
-        let base = "https://drive.usercontent.google.com/download?id=\(fileId)&export=download"
-        guard let start = URL(string: base) else { throw Failure.unresolved("drive.google.com") }
-        let (data, _) = try await session.data(from: start)
-        let text = String(decoding: data.prefix(8192), as: UTF8.self)
-        guard let confirm = firstMatch(text, pattern: "name=\"confirm\" value=\"([^\"]+)\"")
-                ?? firstMatch(text, pattern: "confirm=([0-9A-Za-z_-]+)") else {
-            // Small files skip the confirmation page and start immediately.
-            return start
-        }
-        let uuid = firstMatch(text, pattern: "name=\"uuid\" value=\"([^\"]+)\"")
-        components = URLComponents(string: base)
-        var items = components?.queryItems ?? []
-        items.append(URLQueryItem(name: "confirm", value: confirm))
-        if let uuid { items.append(URLQueryItem(name: "uuid", value: uuid)) }
-        components?.queryItems = items
-        guard let resolved = components?.url else { throw Failure.unresolved("drive.google.com") }
-        return resolved
-    }
-
-    private static func resolveMediaFire(_ url: URL) async throws -> URL {
-        let (data, _) = try await session.data(from: url)
-        let text = String(decoding: data, as: UTF8.self)
-        guard let link = firstMatch(text, pattern: "(https://download[0-9]*\\.mediafire\\.com/[^\"'<>\\\\ ]+)"),
-              let resolved = URL(string: link) else {
-            throw Failure.unresolved("mediafire.com")
-        }
-        return resolved
-    }
-
-    private static func resolveArchiveItem(_ url: URL) async throws -> URL {
-        let identifier = url.lastPathComponent
-        guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)") else {
-            throw Failure.unresolved("archive.org")
-        }
-        let (data, _) = try await session.data(from: metaURL)
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let files = object["files"] as? [[String: Any]] else {
-            throw Failure.unresolved("archive.org")
-        }
-        let candidates = files.compactMap { file -> (String, Int64)? in
-            guard let name = file["name"] as? String, let sizeText = file["size"] as? String,
-                  let size = Int64(sizeText), size > 1 << 20 else { return nil }
-            let lower = name.lowercased()
-            guard lower.hasSuffix(".zip") || lower.hasSuffix(".tar") || lower.hasSuffix(".gz")
-                    || lower.hasSuffix(".img") || lower.hasSuffix(".ftf") || lower.hasSuffix(".7z") else { return nil }
-            return (name, size)
-        }
-        guard let best = candidates.max(by: { $0.1 < $1.1 }) else { throw Failure.unresolved("archive.org") }
-        let encoded = best.0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? best.0
-        guard let resolved = URL(string: "https://archive.org/download/\(identifier)/\(encoded)") else {
-            throw Failure.unresolved("archive.org")
-        }
-        return resolved
-    }
-
-    private static func firstMatch(_ text: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: text) else { return nil }
-        return String(text[range])
     }
 }

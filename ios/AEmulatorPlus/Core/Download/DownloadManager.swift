@@ -53,23 +53,46 @@ final class DownloadItem: ObservableObject, Identifiable {
     let expectedSha256: String?
     let romName: String
     let romId: String
+    var transform: DownloadTransform = .none
+    var attempts: Int = 0
 
     @Published var received: Int64 = 0
     @Published var total: Int64 = 0
     @Published var phase: DownloadPhase = .queued
     @Published var detail: String = ""
+    /// Smoothed bytes per second, measured from the bytes URLSession reports.
+    @Published var speed: Int64 = 0
+    private var lastSample = Date()
+    private var lastBytes: Int64 = 0
+
+    /// Seconds left at the current speed, or nil while the size is unknown.
+    var remaining: TimeInterval? {
+        guard total > received, speed > 0 else { return nil }
+        return Double(total - received) / Double(speed)
+    }
+
+    func sampleSpeed(_ bytes: Int64) {
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastSample)
+        guard elapsed >= 0.5 else { return }
+        let instant = Double(bytes - lastBytes) / elapsed
+        speed = speed == 0 ? Int64(instant) : Int64(Double(speed) * 0.7 + instant * 0.3)
+        lastSample = now
+        lastBytes = bytes
+    }
 
     var resumeData: Data?
     var task: URLSessionDownloadTask?
 
     init(id: String = UUID().uuidString, url: URL, fileName: String, expectedSha256: String?,
-         romName: String, romId: String = "") {
+         romName: String, romId: String = "", transform: DownloadTransform = .none) {
         self.id = id
         self.url = url
         self.fileName = fileName
         self.expectedSha256 = expectedSha256
         self.romName = romName
         self.romId = romId
+        self.transform = transform
     }
 
     var fraction: Double {
@@ -128,9 +151,9 @@ final class DownloadManager: NSObject, ObservableObject {
 
     @discardableResult
     func start(url: URL, fileName: String, sha256: String?, romName: String,
-               romId: String = "") -> DownloadItem {
+               romId: String = "", transform: DownloadTransform = .none) -> DownloadItem {
         let item = DownloadItem(url: url, fileName: sanitize(fileName), expectedSha256: sha256,
-                                romName: romName, romId: romId)
+                                romName: romName, romId: romId, transform: transform)
         publish { self.items.append(item) }
         enqueue(item)
         return item
@@ -313,6 +336,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
         publish {
             item.received = totalBytesWritten
             item.total = total
+            item.sampleSpeed(totalBytesWritten)
         }
     }
 
@@ -327,6 +351,12 @@ extension DownloadManager: URLSessionDownloadDelegate {
             let target = uniqueDestination(for: item.fileName)
             try? FileManager.default.removeItem(at: target)
             try FileManager.default.moveItem(at: location, to: target)
+            if case .mega(let key, let nonce) = item.transform {
+                let plain = target.deletingPathExtension().appendingPathExtension("mega-decrypted")
+                try MegaDecryptor.decrypt(target, to: plain, key: key, nonce: nonce)
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: plain, to: target)
+            }
             publish { item.phase = .verifying }
             let attributes = try? FileManager.default.attributesOfItem(atPath: target.path)
             let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
@@ -358,7 +388,15 @@ extension DownloadManager: URLSessionDownloadDelegate {
             }
             persist()
         } else if !item.phase.isFailed {
-            fail(item, message: message(for: error))
+            // A dropped connection is retried a few times before the failure is shown.
+            if item.attempts < 3, (ns.domain == NSURLErrorDomain), ns.code != NSURLErrorCancelled {
+                item.attempts += 1
+                publish { item.phase = .queued }
+                let delay = Double(item.attempts) * 2
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.enqueue(item) }
+            } else {
+                fail(item, message: message(for: error))
+            }
         }
     }
 

@@ -91,6 +91,51 @@ jobs:
             -only-testing:AEmulatorPlusTests \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/unit.log
 
+      - name: Static check: ROM downloads never leave the app
+        run: |
+          set -euo pipefail
+          # The download path must not hand a ROM link to the system browser, Safari or the share
+          # sheet. Only the hidden WKWebView in Core/Catalog may load a page, and it stays in-app.
+          bad=$(grep -rn -E "UIApplication\.shared\.open|openURL|SFSafariViewController|ASWebAuthenticationSession|canOpenURL" \
+                 ios/AEmulatorPlus/Core/Catalog ios/AEmulatorPlus/Core/Download ios/AEmulatorPlus/UI/Catalog || true)
+          if [ -n "$bad" ]; then
+            echo "external URL opening in the ROM download path:"; echo "$bad"; exit 1
+          fi
+          python3 scripts/check_catalog_links.py
+
+      - name: Catalog link audit (network)
+        run: |
+          set -o pipefail
+          cd ios
+          AEMULATOR_LINK_AUDIT=1 xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests/CatalogTests/testLinkResolutionOverNetwork \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/linkaudit.log
+
+      - name: End-to-end ROM download, extract and install
+        run: |
+          set -o pipefail
+          cd ios
+          AEMULATOR_E2E_DOWNLOAD=1 xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests/DownloadInstallTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/e2e.log
+
+      - name: Upload catalog audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-audit
+          path: |
+            /tmp/linkaudit.log
+            /tmp/e2e.log
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: UI smoke test
         run: |
           set -o pipefail

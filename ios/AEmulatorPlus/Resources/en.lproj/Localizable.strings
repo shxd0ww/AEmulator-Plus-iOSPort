@@ -1492,3 +1492,11 @@
 "report_title" = "Firmware report";
 "report_ok" = "Ready to boot";
 "report_failed" = "Cannot boot this firmware";
+
+"catalog_copy_link" = "Copy link";
+"catalog_link_copied" = "Download link copied";
+"catalog_time_left" = "left";
+"catalog_downloads" = "Downloads";
+"catalog_in_library" = "In library, ready to boot";
+"dl_error_forbidden" = "This link points at the app repository, not at a ROM:";
+"dl_error_no_file" = "No download file found on the page:";

@@ -48,27 +48,27 @@ enum RomCatalogParser {
         return (sections, versions.sorted())
     }
 
-    /// Same rows as the JSON catalog, so the UI has one model for both formats.
+    /// Same rows as the JSON catalogs, so the UI has one model for every format.
     static func roms(from text: String) -> [CatalogRom] {
-        var result: [CatalogRom] = []
-        for section in parse(text).0 {
-            for (index, entry) in section.roms.enumerated() {
-                let direct = entry.url.lowercased().hasPrefix("http")
-                result.append(CatalogRom(
-                    id: "txt-\(section.name)-\(index)".replacingOccurrences(of: " ", with: "-"),
-                    name: entry.name,
-                    device: entry.device,
-                    android: entry.android,
-                    arch: nil,
-                    size: nil,
-                    sha256: nil,
-                    url: direct ? entry.url : nil,
-                    page: direct ? nil : (entry.url.isEmpty ? section.link : entry.url),
-                    format: nil,
-                    manual: !direct,
-                    notes: section.note.isEmpty ? nil : section.note))
+        sections(from: text).flatMap(\.allRoms)
+    }
+
+    /// The text index as catalog sections, so a rom.list from Documents reads like the JSON ones.
+    static func sections(from text: String) -> [CatalogSection] {
+        parse(text).0.enumerated().map { offset, section in
+            let roms = section.roms.enumerated().map { index, entry -> CatalogRom in
+                var rom = CatalogRom(id: "txt-\(offset)-\(index)")
+                rom.name = entry.name
+                rom.device = entry.device
+                rom.android = entry.android
+                rom.submittedBy = entry.author
+                rom.status = entry.flags
+                rom.comment = section.note
+                rom.variant = section.name
+                rom.url = entry.url.lowercased().hasPrefix("http") ? entry.url : section.link
+                return rom
             }
+            return CatalogSection(name: section.name, comment: section.note, source: section.link, roms: roms)
         }
-        return result
     }
 }
