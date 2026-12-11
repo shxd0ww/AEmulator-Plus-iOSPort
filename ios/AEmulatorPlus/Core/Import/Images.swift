@@ -229,7 +229,8 @@ enum CarvedImage {
     static func systemImage(from url: URL) throws -> Data? {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
-        let total = Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let total = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
         guard total > 0 else { return nil }
         let window = 1 << 20
         var best: (offset: Int64, length: Int64)?
