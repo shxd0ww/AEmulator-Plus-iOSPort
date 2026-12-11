@@ -228,39 +228,70 @@ final class FirmwareImporter {
             result.container = "7z"
             files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         } else if isNbh(url) {
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            if let system = NbhImage.extractSystem(data) {
-                let out = directory.appendingPathComponent("system.img")
-                try system.write(to: out)
-                result.systemImage = out
+            let out = directory.appendingPathComponent("system.img")
+            if let system = try NbhImage.extractSystem(from: url, to: out) {
+                result.systemImage = system
+                result.container = "nbh"
+            } else {
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                if let system = CarvedImage.systemImage(in: data) {
+                    try system.write(to: out)
+                    result.systemImage = out
+                    warnings.append("import_warn_carved")
+                }
             }
-            if let boot = CarvedImage.bootImage(in: data) {
-                let out = directory.appendingPathComponent("boot.img")
-                try boot.write(to: out)
-                result.bootImage = out
+            if let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+               let boot = CarvedImage.bootImage(in: data) {
+                let bootOut = directory.appendingPathComponent("boot.img")
+                try boot.write(to: bootOut)
+                result.bootImage = bootOut
             }
             if result.systemImage == nil { warnings.append("import_warn_carved") }
             return result
         } else if isIso(url) {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             if let (name, payload) = IsoImage.extract(["system.img", "system.sfs", "install.img", "system_ext.img"], from: data) {
+                if name.lowercased().hasSuffix(".sfs") {
+                    // android-x86 ships a SquashFS system; Android needs a block image, so it is
+                    // unpacked and rebuilt as ext4, the same conversion the PC tools do.
+                    let sfs = directory.appendingPathComponent("system.sfs")
+                    try payload.write(to: sfs)
+                    if let reader = FileSystemFactory.open(sfs) {
+                        let tree = directory.appendingPathComponent("sfs-tree")
+                        try reader.extract(to: tree)
+                        let out = directory.appendingPathComponent("system.img")
+                        try Ext4Builder().build(source: tree, destination: out)
+                        try? FileManager.default.removeItem(at: tree)
+                        result.systemImage = out
+                        result.container = "iso+sfs"
+                        return result
+                    }
+                }
                 let out = directory.appendingPathComponent(name)
                 try payload.write(to: out)
-                if name.hasSuffix(".sfs") {
-                    throw ImportError.unsupported("squashfs (system.sfs) — extract it to system.img on a PC first")
-                }
                 result.systemImage = out
+                result.container = "iso"
             }
             return result
         } else if isPlainImage(url) {
             result.systemImage = url
             return result
         } else if isRar(url) {
-            // RAR needs its own LZ decoder, which this port does not have. Stored members still
-            // carve; compressed ones are reported so the download chain can try another mirror.
+            if let system = try? RarArchive.extractSystem(from: url, to: directory) {
+                result.systemImage = system
+                result.container = "rar"
+                if let members = try? RarArchive.entries(at: url),
+                   let boot = members.filter({ $0.name.lowercased().hasSuffix("boot.img") })
+                    .max(by: { $0.size < $1.size }) {
+                    let out = directory.appendingPathComponent("boot.img")
+                    try? RarArchive.extract(boot.name, from: url, to: out)
+                    result.bootImage = out
+                }
+                return result
+            }
             let carved = try collectCarved(url, into: directory, warnings: &warnings)
             if carved.systemImage == nil {
-                throw ImportError.unsupported("RAR archive: the member is compressed and iOS has no RAR decoder")
+                throw ImportError.unsupported("RAR archive: no system image member")
             }
             return carved
         } else if isSinImage(url) {
@@ -273,7 +304,7 @@ final class FirmwareImporter {
             return try collectCarved(url, into: directory, warnings: &warnings)
         } else if isProprietary(url) {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            if let system = CarvedImage.systemImage(in: data) {
+            if let system = (try? CarvedImage.systemImage(from: url)) ?? CarvedImage.systemImage(in: data) {
                 let out = directory.appendingPathComponent("system.img")
                 try system.write(to: out)
                 result.systemImage = out
@@ -518,9 +549,10 @@ final class FirmwareImporter {
     }
 
     private func isNbh(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url), let head = try? handle.read(upToCount: 4) else { return false }
+        guard let handle = try? FileHandle(forReadingFrom: url),
+              let head = try? handle.read(upToCount: 12) else { return false }
         try? handle.close()
-        return head.count == 4 && Data(head).u32(at: 0) == 0x0FF0_A55A
+        return NbhImage.isNbh(Data(head))
     }
 
     private func isIso(_ url: URL) -> Bool {
@@ -541,8 +573,15 @@ final class FirmwareImporter {
     private func collectCarved(_ url: URL, into directory: URL,
                                warnings: inout [String]) throws -> Candidates {
         var result = Candidates()
+        let streamed = try? CarvedImage.systemImage(from: url)
+        if let system = streamed {
+            let out = directory.appendingPathComponent("system.img")
+            try system.write(to: out)
+            result.systemImage = out
+            warnings.append("import_warn_carved")
+        }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if let system = CarvedImage.systemImage(in: data) {
+        if result.systemImage == nil, let system = CarvedImage.systemImage(in: data) {
             let out = directory.appendingPathComponent("system.img")
             try system.write(to: out)
             result.systemImage = out

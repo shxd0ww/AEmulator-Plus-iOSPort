@@ -68,8 +68,8 @@ final class FileDownloader: NSObject, URLSessionDataDelegate {
     override init() {
         super.init()
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 60 * 60 * 4
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 60 * 60 * 8
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
@@ -208,7 +208,7 @@ final class RomFetcher {
         for candidate in candidates {
             report.mirror = candidate.url.absoluteString
             report.method = candidate.origin.rawValue
-            for attempt in 1...5 {
+            for attempt in 1...8 {
                 report.attempts += 1
                 progress(attempt == 1 ? L("catalog_downloading") : L("catalog_retrying"), nil)
                 note("try \(attempt) \(candidate.origin.rawValue): \(candidate.url.absoluteString)")
@@ -236,7 +236,7 @@ final class RomFetcher {
                     // d. a damaged or short file is removed so the next attempt starts clean.
                     let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
                     if size > 0 {
-                        if case ProbeError.unreadable = error {} else if attempt < 5 {
+                        if case ProbeError.unreadable = error {} else if attempt < 8 {
                             note("keeping \(size) bytes for the resume")
                         } else {
                             try? FileManager.default.removeItem(at: file)

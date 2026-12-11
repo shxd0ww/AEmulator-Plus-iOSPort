@@ -140,7 +140,7 @@ final class DownloadManager: NSObject, ObservableObject {
         } else {
             config = URLSessionConfiguration.ephemeral
         }
-        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 60 * 60 * 8
         config.httpMaximumConnectionsPerHost = 2
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)

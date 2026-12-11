@@ -12,6 +12,7 @@ struct RomMirror {
         case sourceForge = "SourceForge mirror"
         case googleDrive = "Google Drive"
         case webSession = "web session"
+        case miuiCdn = "MIUI CDN mirror"
     }
 
     let url: URL
@@ -67,6 +68,17 @@ enum MirrorPlanner {
                 .replacingOccurrences(of: "/files/", with: "/")
             if mirror != url.absoluteString, let alternate = URL(string: mirror) {
                 result.append(RomMirror(url: alternate, origin: .sourceForge))
+            }
+        }
+
+        if host.hasSuffix(".d.miui.com") {
+            // The MIUI CDN answers 403 on some edges; the same path is served by every edge.
+            let mirrors = ["cdnorg.d.miui.com", "bn.d.miui.com", "hugeota.d.miui.com", "bigota.d.miui.com"]
+            for mirrorHost in mirrors where mirrorHost != host {
+                if let alternate = URL(string: url.absoluteString.replacingOccurrences(
+                    of: "://\(host)/", with: "://\(mirrorHost)/")) {
+                    result.append(RomMirror(url: alternate, origin: .miuiCdn))
+                }
             }
         }
 

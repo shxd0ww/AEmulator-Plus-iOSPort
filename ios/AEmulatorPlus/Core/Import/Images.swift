@@ -141,6 +141,63 @@ enum OtaPayload {
 // MARK: - HTC NBH
 
 enum NbhImage {
+    static let magics: [UInt32] = [0x0FF0_A55A, 0x1EA5_43B0]
+
+    static func isNbh(_ head: Data) -> Bool {
+        head.count >= 12 && magics.contains(head.u32(at: 0))
+    }
+
+    /// Header and item geometry for both NBH dialects: the compact 16-byte table and the RUU
+    /// table with 0x100-byte rows whose item type is an ASCII string.
+    static func layout(_ head: Data) -> (base: Int, row: Int, count: Int, asciiType: Bool)? {
+        guard head.count >= 12 else { return nil }
+        switch head.u32(at: 0) {
+        case 0x0FF0_A55A:
+            let count = Int(head.u32(at: 4))
+            return count > 0 && count < 64 ? (0x100, 16, count, false) : nil
+        case 0x1EA5_43B0:
+            let count = Int(head.u32(at: 8))
+            return count > 0 && count < 64 ? (0x800, 0x100, count, true) : nil
+        default:
+            return nil
+        }
+    }
+
+    /// Streams the system item out of an NBH without loading the whole file.
+    static func extractSystem(from url: URL, to out: URL) throws -> URL? {
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        guard let head = try input.read(upToCount: 0x800 + 64 * 0x100),
+              let geometry = layout(head) else { return nil }
+        var pick: (offset: Int64, size: Int64)?
+        for index in 0..<geometry.count {
+            let base = geometry.base + index * geometry.row
+            guard base + 16 <= head.count else { break }
+            let offset = Int64(head.u32(at: base))
+            let size = Int64(head.u32(at: base + 4))
+            let type: UInt32 = head.u32(at: base + 8)
+            let name = geometry.asciiType
+                ? String(decoding: head[(base + 12)..<min(base + 28, head.count)], as: UTF8.self)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
+                : head.string(at: base + 12, length: 4)
+            guard offset > 0, size > 0 else { continue }
+            let looksSystem = name.lowercased().contains("system") || type == 0x03 || type == 0x04
+            if looksSystem, pick == nil || size > pick!.size { pick = (offset, size) }
+        }
+        guard let item = pick else { return nil }
+        try? FileManager.default.removeItem(at: out)
+        FileManager.default.createFile(atPath: out.path, contents: nil)
+        let output = try FileHandle(forWritingTo: out)
+        defer { try? output.close() }
+        try input.seek(toOffset: UInt64(item.offset))
+        var left = item.size
+        while left > 0, let chunk = try input.read(upToCount: Int(min(left, 4 << 20))), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+            left -= Int64(chunk.count)
+        }
+        return out
+    }
+
     /// Extracts the OS (system) item of an HTC NBH/RUU image.
     static func extractSystem(_ data: Data) -> Data? {
         guard data.count > 0x300, data.u32(at: 0) == 0x0FF0_A55A else { return nil }
@@ -167,10 +224,52 @@ enum NbhImage {
 // MARK: - Generic carving for SBF / PAC / SIN
 
 enum CarvedImage {
+    /// Finds the largest embedded ext4 or sparse image by streaming the file, so a 2 GB KDZ is
+    /// searched in full without mapping it into memory.
+    static func systemImage(from url: URL) throws -> Data? {
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let total = Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
+        guard total > 0 else { return nil }
+        let window = 1 << 20
+        var best: (offset: Int64, length: Int64)?
+        var carry = Data()
+        var position: Int64 = 0
+        while position < total {
+            let want = Int(min(window, total - position))
+            guard let chunk = try input.read(upToCount: want), !chunk.isEmpty else { break }
+            var buffer = carry
+            buffer.append(chunk)
+            let base = position - Int64(carry.count)
+            var offset = 0
+            while offset + 2048 < buffer.count {
+                let sparse = buffer.u32(at: offset) == AndroidSparse.magic
+                let ext4 = buffer.u16(at: offset + 1080) == 0xEF53
+                if sparse || ext4 {
+                    let absolute = base + Int64(offset)
+                    let length = sparse
+                        ? Int64(sparseSize(buffer, at: offset))
+                        : (total - absolute)
+                    if best == nil || length > best!.length { best = (absolute, length) }
+                    offset += 4096
+                    continue
+                }
+                offset += 512
+            }
+            carry = Data(buffer.suffix(2048))
+            position += Int64(chunk.count)
+        }
+        guard let range = best else { return nil }
+        let length = min(range.length, total - range.offset)
+        guard length > 8 << 20 else { return nil }
+        try input.seek(toOffset: UInt64(range.offset))
+        return try input.read(upToCount: Int(length))
+    }
+
     /// Finds the largest embedded ext4 or sparse image in a proprietary container.
     static func systemImage(in data: Data) -> Data? {
         var best: Range<Int>? = nil
-        let limit = min(data.count, 512 << 20)
+        let limit = data.count
         var offset = 0
         while offset + 2048 < limit {
             let sparse = data.u32(at: offset) == AndroidSparse.magic

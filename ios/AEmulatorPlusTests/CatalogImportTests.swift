@@ -108,22 +108,52 @@ final class CatalogImportTests: XCTestCase {
     /// import proves that.
     @MainActor
     private func runLink(_ rom: CatalogRom, outcome: inout RomOutcome, timeout: Double) async throws {
-        let url = try await resolve(rom, outcome: &outcome)
-        let file = try await withTimeout(timeout) { try await RemoteFile.open(url) }
-        let head = try await withTimeout(timeout) { try await file.read(offset: 0, length: 8192) }
-        guard !RemoteProbe.looksLikeHTML(head) else { throw ProbeError.html(url) }
-        let container = RemoteProbe.container(of: [UInt8](head), name: url.lastPathComponent)
-        outcome.container = container.rawValue
-        outcome.bytes = file.size
-        guard container != .unknown else {
-            throw ProbeError.unreadable("unrecognised container "
-                                        + head.prefix(8).map { String(format: "%02x", $0) }.joined())
+        var lastError: Error = ProbeError.unreadable("no candidate link")
+        for candidate in try await candidates(rom, outcome: &outcome) {
+            do {
+                let file = try await withTimeout(timeout) { try await RemoteFile.open(candidate) }
+                let head = try await withTimeout(timeout) { try await file.read(offset: 0, length: 8192) }
+                guard !RemoteProbe.looksLikeHTML(head) else { throw ProbeError.html(candidate) }
+                let container = RemoteProbe.container(of: [UInt8](head), name: candidate.lastPathComponent)
+                outcome.container = container.rawValue
+                outcome.bytes = file.size
+                outcome.mirror = candidate.absoluteString
+                guard container != .unknown else {
+                    throw ProbeError.unreadable("unrecognised container "
+                                                + head.prefix(8).map { String(format: "%02x", $0) }.joined())
+                }
+                outcome.systemMagic = "container"
+                if let probe = try? await withTimeout(timeout, { try await RemoteProbe.probe(file) }), probe.ok {
+                    outcome.systemEntry = probe.systemEntry ?? ""
+                    outcome.systemMagic = probe.systemMagic ?? "container"
+                }
+                return
+            } catch {
+                lastError = error
+                outcome.fallbacks.append("link failed: \(candidate.host ?? "?")")
+            }
         }
-        outcome.systemMagic = "container"
-        if let probe = try? await withTimeout(timeout, { try await RemoteProbe.probe(file) }), probe.ok {
-            outcome.systemEntry = probe.systemEntry ?? ""
-            outcome.systemMagic = probe.systemMagic ?? "container"
+        throw lastError
+    }
+
+    /// The resolved link followed by every mirror the app would try, in order and deduplicated.
+    @MainActor
+    private func candidates(_ rom: CatalogRom, outcome: inout RomOutcome) async throws -> [URL] {
+        var urls: [URL] = []
+        if let resolved = try? await resolve(rom, outcome: &outcome) {
+            urls.append(resolved)
         }
+        let mirrors = await MirrorPlanner.mirrors(for: rom)
+        for mirror in mirrors {
+            urls.append(mirror.url)
+            if mirror.origin != .catalog { outcome.fallbacks.append(mirror.origin.rawValue) }
+        }
+        var seen = Set<String>()
+        let unique = urls.filter { seen.insert($0.absoluteString).inserted }
+        guard !unique.isEmpty else {
+            throw ProbeError.unreadable("no link resolved for \(rom.name)")
+        }
+        return unique
     }
 
     @MainActor

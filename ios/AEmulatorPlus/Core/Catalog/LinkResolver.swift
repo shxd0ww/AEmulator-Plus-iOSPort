@@ -94,7 +94,9 @@ enum LinkResolver {
             // Item pages, and download URLs whose file name was mangled by a stripped signature,
             // need the metadata lookup; a plain /download/<id>/<file.zip> is the file itself.
             if path.hasPrefix("/details/") { return .archiveItem }
-            return hasFileExtension(url) ? .direct : .archiveItem
+            // Every /download/ URL goes through the metadata lookup: stale file names and
+            // stripped signature tails are repaired there, and a missing file is reported early.
+            return .archiveItem
         }
         if host.contains("drive.google.com") || host.contains("drive.usercontent.google.com") {
             return .drive
@@ -118,8 +120,11 @@ enum LinkResolver {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
         config.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
-                + "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            // Desktop UA: file hosts (MediaFire, SourceForge, samfw) serve their direct links only
+            // to desktop browsers; the mobile page hides them behind JavaScript.
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         ]
         return URLSession(configuration: config)
@@ -212,7 +217,7 @@ enum LinkResolver {
               parts.count > marker + 1 else { throw Failure.unresolved("archive.org") }
         let identifier = parts[marker + 1]
         let requested = parts.count > marker + 2
-            ? parts[(marker + 2)...].joined(separator: "/").removingPercentEncoding ?? ""
+            ? (parts[(marker + 2)...].joined(separator: "/").removingPercentEncoding ?? "")
             : ""
         guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)") else {
             throw Failure.unresolved("archive.org")
@@ -226,23 +231,76 @@ enum LinkResolver {
             guard let name = file["name"] as? String, hasFileExtension(URL(fileURLWithPath: name)) else { return nil }
             return (name, Int64((file["size"] as? String) ?? "") ?? 0)
         }
-        var chosen: String?
-        if !requested.isEmpty {
-            if let exact = named.first(where: { $0.0 == requested })?.0 {
-                chosen = exact
-            } else if let repaired = named.filter({
-                $0.0.hasPrefix(requested) || requested.hasPrefix($0.0)
-            }).max(by: { $0.1 < $1.1 })?.0 {
-                chosen = repaired
-            }
+        guard let name = archiveMatch(requested: requested, files: named) else {
+            throw Failure.noFileOnPage("archive.org")
         }
-        if chosen == nil { chosen = named.max(by: { $0.1 < $1.1 })?.0 }
-        guard let name = chosen else { throw Failure.noFileOnPage("archive.org") }
         let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
         guard let resolved = URL(string: "https://archive.org/download/\(identifier)/\(encoded)") else {
             throw Failure.unresolved("archive.org")
         }
         return resolved
+    }
+
+    /// The catalog carries names whose signature tail was stripped into the path, and a few stale
+    /// names. The file is picked by its stem: exact, then prefix, then similarity, then size.
+    static func archiveMatch(requested: String, files: [(String, Int64)]) -> String? {
+        guard !files.isEmpty else { return nil }
+        let want = archiveStem(requested)
+        if want.isEmpty { return files.max(by: { $0.1 < $1.1 })?.0 }
+        var best: (String, Double, Int64)?
+        for file in files {
+            let have = archiveStem(file.0)
+            guard !have.isEmpty else { continue }
+            var score = 0.0
+            if have == want {
+                score = 100
+            } else if have.hasPrefix(want) || want.hasPrefix(have) {
+                score = 90
+            } else {
+                let ratio = archiveSimilarity(want, have)
+                score = ratio >= 0.72 ? ratio * 80 : 0
+            }
+            if score == 0 { continue }
+            if best == nil || score > best!.1 || (score == best!.1 && file.1 > best!.2) {
+                best = (file.0, score, file.1)
+            }
+        }
+        return best?.0 ?? files.max(by: { $0.1 < $1.1 })?.0
+    }
+
+    /// `dir/name.ext<signature junk>` becomes `name.ext`.
+    static func archiveStem(_ value: String) -> String {
+        let base = value.split(separator: "/").last.map(String.init) ?? value
+        let lowered = base.lowercased()
+        for ext in [".tar.md5", ".zip", ".rar", ".7z", ".img", ".tar", ".tgz", ".gz", ".xz",
+                    ".ftf", ".kdz", ".bin", ".nbh", ".iso", ".md5", ".sfs", ".lz4", ".br"] {
+            if let range = lowered.range(of: ext) {
+                let end = lowered.distance(from: lowered.startIndex, to: range.upperBound)
+                return String(base.prefix(end))
+            }
+        }
+        return base
+    }
+
+    /// Dice coefficient over the alphanumerics, so stripped signatures and case do not matter.
+    static func archiveSimilarity(_ lhs: String, _ rhs: String) -> Double {
+        func grams(_ value: String) -> [String: Int] {
+            let letters = value.lowercased().filter { $0.isLetter || $0.isNumber }
+            guard letters.count > 2 else { return [String(letters): 1] }
+            var out: [String: Int] = [:]
+            let chars = Array(letters)
+            for index in 0..<(chars.count - 1) {
+                let gram = String(chars[index...index + 1])
+                out[gram, default: 0] += 1
+            }
+            return out
+        }
+        let a = grams(lhs), b = grams(rhs)
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        var shared = 0
+        for (gram, count) in a { shared += min(count, b[gram] ?? 0) }
+        let total = a.values.reduce(0, +) + b.values.reduce(0, +)
+        return total == 0 ? 0 : Double(2 * shared) / Double(total)
     }
 
     // MARK: Google Drive

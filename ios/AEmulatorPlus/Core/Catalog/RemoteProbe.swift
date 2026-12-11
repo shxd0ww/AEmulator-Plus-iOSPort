@@ -15,7 +15,7 @@ struct RemoteFile {
     static func open(_ url: URL, session: URLSession = .shared) async throws -> RemoteFile {
         var request = RemoteProbe.request(for: url)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        request.timeoutInterval = 45
+        request.timeoutInterval = 90
         var (data, response) = try await session.data(for: request)
         if let code = (response as? HTTPURLResponse)?.statusCode, code == 403, url.scheme == "http",
            var upgraded = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -23,7 +23,7 @@ struct RemoteFile {
             if let secure = upgraded.url {
                 var retry = RemoteProbe.request(for: secure)
                 retry.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-                retry.timeoutInterval = 45
+                retry.timeoutInterval = 90
                 if let (body, upgradedResponse) = try? await session.data(for: retry) {
                     data = body
                     response = upgradedResponse
@@ -53,7 +53,7 @@ struct RemoteFile {
         guard end >= offset else { return Data() }
         var request = RemoteProbe.request(for: url)
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
-        request.timeoutInterval = 60
+        request.timeoutInterval = 90
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ProbeError.status((response as? HTTPURLResponse)?.statusCode ?? -1, url)
