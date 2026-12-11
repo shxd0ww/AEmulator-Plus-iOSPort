@@ -21,6 +21,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  link:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'ios-port' }}
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || brew link xcodegen
+
+      - name: Build engine for the simulator
+        run: make -C engine ios sim
+
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          xcrun simctl list devices available | grep -m1 "iPhone" > /tmp/sim.txt || true
+          name=$(sed -E 's/^ +([^(]+) \(.*/\1/' /tmp/sim.txt | sed 's/ *$//')
+          echo "device=${name:-iPhone 16}" >> "$GITHUB_OUTPUT"
+
+      - name: Link gate (every catalog ROM)
+        run: |
+          set -o pipefail
+          cd ios
+          if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=fast \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=1/1 \
+            TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=240 \
+            TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=6 \
+            TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-link.json \
+            xcodebuild test \
+            -project AEmulatorPlus.xcodeproj \
+            -scheme AEmulatorPlus \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
+            -only-testing:AEmulatorPlusTests/CatalogImportTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/catalog-link.log; then
+            echo "a catalog ROM did not pass the link gate"; exit 1
+          fi
+          grep -q "catalog gate: " /tmp/catalog-link.log || { echo "no link gate report"; exit 1; }
+
+      - name: Upload the link gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-link-report
+          path: |
+            /tmp/catalog-link.json
+            /tmp/catalog-link.log
+          if-no-files-found: warn
+
   import:
     runs-on: macos-15
     timeout-minutes: 360
@@ -32,6 +86,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || 'ios-port' }}
+
+      - name: Install Zig (the engine build needs it)
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Build engine for the simulator
+        run: make -C engine ios sim
 
       - name: Install XcodeGen
         run: |
@@ -56,6 +118,7 @@ jobs:
           if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
             TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ matrix.shard }}/8 \
             TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=2400 \
+            TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=4 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
             xcodebuild test \
             -project AEmulatorPlus.xcodeproj \
