@@ -232,7 +232,7 @@ enum CarvedImage {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let total = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
         guard total > 0 else { return nil }
-        let window = 1 << 20
+        let window: Int64 = 1 << 20
         var best: (offset: Int64, length: Int64)?
         var carry = Data()
         var position: Int64 = 0
