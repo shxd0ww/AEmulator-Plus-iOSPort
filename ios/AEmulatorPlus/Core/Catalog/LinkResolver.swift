@@ -90,6 +90,8 @@ enum LinkResolver {
         let host = url.host?.lowercased() ?? ""
         let path = url.path.lowercased()
         if isForbidden(url) { return .webView }
+        // A Wayback replay (`/web/<stamp>if_/<original>`) serves the archived bytes directly.
+        if host.hasPrefix("web.archive.org"), path.hasPrefix("/web/") { return .direct }
         if host.hasSuffix("archive.org") || host.hasSuffix("archive.org:443") {
             // Item pages, and download URLs whose file name was mangled by a stripped signature,
             // need the metadata lookup; a plain /download/<id>/<file.zip> is the file itself.
