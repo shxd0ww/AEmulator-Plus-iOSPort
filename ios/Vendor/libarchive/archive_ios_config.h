@@ -75,7 +75,6 @@
 #define HAVE_FORK 1
 #define HAVE_PIPE 1
 #define HAVE_FCNTL 1
-#define HAVE_POSIX_SPAWNP 1
 #define HAVE_WAITPID 1
 #define HAVE_SETLOCALE 1
 
