@@ -1,391 +1,391 @@
 {
- "version": 2,
- "source": "https://xdaforums.com/t/aemulator-roms-index-index-of-firmwares-known-booting-on-aemulator.4803873/",
- "generated": "2026-12-10",
- "sections": [
-  {
-   "name": "Known booting on AEmulator",
-   "comment": "Firmwares the XDA index lists as booting, in the thread's order.",
-   "roms": [
+  "version": 2,
+  "source": "https://xdaforums.com/t/aemulator-roms-index-index-of-firmwares-known-booting-on-aemulator.4803873/",
+  "generated": "2026-12-10",
+  "sections": [
     {
-     "id": "xda-01",
-     "name": "Galaxy Tab 3 Lite (SM-T113NU)",
-     "device": "SM-T113NU",
-     "android": "4.4.4",
-     "romVersion": "",
-     "notes": "Boots normally but needs adjusting for the DPI (set it to 100) and screen size. First boot takes around 5 minutes.",
-     "size": null,
-     "url": "https://www.stockrom.net/2016/09/stock-rom-firmware-original-samsung_7-3.html"
+      "name": "Known booting on AEmulator",
+      "comment": "Firmwares the XDA index lists as booting, in the thread's order.",
+      "roms": [
+        {
+          "id": "xda-01",
+          "name": "Galaxy Tab 3 Lite (SM-T113NU)",
+          "device": "SM-T113NU",
+          "android": "4.4.4",
+          "romVersion": "",
+          "notes": "Boots normally but needs adjusting for the DPI (set it to 100) and screen size. First boot takes around 5 minutes.",
+          "size": null,
+          "url": "https://www.stockrom.net/2016/09/stock-rom-firmware-original-samsung_7-3.html"
+        },
+        {
+          "id": "xda-02",
+          "name": "Galaxy S2 Epic Touch 4G (SPH-D710)",
+          "device": "SPH-D710",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "Setup wizard crash, use Low RAM mode.",
+          "size": null,
+          "url": "https://samfw.com/firmware/SPH-D710"
+        },
+        {
+          "id": "xda-03",
+          "name": "Galaxy Fame (GT-S6810)",
+          "device": "GT-S6810",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://www.mediafire.com/file/f5bp0zy3h9lpuzm/S6810XXAMD2_S6810OJVAME1_XFA.zip/file"
+        },
+        {
+          "id": "xda-04",
+          "name": "Galaxy Pocket Neo (GT-S5310)",
+          "device": "GT-S5310",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.google.com/file/d/1kguyrF9fDoFpRUoI5EMYj2_mCgzGlTlD/view"
+        },
+        {
+          "id": "xda-05",
+          "name": "Galaxy Ace 3 (GT-S7270)",
+          "device": "GT-S7270",
+          "android": "4.2.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://www.mediafire.com/file/64578bss8hrb9o3/S7270XXUANK1_S7270OXEANK1_SER.zip/file"
+        },
+        {
+          "id": "xda-06",
+          "name": "Galaxy Prevail (SPH-M840)",
+          "device": "SPH-M840",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.google.com/file/d/1Cbzjo6CM6v-gbie0U9YWJcMXK29YWGWO/view"
+        },
+        {
+          "id": "xda-07",
+          "name": "Galaxy Grand (GT-I9080L)",
+          "device": "GT-I9080L",
+          "android": "4.2.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.google.com/file/d/1vXyS4IKqcNPVaLB9j77Zoj6e2iWunOyV/view"
+        },
+        {
+          "id": "xda-08",
+          "name": "Galaxy Note (GT-N7000)",
+          "device": "GT-N7000",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "Launcher not working, will need to install one.",
+          "size": null,
+          "url": "https://samfw.com/firmware/GT-N7000/ORA/N7000XXLT9"
+        },
+        {
+          "id": "xda-09",
+          "name": "Honeycomb SDK port (Nexus One)",
+          "device": "Nexus One",
+          "android": "3.0",
+          "romVersion": "",
+          "notes": "Alpha 3 build from the XDA thread.",
+          "size": null,
+          "url": "https://xdaforums.com/t/rom-dev-honeycomb-sdk-port-to-n1-alpha-3-02-27-2011.961994/"
+        },
+        {
+          "id": "xda-10",
+          "name": "Nexus S",
+          "device": "Nexus S",
+          "android": "2.3.6",
+          "romVersion": "GRK39F",
+          "notes": "",
+          "size": null,
+          "url": "https://dl.google.com/dl/android/aosp/soju-grk39f-factory-8e283784.zip"
+        },
+        {
+          "id": "xda-11",
+          "name": "Nexus S",
+          "device": "Nexus S",
+          "android": "4.0.4",
+          "romVersion": "IMM76D",
+          "notes": "",
+          "size": null,
+          "url": "https://dl.google.com/dl/android/aosp/soju-imm76d-factory-c6e0efe3.zip"
+        },
+        {
+          "id": "xda-12",
+          "name": "Nexus S",
+          "device": "Nexus S",
+          "android": "4.1.2",
+          "romVersion": "JZO54K",
+          "notes": "",
+          "size": null,
+          "url": "https://dl.google.com/dl/android/aosp/soju-jzo54k-factory-3534fc3e.zip"
+        },
+        {
+          "id": "xda-13",
+          "name": "Android 2.2.2 (Generic)",
+          "device": "Generic",
+          "android": "2.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.usercontent.google.com/download?id=1LW2JxZ1y1QF8Ko8oFklSBXNBTo1AnG6d&export=download"
+        },
+        {
+          "id": "xda-14",
+          "name": "Galaxy S2 Plus (GT-I9105P)",
+          "device": "GT-I9105P",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://samfw.com/firmware/GT-I9105P/ORO/I9105PXXAMD1"
+        },
+        {
+          "id": "xda-15",
+          "name": "Galaxy Mini (GT-S5570)",
+          "device": "GT-S5570",
+          "android": "2.3.6",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://www.mediafire.com/file/5x1zjadqo8k7n2f/Samsung+Galaxy+Mini+GT-S5570.tar/file"
+        },
+        {
+          "id": "xda-16",
+          "name": "Galaxy Y (GT-S5360)",
+          "device": "GT-S5360",
+          "android": "2.3.6",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.google.com/file/d/1-QEUbR2A3CfzDxYBu41yKhpOlFoukEAp/view?usp=sharing"
+        },
+        {
+          "id": "xda-17",
+          "name": "Nexus 6",
+          "device": "Nexus 6",
+          "android": "6.0",
+          "romVersion": "MRA58K",
+          "notes": "",
+          "size": null,
+          "url": "https://dl.google.com/dl/android/aosp/shamu-mra58k-factory-5b07088c.tgz"
+        },
+        {
+          "id": "xda-18",
+          "name": "Galaxy Beam (GT-I8530)",
+          "device": "GT-I8530",
+          "android": "2.3.6",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.google.com/file/d/10yAvg5PWFg9vKIvz8jHDnDzXx--Ac4Cc/view"
+        },
+        {
+          "id": "xda-19",
+          "name": "Galaxy W (GT-I8150)",
+          "device": "GT-I8150",
+          "android": "2.3.6",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://www.mediafire.com/file/5281ikzullfxsas/I8150XXLMJ_I8150OXXLC2_BGL_2.3.6.zip/file"
+        },
+        {
+          "id": "xda-20",
+          "name": "Galaxy S3 (GT-I9300)",
+          "device": "GT-I9300",
+          "android": "4.1.2",
+          "romVersion": "I9300XXUGMK6",
+          "notes": "",
+          "size": null,
+          "url": "https://aeforum.uxazuu.space/d/88-samsung-galaxy-s3-gt-i9300-stock-firmware-i9300xxugmk6/2"
+        },
+        {
+          "id": "xda-21",
+          "name": "Android 5.0.2 (AOSP, deb)",
+          "device": "Nexus 7 (2013)",
+          "android": "5.0",
+          "romVersion": "LRX22G",
+          "notes": "",
+          "size": null,
+          "url": "https://xdaforums.com/t/rom-5-0-2-deb-android-5-0-2_r1-lrx22g-12-20.2942031/"
+        },
+        {
+          "id": "xda-22",
+          "name": "MIUI 9 (Alcatel OneTouch Pop C5 port)",
+          "device": "Alcatel OneTouch Pop C5",
+          "android": "4.4",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://aeforum.uxazuu.space/d/111-miui-9-ported-from-alcatel-onetouch-pop-c5"
+        },
+        {
+          "id": "xda-23",
+          "name": "Galaxy S2 (GT-I9100)",
+          "device": "GT-I9100",
+          "android": "2.3.4",
+          "romVersion": "I9100UHKI2",
+          "notes": "",
+          "size": null,
+          "url": "https://www.mediafire.com/file/6qdpc0gf5bfazsm/I9100XWLST_I9100ODDLSE_INU.zip/file"
+        },
+        {
+          "id": "xda-24",
+          "name": "Galaxy Young 2 (SM-G130BU)",
+          "device": "SM-G130BU",
+          "android": "4.4.4",
+          "romVersion": "",
+          "notes": "",
+          "size": null,
+          "url": "https://drive.google.com/file/d/1FikDyXuqFiiSTQvawEEO2dYtWprwsiUs/view"
+        },
+        {
+          "id": "xda-25",
+          "name": "Digma Vox A10 3G (VS4002PG)",
+          "device": "VS4002PG",
+          "android": "",
+          "romVersion": "",
+          "notes": "Reported booting on AEmulator Plus.",
+          "size": null,
+          "url": "https://mega.nz/file/TjIwySzQ#0KOY8L3j9MojoxeO9F6v44tk28R3S6V7mkTbwwyvy-I"
+        },
+        {
+          "id": "xda-26",
+          "name": "Xperia Z1 (C6903, Taiwanese ROM)",
+          "device": "C6903",
+          "android": "4.4.4",
+          "romVersion": "14.4.A.0.108",
+          "notes": "Works on AEmulator Plus, not on the original AEmulator. Tested on a Galaxy A07 5G (Dimensity 6300, Mali-G57 MC2).",
+          "size": null,
+          "url": "https://archive.org/download/xperia_202309/Xperia/Global/Xperia%20Z1/C6903_14.4.A.0.108_Customized_TW.ftf"
+        }
+      ],
+      "subsections": []
     },
     {
-     "id": "xda-02",
-     "name": "Galaxy S2 Epic Touch 4G (SPH-D710)",
-     "device": "SPH-D710",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "Setup wizard crash, use Low RAM mode.",
-     "size": null,
-     "url": "https://samfw.com/firmware/SPH-D710"
-    },
-    {
-     "id": "xda-03",
-     "name": "Galaxy Fame (GT-S6810)",
-     "device": "GT-S6810",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-S6810/PAK/S6810XXAMG1"
-    },
-    {
-     "id": "xda-04",
-     "name": "Galaxy Pocket Neo (GT-S5310)",
-     "device": "GT-S5310",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-S5310/BTU/S5310XXAME2"
-    },
-    {
-     "id": "xda-05",
-     "name": "Galaxy Ace 3 (GT-S7270)",
-     "device": "GT-S7270",
-     "android": "4.2.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-S7270/SER/S7270XXUANK1"
-    },
-    {
-     "id": "xda-06",
-     "name": "Galaxy Prevail (SPH-M840)",
-     "device": "SPH-M840",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/SPH-M840/BST/M840VPBOI1"
-    },
-    {
-     "id": "xda-07",
-     "name": "Galaxy Grand (GT-I9080L)",
-     "device": "GT-I9080L",
-     "android": "4.2.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-I9080L/CHE/I9080LUBUBND1"
-    },
-    {
-     "id": "xda-08",
-     "name": "Galaxy Note (GT-N7000)",
-     "device": "GT-N7000",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "Launcher not working, will need to install one.",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-N7000/ORA/N7000XXLT9"
-    },
-    {
-     "id": "xda-09",
-     "name": "Honeycomb SDK port (Nexus One)",
-     "device": "Nexus One",
-     "android": "3.0",
-     "romVersion": "",
-     "notes": "Alpha 3 build from the XDA thread.",
-     "size": null,
-     "url": "https://xdaforums.com/t/rom-dev-honeycomb-sdk-port-to-n1-alpha-3-02-27-2011.961994/"
-    },
-    {
-     "id": "xda-10",
-     "name": "Nexus S",
-     "device": "Nexus S",
-     "android": "2.3.6",
-     "romVersion": "GRK39F",
-     "notes": "",
-     "size": null,
-     "url": "https://dl.google.com/dl/android/aosp/soju-grk39f-factory-8e283784.zip"
-    },
-    {
-     "id": "xda-11",
-     "name": "Nexus S",
-     "device": "Nexus S",
-     "android": "4.0.4",
-     "romVersion": "IMM76D",
-     "notes": "",
-     "size": null,
-     "url": "https://dl.google.com/dl/android/aosp/soju-imm76d-factory-c6e0efe3.zip"
-    },
-    {
-     "id": "xda-12",
-     "name": "Nexus S",
-     "device": "Nexus S",
-     "android": "4.1.2",
-     "romVersion": "JZO54K",
-     "notes": "",
-     "size": null,
-     "url": "https://dl.google.com/dl/android/aosp/soju-jzo54k-factory-3534fc3e.zip"
-    },
-    {
-     "id": "xda-13",
-     "name": "Android 2.2.2 (Generic)",
-     "device": "Generic",
-     "android": "2.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://drive.usercontent.google.com/download?id=1LW2JxZ1y1QF8Ko8oFklSBXNBTo1AnG6d&export=download"
-    },
-    {
-     "id": "xda-14",
-     "name": "Galaxy S2 Plus (GT-I9105P)",
-     "device": "GT-I9105P",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-I9105P/ORO/I9105PXXAMD1"
-    },
-    {
-     "id": "xda-15",
-     "name": "Galaxy Mini (GT-S5570)",
-     "device": "GT-S5570",
-     "android": "2.3.6",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://www.mediafire.com/file/5x1zjadqo8k7n2f/Samsung+Galaxy+Mini+GT-S5570.tar/file"
-    },
-    {
-     "id": "xda-16",
-     "name": "Galaxy Y (GT-S5360)",
-     "device": "GT-S5360",
-     "android": "2.3.6",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://drive.google.com/file/d/1-QEUbR2A3CfzDxYBu41yKhpOlFoukEAp/view?usp=sharing"
-    },
-    {
-     "id": "xda-17",
-     "name": "Nexus 6",
-     "device": "Nexus 6",
-     "android": "6.0",
-     "romVersion": "MRA58K",
-     "notes": "",
-     "size": null,
-     "url": "https://dl.google.com/dl/android/aosp/shamu-mra58k-factory-5b07088c.tgz"
-    },
-    {
-     "id": "xda-18",
-     "name": "Galaxy Beam (GT-I8530)",
-     "device": "GT-I8530",
-     "android": "2.3.6",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://www.mediafire.com/file/p42o7sls4dtr0j6/Samsung_Galaxy_Beam_2.3.tar/file"
-    },
-    {
-     "id": "xda-19",
-     "name": "Galaxy W (GT-I8150)",
-     "device": "GT-I8150",
-     "android": "2.3.6",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-I8150/BGL/I8150XXLMJ"
-    },
-    {
-     "id": "xda-20",
-     "name": "Galaxy S3 (GT-I9300)",
-     "device": "GT-I9300",
-     "android": "4.1.2",
-     "romVersion": "I9300XXUGMK6",
-     "notes": "",
-     "size": null,
-     "url": "https://aeforum.uxazuu.space/d/88-samsung-galaxy-s3-gt-i9300-stock-firmware-i9300xxugmk6/2"
-    },
-    {
-     "id": "xda-21",
-     "name": "Android 5.0.2 (AOSP, deb)",
-     "device": "Nexus 7 (2013)",
-     "android": "5.0",
-     "romVersion": "LRX22G",
-     "notes": "",
-     "size": null,
-     "url": "https://xdaforums.com/t/rom-5-0-2-deb-android-5-0-2_r1-lrx22g-12-20.2942031/"
-    },
-    {
-     "id": "xda-22",
-     "name": "MIUI 9 (Alcatel OneTouch Pop C5 port)",
-     "device": "Alcatel OneTouch Pop C5",
-     "android": "4.4",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://aeforum.uxazuu.space/d/111-miui-9-ported-from-alcatel-onetouch-pop-c5"
-    },
-    {
-     "id": "xda-23",
-     "name": "Galaxy S2 (GT-I9100)",
-     "device": "GT-I9100",
-     "android": "2.3.4",
-     "romVersion": "I9100UHKI2",
-     "notes": "",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-I9100/ALE/I9100UHKI2"
-    },
-    {
-     "id": "xda-24",
-     "name": "Galaxy Young 2 (SM-G130BU)",
-     "device": "SM-G130BU",
-     "android": "4.4.4",
-     "romVersion": "",
-     "notes": "",
-     "size": null,
-     "url": "https://aeforum.uxazuu.space/d/406-kitkat-galaxy-young-2-sm-g130bu-booted-on-aemulator-0003"
-    },
-    {
-     "id": "xda-25",
-     "name": "Digma Vox A10 3G (VS4002PG)",
-     "device": "VS4002PG",
-     "android": "",
-     "romVersion": "",
-     "notes": "Reported booting on AEmulator Plus.",
-     "size": null,
-     "url": "https://mega.nz/file/TjIwySzQ#0KOY8L3j9MojoxeO9F6v44tk28R3S6V7mkTbwwyvy-I"
-    },
-    {
-     "id": "xda-26",
-     "name": "Xperia Z1 (C6903, Taiwanese ROM)",
-     "device": "C6903",
-     "android": "4.4.4",
-     "romVersion": "14.4.A.0.108",
-     "notes": "Works on AEmulator Plus, not on the original AEmulator. Tested on a Galaxy A07 5G (Dimensity 6300, Mali-G57 MC2).",
-     "size": null,
-     "url": "https://archive.org/download/xperia_202309/Xperia/Global/Xperia%20Z1/C6903_14.4.A.0.108_Customized_TW.ftf"
+      "name": "AEmulator Plus extras",
+      "comment": "The thread's second group (\"AEmulator Plus stuff I am too tired to title\").",
+      "roms": [
+        {
+          "id": "xda-27",
+          "name": "OUYA OTA (RC-OUYA-1.2.1427-r1)",
+          "device": "OUYA",
+          "android": "4.1",
+          "romVersion": "RC-OUYA-1.2.1427-r1",
+          "notes": "",
+          "size": null,
+          "url": "https://www.s-config.com/dl/ouya/RC-OUYA-1.2.1427-r1_ota.zip"
+        },
+        {
+          "id": "xda-28",
+          "name": "Galaxy Camera (EK-GC100)",
+          "device": "EK-GC100",
+          "android": "4.1.2",
+          "romVersion": "",
+          "notes": "Setup process is buggy.",
+          "size": null,
+          "url": "https://drive.google.com/file/d/1ALP2uUfI6HVBHeM_cbzkgBGR2JbPT26p/view"
+        },
+        {
+          "id": "xda-29",
+          "name": "Galaxy S (GT-I9000) CyanogenMod 10.0",
+          "device": "GT-I9000",
+          "android": "4.1.2",
+          "romVersion": "CM 10.0.0",
+          "notes": "",
+          "size": null,
+          "url": "https://archive.org/download/samsung-galaxy-s-i9000-rom-archive/galaxysmtd/cm-10.0.0-galaxysmtd.zip"
+        },
+        {
+          "id": "xda-30",
+          "name": "Galaxy Tab 10.1 (P7510) AOSP Honeycomb",
+          "device": "GT-P7510",
+          "android": "3.1",
+          "romVersion": "",
+          "notes": "Stock Google I/O Honeycomb 3.1 build HMJ37.UEKF3; also runs on GT-P7500 without radio.",
+          "size": null,
+          "url": "https://archive.org/details/hc-3.1_ota-full_sam_tab_10.1"
+        },
+        {
+          "id": "xda-31",
+          "name": "Galaxy S4 Google Play Edition 4.3 (CoOoL_BoY)",
+          "device": "GT-I9505G",
+          "android": "4.3",
+          "romVersion": "4.3 v1.5",
+          "notes": "GALAXY S4 Google Play Edition 4.3 v1.5 CoOoL_BoY.zip",
+          "size": null,
+          "url": "https://androidfilehost.com/?fid=23134718111255528"
+        },
+        {
+          "id": "xda-32",
+          "name": "Galaxy Nexus (toro) CyanogenMod 9.1.0",
+          "device": "Galaxy Nexus",
+          "android": "4.0.4",
+          "romVersion": "CM 9.1.0",
+          "notes": "",
+          "size": null,
+          "url": "https://archive.org/download/cyanogenmod-archive/9.1.0/stable/cm-9.1.0-toro.zip"
+        },
+        {
+          "id": "xda-33",
+          "name": "Kindle Fire HD update 10.5.1",
+          "device": "Kindle Fire HD",
+          "android": "5.1",
+          "romVersion": "",
+          "notes": "Barely works.",
+          "size": null,
+          "url": "https://fireos-tablet-src.s3.amazonaws.com/8XGtXwcRbRHpiRDSP7W9iKeTZ1/update-kindle-10.5.1_user_5186620.bin"
+        },
+        {
+          "id": "xda-34",
+          "name": "AOSHP android-4.0.1_r1",
+          "device": "Generic",
+          "android": "4.0.1",
+          "romVersion": "android-4.0.1_r1",
+          "notes": "",
+          "size": null,
+          "url": "https://sourceforge.net/projects/aoshp/files/android-4.0.1_r1/android-4.0.1_r1.zip/download"
+        },
+        {
+          "id": "xda-35",
+          "name": "Galaxy Chat (GT-B5330)",
+          "device": "GT-B5330",
+          "android": "4.1.2",
+          "romVersion": "B5330XXUBME1",
+          "notes": "Most system apps don't work.",
+          "size": null,
+          "url": "https://www.mediafire.com/file/fog3yi1bs74v3ds/B5330XXUBMD2_B5330ODDBMD1_INU.zip/file"
+        },
+        {
+          "id": "xda-36",
+          "name": "Galaxy S3 (GT-I9300, 4.0.4)",
+          "device": "GT-I9300",
+          "android": "4.0.4",
+          "romVersion": "I9300XXALF5",
+          "notes": "Works for AEmulator Plus.",
+          "size": null,
+          "url": "https://samfw.com/firmware/GT-I9300/PRO/I9300XXALF5"
+        },
+        {
+          "id": "xda-37",
+          "name": "Galaxy Win (GT-I8552)",
+          "device": "GT-I8552",
+          "android": "4.2.2",
+          "romVersion": "",
+          "notes": "Stock ROM full, by ANHDAT DEVELOPER.",
+          "size": null,
+          "url": "https://www.mediafire.com/file/1rb7kx717db5dd1/I8552XXANJ1_I8552ODDANG1_INS.zip/file"
+        }
+      ],
+      "subsections": []
     }
-   ],
-   "subsections": []
-  },
-  {
-   "name": "AEmulator Plus extras",
-   "comment": "The thread's second group (\"AEmulator Plus stuff I am too tired to title\").",
-   "roms": [
-    {
-     "id": "xda-27",
-     "name": "OUYA OTA (RC-OUYA-1.2.1427-r1)",
-     "device": "OUYA",
-     "android": "4.1",
-     "romVersion": "RC-OUYA-1.2.1427-r1",
-     "notes": "",
-     "size": null,
-     "url": "https://www.s-config.com/dl/ouya/RC-OUYA-1.2.1427-r1_ota.zip"
-    },
-    {
-     "id": "xda-28",
-     "name": "Galaxy Camera (EK-GC100)",
-     "device": "EK-GC100",
-     "android": "4.1.2",
-     "romVersion": "",
-     "notes": "Setup process is buggy.",
-     "size": null,
-     "url": "https://samfw.com/firmware/EK-GC100/BTU"
-    },
-    {
-     "id": "xda-29",
-     "name": "Galaxy S (GT-I9000) CyanogenMod 10.0",
-     "device": "GT-I9000",
-     "android": "4.1.2",
-     "romVersion": "CM 10.0.0",
-     "notes": "",
-     "size": null,
-     "url": "https://archive.org/download/samsung-galaxy-s-i9000-rom-archive/galaxysmtd/cm-10.0.0-galaxysmtd.zip"
-    },
-    {
-     "id": "xda-30",
-     "name": "Galaxy Tab 10.1 (P7510) AOSP Honeycomb",
-     "device": "GT-P7510",
-     "android": "3.1",
-     "romVersion": "",
-     "notes": "Stock Google I/O Honeycomb 3.1 build HMJ37.UEKF3; also runs on GT-P7500 without radio.",
-     "size": null,
-     "url": "https://archive.org/details/hc-3.1_ota-full_sam_tab_10.1"
-    },
-    {
-     "id": "xda-31",
-     "name": "Galaxy S4 Google Play Edition 4.3 (CoOoL_BoY)",
-     "device": "GT-I9505G",
-     "android": "4.3",
-     "romVersion": "4.3 v1.5",
-     "notes": "GALAXY S4 Google Play Edition 4.3 v1.5 CoOoL_BoY.zip",
-     "size": null,
-     "url": "https://androidfilehost.com/?fid=23134718111255528"
-    },
-    {
-     "id": "xda-32",
-     "name": "Galaxy Nexus (toro) CyanogenMod 9.1.0",
-     "device": "Galaxy Nexus",
-     "android": "4.0.4",
-     "romVersion": "CM 9.1.0",
-     "notes": "",
-     "size": null,
-     "url": "https://archive.org/download/cyanogenmod-archive/9.1.0/stable/cm-9.1.0-toro.zip"
-    },
-    {
-     "id": "xda-33",
-     "name": "Kindle Fire HD update 10.5.1",
-     "device": "Kindle Fire HD",
-     "android": "5.1",
-     "romVersion": "",
-     "notes": "Barely works.",
-     "size": null,
-     "url": "https://fireos-tablet-src.s3.amazonaws.com/8XGtXwcRbRHpiRDSP7W9iKeTZ1/update-kindle-10.5.1_user_5186620.bin"
-    },
-    {
-     "id": "xda-34",
-     "name": "AOSHP android-4.0.1_r1",
-     "device": "Generic",
-     "android": "4.0.1",
-     "romVersion": "android-4.0.1_r1",
-     "notes": "",
-     "size": null,
-     "url": "https://sourceforge.net/projects/aoshp/files/android-4.0.1_r1/android-4.0.1_r1.zip/download"
-    },
-    {
-     "id": "xda-35",
-     "name": "Galaxy Chat (GT-B5330)",
-     "device": "GT-B5330",
-     "android": "4.1.2",
-     "romVersion": "B5330XXUBME1",
-     "notes": "Most system apps don't work.",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-B5330/BTU/B5330XXUBME1"
-    },
-    {
-     "id": "xda-36",
-     "name": "Galaxy S3 (GT-I9300, 4.0.4)",
-     "device": "GT-I9300",
-     "android": "4.0.4",
-     "romVersion": "I9300XXALF5",
-     "notes": "Works for AEmulator Plus.",
-     "size": null,
-     "url": "https://samfw.com/firmware/GT-I9300/PRO/I9300XXALF5"
-    },
-    {
-     "id": "xda-37",
-     "name": "Galaxy Win (GT-I8552)",
-     "device": "GT-I8552",
-     "android": "4.2.2",
-     "romVersion": "",
-     "notes": "Stock ROM full, by ANHDAT DEVELOPER.",
-     "size": null,
-     "url": "https://www.mediafire.com/file/2i4h0bdehn6mf8o/STOCK+ROM+FULL+GT-I8552+BY+ANHDAT+DEVELOPER.zip/file"
-    }
-   ],
-   "subsections": []
-  }
- ]
+  ]
 }
