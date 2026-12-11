@@ -6,3 +6,4 @@ ios/AEmulatorPlus.xcodeproj/
 *.o
 *.a
 .DS_Store
+build/
