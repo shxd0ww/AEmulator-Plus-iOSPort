@@ -26,7 +26,9 @@ targets:
         excludes:
           - COPYING
           - archive_write_disk_posix.c
+          - archive_write_disk_set_standard_lookup.c
           - archive_read_extract.c
+          - archive_read_extract2.c
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aemu.plus
