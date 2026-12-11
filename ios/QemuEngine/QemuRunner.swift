@@ -12,13 +12,66 @@ final class QemuRunner: ObservableObject {
     @Published private(set) var frame: UIImage?
     @Published private(set) var guestSize = CGSize(width: 640, height: 480)
     @Published private(set) var vncStatus = ""
+    @Published private(set) var diagnostic = ""
+    @Published private(set) var commandLine = ""
 
     private var thread: Thread?
     private var timer: Timer?
     private var serialURL: URL?
     private var errorURL: URL?
     private let vnc = VNCClient()
+    private var qmp: QMPDisplay?
+    private var qmpPort: UInt16 = 0
+    private var qmpActive = false
+    private var qmpFallback: DispatchWorkItem?
+    private var frameDirectory: URL?
     private var shutdown: (@convention(c) (Int32) -> Void)?
+
+    private struct QemuTarget {
+        let binary: String
+        let framework: String
+        let machine: String
+        let console: String
+        let cpu: String?
+        let usesVirtioGPU: Bool
+    }
+
+    private static let x86Target = QemuTarget(
+        binary: "qemu-system-x86_64",
+        framework: "qemu-x86_64-softmmu",
+        machine: "pc",
+        console: "ttyS0",
+        cpu: "max",
+        usesVirtioGPU: false
+    )
+
+    private static let arm64Target = QemuTarget(
+        binary: "qemu-system-aarch64",
+        framework: "qemu-aarch64-softmmu",
+        machine: "virt",
+        console: "ttyAMA0",
+        cpu: "max",
+        usesVirtioGPU: true
+    )
+
+    /// AArch64 QEMU also carries the 32-bit ARM CPUs; `virt` boots an
+    /// ARMv7 zImage with `-cpu cortex-a15` (aarch64=off).
+    private static let armTarget = QemuTarget(
+        binary: "qemu-system-aarch64",
+        framework: "qemu-aarch64-softmmu",
+        machine: "virt",
+        console: "ttyAMA0",
+        cpu: "cortex-a15",
+        usesVirtioGPU: true
+    )
+
+    private static func target(for architecture: KernelArchitecture) -> QemuTarget? {
+        switch architecture {
+        case .x86, .x86_64: return x86Target
+        case .arm64: return arm64Target
+        case .arm: return armTarget
+        }
+    }
 
     /// Probe entry point: boot the bundled Alpine kernel.
     func start() {
@@ -32,42 +85,104 @@ final class QemuRunner: ObservableObject {
             log = "vmlinuz or initramfs is missing from the probe bundle."
             return
         }
-        guard let arguments = baseArguments(memory: "512") else { return }
+        guard let arguments = baseArguments(target: Self.x86Target, memory: "512", settings: RomSettings()) else { return }
         run(
             arguments: arguments + [
                 "-kernel", kernel.path,
                 "-initrd", initrd.path,
                 "-append", "console=tty0 console=ttyS0 panic=-1",
             ],
+            framework: Self.x86Target.framework,
             bootMessage: "Booting the probe kernel…\n"
         )
     }
 
-    /// Main app entry point. Only ISO images are wired to the engine so far.
-    func start(romURL: URL, format: FirmwareFormat) {
+    /// Main app entry point: Android-x86 ISO or a CWM/TWRP ZIP with boot.img.
+    func start(romURL: URL, format: FirmwareFormat, settings: RomSettings = RomSettings()) {
         guard !running else { return }
-        guard format == .androidX86ISO else {
-            log = "This build boots Android-x86 ISO images. \(format.displayName) support is not wired to the engine yet."
-            vncStatus = "ISO only"
+        switch format {
+        case .androidX86ISO:
+            guard let arguments = baseArguments(target: Self.x86Target, memory: "2048", settings: settings) else { return }
+            run(
+                arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
+                framework: Self.x86Target.framework,
+                bootMessage: "Booting \(romURL.lastPathComponent)…\n"
+            )
+        case .recoveryZip:
+            prepareRecoveryZip(romURL, settings: settings)
+        default:
+            log = "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(format.displayName) support is not wired to the engine yet."
+            vncStatus = "ISO and recovery ZIP only"
+        }
+    }
+
+    private func prepareRecoveryZip(_ romURL: URL, settings: RomSettings) {
+        log = "Reading \(romURL.lastPathComponent)…\n"
+        vncStatus = "Preparing recovery ZIP"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("recovery-\(UUID().uuidString)", isDirectory: true)
+                let boot = try RecoveryZip.prepare(zipURL: romURL, outputDirectory: directory) { [weak self] phase in
+                    DispatchQueue.main.async {
+                        self?.log = "\(phase)\n"
+                    }
+                }
+                DispatchQueue.main.async {
+                    self.startRecovery(boot, romURL: romURL, settings: settings)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.log = "Recovery ZIP: \(error.localizedDescription)\n"
+                    self.vncStatus = "Cannot boot ZIP"
+                }
+            }
+        }
+    }
+
+    private func startRecovery(_ boot: RecoveryZipBoot, romURL: URL, settings: RomSettings) {
+        guard !running else { return }
+        guard let target = Self.target(for: boot.architecture) else {
+            log = "The kernel architecture \(boot.architecture.displayName) is not available in the shipped QEMU frameworks.\n"
+            vncStatus = "Unsupported kernel"
             return
         }
-        guard let arguments = baseArguments(memory: "1536") else { return }
+        guard let arguments = baseArguments(target: target, memory: "1536", settings: settings) else { return }
+        var append = boot.commandLine
+        if !append.contains("console=") {
+            append += (append.isEmpty ? "" : " ") + "console=\(target.console)"
+        }
         run(
-            arguments: arguments + ["-cdrom", romURL.path, "-boot", "d"],
-            bootMessage: "Booting \(romURL.lastPathComponent)…\n"
+            arguments: arguments + [
+                "-kernel", boot.kernelURL.path,
+                "-initrd", boot.ramdiskURL.path,
+                "-append", append,
+            ],
+            framework: target.framework,
+            bootMessage: "Booting \(romURL.lastPathComponent) (\(boot.architecture.displayName), \(boot.systemFileCount) system files)…\n"
         )
     }
 
     func stop() {
+        qmpFallback?.cancel()
+        qmpFallback = nil
+        qmp?.disconnect()
+        qmp = nil
+        qmpActive = false
         shutdown?(2)
         vnc.disconnect()
     }
 
     func sendPointer(x: Int, y: Int, buttons: UInt8) {
-        vnc.sendPointer(x: x, y: y, buttons: buttons)
+        if qmpActive {
+            qmp?.sendPointer(x: x, y: y, buttons: buttons)
+        } else {
+            vnc.sendPointer(x: x, y: y, buttons: buttons)
+        }
     }
 
-    private func baseArguments(memory: String) -> [String]? {
+    private func baseArguments(target: QemuTarget, memory: String, settings: RomSettings) -> [String]? {
         guard let resources = Bundle.main.resourceURL else {
             log = "The app bundle has no resources directory."
             return nil
@@ -84,33 +199,51 @@ final class QemuRunner: ObservableObject {
             _ = freopen(path, "w", stderr)
         }
 
-        return [
-            "qemu-system-x86_64",
-            "-machine", "pc",
+        qmpPort = UInt16.random(in: UInt16(20_000)...UInt16(30_000))
+        let ram = settings.ramMB > 0 ? "\(settings.ramMB)" : memory
+        var arguments = [
+            target.binary,
+            "-machine", target.machine,
             "-accel", "tcg,thread=single,tb-size=128",
-            "-smp", "2",
-            "-m", memory,
+            "-smp", "\(max(1, settings.cpuCores))",
+            "-m", ram,
             "-nodefaults",
-            "-vga", "std",
-            "-vnc", "127.0.0.1:0",
+            "-display", "none",
+            "-qmp", "tcp:127.0.0.1:\(qmpPort),server=on,wait=off",
             "-serial", "file:\(serial.path)",
             "-monitor", "none",
             "-no-reboot",
             "-L", bios.path,
         ]
+        // An absolute pointer device is needed for VNC touch and for the
+        // QMP input-send-event fallback.
+        arguments += ["-device", "qemu-xhci", "-device", "usb-tablet"]
+        if target.usesVirtioGPU {
+            var device = "virtio-gpu-pci,id=video0"
+            if settings.width > 0, settings.height > 0 {
+                device += ",xres=\(settings.width),yres=\(settings.height)"
+            }
+            arguments += ["-device", device]
+        } else {
+            arguments += ["-device", "VGA,id=video0"]
+        }
+        if let cpu = target.cpu {
+            arguments += ["-cpu", cpu]
+        }
+        return arguments
     }
 
-    private func run(arguments: [String], bootMessage: String) {
+    private func run(arguments: [String], framework: String, bootMessage: String) {
         guard let frameworks = Bundle.main.privateFrameworksURL else {
             log = "The app bundle has no Frameworks directory."
             return
         }
-        let framework = frameworks.appendingPathComponent("qemu-x86_64-softmmu.framework/qemu-x86_64-softmmu")
-        guard FileManager.default.fileExists(atPath: framework.path) else {
+        let frameworkURL = frameworks.appendingPathComponent("\(framework).framework/\(framework)")
+        guard FileManager.default.fileExists(atPath: frameworkURL.path) else {
             log = "QEMU is missing. Run scripts/fetch-utm-qemu.sh before building."
             return
         }
-        guard let handle = dlopen(framework.path, RTLD_NOW | RTLD_LOCAL) else {
+        guard let handle = dlopen(frameworkURL.path, RTLD_NOW | RTLD_LOCAL) else {
             log = "dlopen failed: \(String(cString: dlerror()))"
             return
         }
@@ -149,7 +282,10 @@ final class QemuRunner: ObservableObject {
 
         vnc.onFrame = { [weak self] image in
             let uiImage = UIImage(cgImage: image)
-            DispatchQueue.main.async { self?.frame = uiImage }
+            DispatchQueue.main.async {
+                self?.qmpFallback?.cancel()
+                self?.frame = uiImage
+            }
         }
         vnc.onSize = { [weak self] size in
             DispatchQueue.main.async { self?.guestSize = size }
@@ -157,8 +293,13 @@ final class QemuRunner: ObservableObject {
         vnc.onStatus = { [weak self] status in
             DispatchQueue.main.async { self?.vncStatus = status }
         }
+        vnc.onDiagnostic = { [weak self] message in
+            DispatchQueue.main.async { self?.diagnostic = message }
+        }
 
         running = true
+        frameDirectory = documents
+        commandLine = arguments.joined(separator: " ")
         log = bootMessage
 
         let worker = Thread {
@@ -175,6 +316,11 @@ final class QemuRunner: ObservableObject {
                 self.running = false
                 self.timer?.invalidate()
                 self.thread = nil
+                self.qmpFallback?.cancel()
+                self.qmpFallback = nil
+                self.qmp?.disconnect()
+                self.qmp = nil
+                self.qmpActive = false
                 self.vnc.disconnect()
                 self.refreshLog()
                 if result != 0 {
@@ -184,7 +330,7 @@ final class QemuRunner: ObservableObject {
             allocatedArguments.forEach { free(UnsafeMutableRawPointer($0)) }
             allocatedEnvironment.forEach { free(UnsafeMutableRawPointer($0)) }
         }
-        worker.name = "qemu-system-x86_64"
+        worker.name = framework
         worker.stackSize = 8 << 20
         thread = worker
         worker.start()
@@ -194,7 +340,30 @@ final class QemuRunner: ObservableObject {
             self?.refreshLog()
         }
 
-        vnc.connect()
+        qmpFallback?.cancel()
+        let fallback = DispatchWorkItem { [weak self] in
+            self?.startQMPFallbackIfNeeded()
+        }
+        qmpFallback = fallback
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: fallback)
+    }
+
+    private func startQMPFallbackIfNeeded() {
+        guard running, !qmpActive, let frameDirectory else { return }
+        qmpActive = true
+        let display = QMPDisplay(port: qmpPort, directory: frameDirectory)
+        display.onFrame = { [weak self] image, size in
+            let uiImage = UIImage(cgImage: image)
+            DispatchQueue.main.async {
+                self?.frame = uiImage
+                self?.guestSize = size
+            }
+        }
+        display.onDiagnostic = { [weak self] message in
+            DispatchQueue.main.async { self?.diagnostic = message }
+        }
+        qmp = display
+        display.connect()
     }
 
     private func refreshLog() {

@@ -225,6 +225,29 @@ final class RendererBackendTests: XCTestCase {
     }
 }
 
+final class EngineKindTests: XCTestCase {
+    func testOnlyFullSystemIsLocallyAvailable() {
+        XCTAssertEqual(EngineKind.allCases, [.system, .remote, .userMode])
+        XCTAssertTrue(EngineKind.system.isLocallyAvailable)
+        XCTAssertFalse(EngineKind.remote.isLocallyAvailable)
+        XCTAssertFalse(EngineKind.userMode.isLocallyAvailable)
+    }
+
+    func testEveryEngineHasAUserFacingTitleAndDetail() {
+        for kind in EngineKind.allCases {
+            XCTAssertFalse(kind.title.isEmpty)
+            XCTAssertFalse(kind.detail.isEmpty)
+        }
+    }
+
+    func testEngineKindRoundTripsThroughJSON() throws {
+        for kind in EngineKind.allCases {
+            let data = try JSONEncoder().encode(kind)
+            XCTAssertEqual(try JSONDecoder().decode(EngineKind.self, from: data), kind)
+        }
+    }
+}
+
 final class EmulatorEngineTests: XCTestCase {
     func testUnavailableEngineReportsReason() {
         let engine = UnavailableEngine(reason: "not linked")
