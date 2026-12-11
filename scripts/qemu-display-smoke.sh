@@ -75,15 +75,10 @@ client.captureScreen(sys.argv[1])
 client.disconnect()
 PY
 
-python3 - "$WORK/screen.png" <<'PY'
-from PIL import Image
-import sys
-
-image = Image.open(sys.argv[1]).convert("RGB")
-colors = image.getcolors(maxcolors=1_000_000) or []
-nonblack = sum(count for count, color in colors if color != (0, 0, 0))
-print("vnc screenshot", image.size, "colors", len(colors), "nonblack", nonblack)
-assert nonblack > 1000, "VNC framebuffer is blank"
-PY
+# This probe proves the VNC/RFB path, not Android UI. Alpine has no Android
+# launcher, so a real kernel console is the expected guest-drawn frame.
+# check-frame.py still rejects blank, uniform, placeholder and low-information
+# frames. The Android display proof keeps the strict valid-UI requirement.
+python3 "$(cd "$(dirname "$0")" && pwd)/check-frame.py" --allow-console "$WORK/screen.png"
 
 echo "display smoke OK"

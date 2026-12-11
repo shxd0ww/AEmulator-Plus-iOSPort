@@ -1,0 +1,213 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-06T02:44:15.588962+00:00",
+  "guest": "android-x86-4.4-r5-iso-early",
+  "index": 1,
+  "command": [
+    "qemu-system-x86_64",
+    "-machine",
+    "pc",
+    "-accel",
+    "tcg,thread=multi",
+    "-smp",
+    "2",
+    "-cpu",
+    "max",
+    "-m",
+    "2048",
+    "-nodefaults",
+    "-display",
+    "none",
+    "-vnc",
+    "127.0.0.1:22",
+    "-device",
+    "VGA,id=video0",
+    "-device",
+    "qemu-xhci",
+    "-device",
+    "usb-tablet",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-cdrom",
+    "/tmp/android-iso/android.iso",
+    "-boot",
+    "d",
+    "-qmp",
+    "tcp:127.0.0.1:4862,server=on,wait=off",
+    "-serial",
+    "file:/tmp/aemu-display/android-early/run-01/serial.log"
+  ],
+  "qemu_version": [
+    "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)"
+  ],
+  "qmp": {
+    "status": {
+      "return": {
+        "status": "running",
+        "running": true
+      }
+    },
+    "display_options": {
+      "return": {
+        "type": "none"
+      }
+    },
+    "qmp_schema_commands": 1177,
+    "chardev": "compat_monitor0: filename=tcp:127.0.0.1:4862,server=on <-> 127.0.0.1:39666\r\nserial0: filename=file\r\n",
+    "graphic_devices": [
+      "video0"
+    ],
+    "heads": [
+      0
+    ]
+  },
+  "qtree": "bus: main-system-bus\r\n  type System\r\n  dev: ps2-mouse, id \"\"\r\n    gpio-out \"\" 1\r\n  dev: ps2-kbd, id \"\"\r\n    gpio-out \"\" 1\r\n  dev: hpet, id \"\"\r\n    gpio-in \"\" 2\r\n    gpio-out \"\" 1\r\n    gpio-out \"sysbus-irq\" 32\r\n    timers = 3 (0x3)\r\n    msi = false\r\n    hpet-intcap = 4 (0x4)\r\n    hpet-offset-saved = true\r\n    mmio 00000000fed00000/0000000000000400\r\n  dev: ioapic, id \"\"\r\n    gpio-in \"\" 24\r\n    version = 32 (0x20)\r\n    mmio 00000000fec00000/0000000000001000\r\n  dev: fw_cfg_io, id \"\"\r\n    dma_enabled = true\r\n    x-file-slots = 32 (0x20)\r\n    acpi-mr-restore = true\r\n  dev: i440FX-pcihost, id \"\"\r\n    pci-hole64-size = 2147483648 (2 GiB)\r\n    below-4g-mem-size = 2147483648 (2 GiB)\r\n    above-4g-mem-size = 0 (0 B)\r\n    x-pci-hole64-fix = true\r\n    pci-type = \"i440FX\"\r\n    x-config-reg-migration-enabled = true\r\n    bypass-iommu = false\r\n    bus: pci.0\r\n      type PCI\r\n      dev: qemu-xhci, id \"\"\r\n        msi = \"off\"\r\n        msix = \"auto\"\r\n        conditional-intr-mapping = false\r\n        addr = 03.0\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class USB controller, addr 00:03.0, pci id 1b36:000d (sub 1af4:1100)\r\n        bar 0: mem at 0xfebf0000 [0xfebf3fff]\r\n        bus: usb-bus.0\r\n          type usb-bus\r\n          dev: usb-tablet, id \"\"\r\n            usb_version = 2 (0x2)\r\n            display = \"\"\r\n            head = 0 (0x0)\r\n            port = \"\"\r\n            serial = \"\"\r\n            msos-desc = true\r\n            pcap = \"\"\r\n            addr 0.1, port 1, speed 480, name QEMU USB Tablet, attached\r\n      dev: VGA, id \"video0\"\r\n        vgamem_mb = 16 (0x10)\r\n        mmio = true\r\n        qemu-extended-regs = true\r\n        edid = true\r\n        xres = 1280 (0x500)\r\n        yres = 800 (0x320)\r\n        xmax = 0 (0x0)\r\n        ymax = 0 (0x0)\r\n        refresh_rate = 0 (0x0)\r\n        global-vmstate = false\r\n        addr = 02.0\r\n        romfile = \"vgabios-stdvga.bin\"\r\n        romsize = 65536 (0x10000)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class VGA controller, addr 00:02.0, pci id 1234:1111 (sub 1af4:1100)\r\n        bar 0: mem at 0xfd000000 [0xfdffffff]\r\n        bar 2: mem at 0xfebf4000 [0xfebf4fff]\r\n        bar 6: mem at 0xffffffffffffffff [0xfffe]\r\n      dev: PIIX4_PM, id \"\"\r\n        gpio-out \"smi-irq\" 1\r\n        gpio-out \"\" 1\r\n        smb_io_base = 1792 (0x700)\r\n        disable_s3 = 0 (0x0)\r\n        disable_s4 = 0 (0x0)\r\n        s4_val = 2 (0x2)\r\n        acpi-pci-hotplug-with-bridge-support = true\r\n        acpi-root-pci-hotplug = true\r\n        memory-hotplug-support = true\r\n        smm-compat = false\r\n        smm-enabled = true\r\n        x-not-migrate-acpi-index = false\r\n        addr = 01.3\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class Bridge, addr 00:01.3, pci id 8086:7113 (sub 1af4:1100)\r\n        bus: i2c\r\n          type i2c-bus\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 87 (0x57)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 86 (0x56)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 85 (0x55)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 84 (0x54)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 83 (0x53)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 82 (0x52)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 81 (0x51)\r\n          dev: smbus-eeprom, id \"\"\r\n            address = 80 (0x50)\r\n      dev: piix3-ide, id \"\"\r\n        gpio-out \"isa-irq\" 2\r\n        addr = 01.1\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class IDE controller, addr 00:01.1, pci id 8086:7010 (sub 1af4:1100)\r\n        bar 4: i/o at 0xc000 [0xc00f]\r\n        bus: ide.1\r\n          type IDE\r\n          dev: ide-cd, id \"\"\r\n            drive = \"ide1-cd0\"\r\n            backend_defaults = \"auto\"\r\n            logical_block_size = 512 (512 B)\r\n            physical_block_size = 512 (512 B)\r\n            min_io_size = 0 (0 B)\r\n            opt_io_size = 0 (0 B)\r\n            discard_granularity = 512 (512 B)\r\n            write-cache = \"auto\"\r\n            share-rw = false\r\n            account-invalid = \"auto\"\r\n            account-failed = \"auto\"\r\n            rerror = \"auto\"\r\n            werror = \"auto\"\r\n            ver = \"2.5+\"\r\n            wwn = 0 (0x0)\r\n            serial = \"QM00003\"\r\n            model = \"\"\r\n            unit = 0 (0x0)\r\n            win2k-install-hack = false\r\n        bus: ide.0\r\n          type IDE\r\n      dev: PIIX3, id \"\"\r\n        gpio-out \"isa-irqs\" 16\r\n        smb_io_base = 45312 (0xb100)\r\n        has-acpi = true\r\n        has-pic = false\r\n        has-pit = false\r\n        has-usb = false\r\n        smm-enabled = true\r\n        addr = 01.0\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = true\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class ISA bridge, addr 00:01.0, pci id 8086:7000 (sub 1af4:1100)\r\n        bus: isa.0\r\n          type ISA\r\n          dev: port92, id \"\"\r\n            gpio-out \"a20\" 1\r\n          dev: vmmouse, id \"\"\r\n          dev: vmport, id \"\"\r\n            x-read-set-eax = true\r\n            x-signal-unsupported-cmd = true\r\n            x-report-vmx-type = true\r\n            x-cmds-v2 = true\r\n            vmware-vmx-version = 6 (0x6)\r\n            vmware-vmx-type = 2 (0x2)\r\n          dev: i8042, id \"\"\r\n            gpio-in \"ps2-mouse-input-irq\" 1\r\n            gpio-in \"ps2-kbd-input-irq\" 1\r\n            gpio-out \"\" 2\r\n            gpio-out \"a20\" 1\r\n            extended-state = true\r\n            kbd-throttle = false\r\n            kbd-irq = 1 (0x1)\r\n            mouse-irq = 12 (0xc)\r\n          dev: isa-fdc, id \"\"\r\n            iobase = 1008 (0x3f0)\r\n            irq = 6 (0x6)\r\n            dma = 2 (0x2)\r\n            fdtypeA = \"auto\"\r\n            fdtypeB = \"auto\"\r\n            fallback = \"288\"\r\n            bus: floppy-bus.0\r\n              type floppy-bus\r\n          dev: isa-serial, id \"\"\r\n            index = 0 (0x0)\r\n            iobase = 1016 (0x3f8)\r\n            irq = 4 (0x4)\r\n          dev: isa-pcspk, id \"\"\r\n            audiodev = \"\"\r\n            iobase = 97 (0x61)\r\n            migrate = true\r\n          dev: isa-pit, id \"\"\r\n            gpio-in \"\" 1\r\n            gpio-out \"\" 1\r\n            iobase = 64 (0x40)\r\n          dev: isa-i8259, id \"\"\r\n            gpio-in \"\" 8\r\n            gpio-out \"\" 1\r\n            iobase = 160 (0xa0)\r\n            elcr_addr = 1233 (0x4d1)\r\n            elcr_mask = 222 (0xde)\r\n            master = false\r\n          dev: isa-i8259, id \"\"\r\n            gpio-in \"\" 8\r\n            gpio-out \"\" 1\r\n            iobase = 32 (0x20)\r\n            elcr_addr = 1232 (0x4d0)\r\n            elcr_mask = 248 (0xf8)\r\n            master = true\r\n          dev: mc146818rtc, id \"\"\r\n            gpio-out \"\" 1\r\n            base_year = 0 (0x0)\r\n            iobase = 112 (0x70)\r\n            irq = 8 (0x8)\r\n            lost_tick_policy = \"discard\"\r\n          dev: i8257, id \"\"\r\n            base = 192 (0xc0)\r\n            page-base = 136 (0x88)\r\n            pageh-base = -1 (0xffffffffffffffff)\r\n            dshift = 1 (0x1)\r\n          dev: i8257, id \"\"\r\n            base = 0 (0x0)\r\n            page-base = 128 (0x80)\r\n            pageh-base = -1 (0xffffffffffffffff)\r\n            dshift = 0 (0x0)\r\n      dev: i440FX, id \"\"\r\n        addr = 00.0\r\n        romfile = \"\"\r\n        romsize = 4294967295 (0xffffffff)\r\n        rombar = -1 (0xffffffffffffffff)\r\n        multifunction = false\r\n        x-pcie-lnksta-dllla = true\r\n        x-pcie-extcap-init = true\r\n        failover_pair_id = \"\"\r\n        acpi-index = 0 (0x0)\r\n        x-pcie-err-unc-mask = true\r\n        x-pcie-ari-nextfn-1 = false\r\n        x-max-bounce-buffer-size = 4096 (4 KiB)\r\n        x-pcie-ext-tag = true\r\n        busnr = 0 (0x0)\r\n        class Host bridge, addr 00:00.0, pci id 8086:1237 (sub 1af4:1100)\r\n  dev: kvmvapic, id \"\"\r\n",
+  "frames": [
+    {
+      "path": "/tmp/aemu-display/android-early/run-01/frames/t001-video0-head0.ppm",
+      "png": "/tmp/aemu-display/android-early/run-01/frames/t001-video0-head0.png",
+      "device": "video0",
+      "head": 0,
+      "at": 1.0,
+      "width": 640,
+      "height": 480,
+      "verdict": "valid",
+      "non_dark_pixels": 300019,
+      "unique_colors": 1454,
+      "variance": 0.030551,
+      "text_rows": 480,
+      "text_bounds": [
+        0,
+        0,
+        639,
+        479
+      ],
+      "ocr": "SAUESANROUE!\n2 Debus mode\nation install Andeoid=x85 to) harddisk\n\nPress (abil) to edit options:\nAlctomatic, Boor 1) 60) seconds\n\nandroid-x86.0rg ans3015",
+      "reason": "frame contains guest-drawn pixels"
+    },
+    {
+      "path": "/tmp/aemu-display/android-early/run-01/frames/t002-video0-head0.ppm",
+      "png": "/tmp/aemu-display/android-early/run-01/frames/t002-video0-head0.png",
+      "device": "video0",
+      "head": 0,
+      "at": 2.0,
+      "width": 640,
+      "height": 480,
+      "verdict": "valid",
+      "non_dark_pixels": 300019,
+      "unique_colors": 1454,
+      "variance": 0.030543,
+      "text_rows": 480,
+      "text_bounds": [
+        0,
+        0,
+        639,
+        479
+      ],
+      "ocr": "SAUESANROUE!\n2 Debus mode\nation install Andeoid=x85 to) harddisk\n\nPress (abil) to edit options:\nAutomatic: Boor am) 59) seconds\n\nandroid-x86.0rg ans3015",
+      "reason": "frame contains guest-drawn pixels"
+    },
+    {
+      "path": "/tmp/aemu-display/android-early/run-01/frames/t003-video0-head0.ppm",
+      "png": "/tmp/aemu-display/android-early/run-01/frames/t003-video0-head0.png",
+      "device": "video0",
+      "head": 0,
+      "at": 3.0,
+      "width": 640,
+      "height": 480,
+      "verdict": "valid",
+      "non_dark_pixels": 300019,
+      "unique_colors": 1454,
+      "variance": 0.030549,
+      "text_rows": 480,
+      "text_bounds": [
+        0,
+        0,
+        639,
+        479
+      ],
+      "ocr": "SAUESANROUE!\n2 Debus mode\nation install Andeoid=x85 to) harddisk\n\nPress (abil) to edit options:\nAutomatic, Boor am) 56) seconds\n\nandroid-x86.0rg ans3015",
+      "reason": "frame contains guest-drawn pixels"
+    },
+    {
+      "path": "/tmp/aemu-display/android-early/run-01/frames/t005-video0-head0.ppm",
+      "png": "/tmp/aemu-display/android-early/run-01/frames/t005-video0-head0.png",
+      "device": "video0",
+      "head": 0,
+      "at": 5.0,
+      "width": 640,
+      "height": 480,
+      "verdict": "valid",
+      "non_dark_pixels": 300019,
+      "unique_colors": 1454,
+      "variance": 0.030544,
+      "text_rows": 480,
+      "text_bounds": [
+        0,
+        0,
+        639,
+        479
+      ],
+      "ocr": "SAUESANROUE!\n2 Debus mode\nation install Andeoid=x85 to) harddisk\n\nPress (abil) to edit options:\nAlttomatic, Boor an) 56) seconds\n\nandroid-x86.0rg ans3015",
+      "reason": "frame contains guest-drawn pixels"
+    },
+    {
+      "path": "/tmp/aemu-display/android-early/run-01/frames/t008-video0-head0.ppm",
+      "png": "/tmp/aemu-display/android-early/run-01/frames/t008-video0-head0.png",
+      "device": "video0",
+      "head": 0,
+      "at": 8.0,
+      "width": 640,
+      "height": 480,
+      "verdict": "valid",
+      "non_dark_pixels": 300019,
+      "unique_colors": 1454,
+      "variance": 0.030541,
+      "text_rows": 480,
+      "text_bounds": [
+        0,
+        0,
+        639,
+        479
+      ],
+      "ocr": "SAUESANROUE!\n2 Debus mode\nation install Andeoid=x85 to) harddisk\n\nPress (abil) to edit options:\nActomatic Boor ai) 53) seconds\n\nandroid-x86.0rg ans3015",
+      "reason": "frame contains guest-drawn pixels"
+    },
+    {
+      "path": "/tmp/aemu-display/android-early/run-01/frames/t015-video0-head0.ppm",
+      "png": "/tmp/aemu-display/android-early/run-01/frames/t015-video0-head0.png",
+      "device": "video0",
+      "head": 0,
+      "at": 15.0,
+      "width": 640,
+      "height": 480,
+      "verdict": "valid",
+      "non_dark_pixels": 300019,
+      "unique_colors": 1454,
+      "variance": 0.030536,
+      "text_rows": 480,
+      "text_bounds": [
+        0,
+        0,
+        639,
+        479
+      ],
+      "ocr": "SAUESANROUE!\n2 Debus mode\nation install Andeoid=x85 to) harddisk\n\nPress (abil) to edit options:\nAutomatic, Boot an) 47) secondsr\n\nandroid-x86.0rg ans3015",
+      "reason": "frame contains guest-drawn pixels"
+    }
+  ],
+  "final_checkpoint": 15.0,
+  "final_valid": true,
+  "any_placeholder": false,
+  "any_valid": true,
+  "first_placeholder_at": null,
+  "last_placeholder_at": null,
+  "first_valid_frame_at": 1.0,
+  "placeholder_rejections": 0,
+  "valid_frames": 6,
+  "placeholders_after_valid": [],
+  "serial_tail": "",
+  "errors": [],
+  "passed": true
+}

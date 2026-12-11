@@ -180,6 +180,13 @@ final class FirmwareFormatTests: XCTestCase {
         XCTAssertEqual(FirmwareFormat.detect(fileName: "payload", magic: gzip), .googleFactoryTgz)
     }
 
+    func testExtensionlessExt4ImageIsSystemImage() {
+        var b = [UInt8](repeating: 0, count: 2048)
+        b[1080] = 0x53
+        b[1081] = 0xEF
+        XCTAssertEqual(FirmwareFormat.detect(fileName: "cached.rom", magic: b), .systemImage)
+    }
+
     func testTarMagic() {
         var b = [UInt8](repeating: 0, count: 300)
         let ustar = Array("ustar".utf8)
@@ -222,6 +229,29 @@ final class RendererBackendTests: XCTestCase {
         defaults.set("bogus", forKey: RendererPreference.defaultsKey)
         XCTAssertEqual(pref.backend, .angleMetal)
         defaults.removePersistentDomain(forName: suite)
+    }
+}
+
+final class EngineKindTests: XCTestCase {
+    func testOnlyFullSystemIsLocallyAvailable() {
+        XCTAssertEqual(EngineKind.allCases, [.system, .remote, .userMode])
+        XCTAssertTrue(EngineKind.system.isLocallyAvailable)
+        XCTAssertFalse(EngineKind.remote.isLocallyAvailable)
+        XCTAssertFalse(EngineKind.userMode.isLocallyAvailable)
+    }
+
+    func testEveryEngineHasAUserFacingTitleAndDetail() {
+        for kind in EngineKind.allCases {
+            XCTAssertFalse(kind.title.isEmpty)
+            XCTAssertFalse(kind.detail.isEmpty)
+        }
+    }
+
+    func testEngineKindRoundTripsThroughJSON() throws {
+        for kind in EngineKind.allCases {
+            let data = try JSONEncoder().encode(kind)
+            XCTAssertEqual(try JSONDecoder().decode(EngineKind.self, from: data), kind)
+        }
     }
 }
 

@@ -15,7 +15,9 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
 /// is preloaded, and ROMs only appear after an import from the ROM gallery.
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var library: RomLibrary
+    @Published var library: RomLibrary {
+        didSet { persistLibrary() }
+    }
     @Published var theme: Aetheme
     @Published var renderer: RendererBackend {
         didSet { rendererPref.backend = renderer }
@@ -27,25 +29,48 @@ final class AppModel: ObservableObject {
     @Published var importError: String?
     @Published var catalog: [CatalogVariant] = []
     @Published var downloads: [Int: DownloadProgress] = [:]
+    @Published var engineKind: EngineKind {
+        didSet { UserDefaults.standard.set(engineKind.rawValue, forKey: Self.engineKindKey) }
+    }
 
+    private static let engineKindKey = "AEmulator.engineKind"
     private let rendererPref = RendererPreference()
-    private let engine: EmulatorEngine
     private let store = RomStore()
+    private let libraryStore: RomLibraryStore
     private let downloader = RomDownloader()
     private var downloadTasks: [Int: Int] = [:]
+    private var didLoadLibrary = false
     let qemu = QemuRunner()
 
     init(
-        library: RomLibrary = RomLibrary(),
+        library: RomLibrary? = nil,
         theme: Aetheme = ThemePresets.sunset,
         renderer: RendererBackend? = nil,
-        engine: EmulatorEngine = QemuSystemEngine()
+        engineKind: EngineKind? = nil
     ) {
-        self.library = library
+        let libraryStore = RomLibraryStore()
+        self.libraryStore = libraryStore
+        self.library = library ?? libraryStore.load() ?? RomLibrary()
         self.theme = theme
         self.renderer = renderer ?? RendererPreference().backend
-        self.engine = engine
+        self.engineKind = engineKind
+            ?? UserDefaults.standard.string(forKey: Self.engineKindKey).flatMap(EngineKind.init(rawValue:))
+            ?? .system
+        didLoadLibrary = true
         loadCatalog()
+    }
+
+    private func persistLibrary() {
+        guard didLoadLibrary else { return }
+        try? libraryStore.save(library)
+    }
+
+    private var engine: EmulatorEngine {
+        switch engineKind {
+        case .system: return QemuSystemEngine()
+        case .remote: return RemoteEngine()
+        case .userMode: return UserModeEngine()
+        }
     }
 
     var engineAvailability: EngineAvailability { engine.availability }
@@ -62,13 +87,16 @@ final class AppModel: ObservableObject {
         if let reason = engine.availability.unavailableReason {
             return reason
         }
-        guard rom.format == .androidX86ISO else {
-            return "This build boots Android-x86 ISO images. \(rom.format.displayName) support is not wired to the engine yet."
+        guard engineKind == .system else {
+            return "The selected engine is not available in this build."
+        }
+        guard rom.format == .androidX86ISO || rom.format == .recoveryZip else {
+            return "This build boots Android-x86 ISO and CWM/TWRP ZIP images. \(rom.format.displayName) support is not wired to the engine yet."
         }
         guard let url = romURL(for: rom) else {
             return "The ROM file is missing from the library."
         }
-        qemu.start(romURL: url, format: rom.format)
+        qemu.start(romURL: url, format: rom.format, settings: rom.settings)
         return nil
     }
 
@@ -105,11 +133,16 @@ final class AppModel: ObservableObject {
                     }
 
                     let stored = try store.store(url)
+                    let report = try? RomInspector.inspect(url: stored, format: format)
+                    if let report { try? report.write(to: stored.appendingPathExtension("rom_report.json")) }
                     imported.append(
                         Rom(
                             name: url.deletingPathExtension().lastPathComponent,
                             format: format,
-                            fileName: stored.lastPathComponent
+                            fileName: stored.lastPathComponent,
+                            compatTier: report?.compatibility,
+                            compatSummary: report?.summary,
+                            compatReport: report
                         )
                     )
                 } catch {
@@ -185,7 +218,11 @@ final class AppModel: ObservableObject {
             do {
                 let stored = try store.adopt(temporary, preferredName: entry.suggestedFileName)
                 let format = FirmwareFormat.detect(fileName: stored.lastPathComponent)
-                let rom = Rom(name: entry.name, format: format, fileName: stored.lastPathComponent)
+                let report = try? RomInspector.inspect(url: stored, format: format)
+                if let report { try? report.write(to: stored.appendingPathExtension("rom_report.json")) }
+                let rom = Rom(name: entry.name, format: format, fileName: stored.lastPathComponent,
+                              compatTier: report?.compatibility, compatSummary: report?.summary,
+                              compatReport: report)
                 library.addRom(rom)
                 var state = downloads[entry.id] ?? DownloadProgress()
                 state.phase = .completed
@@ -222,6 +259,13 @@ final class AppModel: ObservableObject {
 
     func addFolder(named name: String) {
         library.addFolder(named: name)
+    }
+
+    func updateRom(_ rom: Rom) {
+        library.updateRom(rom)
+        if activeRom?.id == rom.id {
+            activeRom = rom
+        }
     }
 
     func moveToFolder(_ romID: UUID, folder: UUID?) {

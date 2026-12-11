@@ -28,3 +28,13 @@ ios/QemuProbe/Resources/qemu/
 ios/QemuProbe/Resources/vmlinuz
 ios/QemuProbe/Resources/initramfs
 ios/QemuProbe/QemuProbe.xcodeproj/
+
+framebuffer.ppm
+framebuffer.png
+
+# Local build artifacts
+artifacts/
+
+# Python bytecode
+__pycache__/
+*.pyc

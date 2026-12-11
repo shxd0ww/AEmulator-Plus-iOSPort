@@ -76,6 +76,7 @@ public enum FirmwareFormat: String, Codable, CaseIterable, Sendable {
             if isGzip(magic) { return .googleFactoryTgz }
             if isSparse(magic) { return .sparseImage }
             if isAndroidBoot(magic) { return .systemImage }
+            if isExt4(magic) { return .systemImage }
             if isTar(magic) { return .odinTar }
         }
         return .unknown
@@ -95,6 +96,11 @@ public enum FirmwareFormat: String, Codable, CaseIterable, Sendable {
     /// Android sparse image magic 0x3AFF26ED, stored little-endian.
     static func isSparse(_ b: [UInt8]) -> Bool {
         b.count >= 4 && b[0] == 0x3A && b[1] == 0xFF && b[2] == 0x26 && b[3] == 0xED
+    }
+
+    /// ext2/3/4 superblock magic 0xEF53 at byte 1024+56.
+    static func isExt4(_ b: [UInt8]) -> Bool {
+        b.count >= 1082 && b[1080] == 0x53 && b[1081] == 0xEF
     }
 
     /// Android boot image magic "ANDROID!".

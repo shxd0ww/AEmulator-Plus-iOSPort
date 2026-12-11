@@ -24,6 +24,15 @@ targets:
         buildPhase: resources
       - path: Resources/initramfs
         buildPhase: resources
+      - path: Resources/vmlinuz-arm32
+        buildPhase: resources
+      - path: Resources/initramfs-alpine-arm32
+        buildPhase: resources
+      - path: Resources/aemu-init
+        buildPhase: resources
+      - path: ../AEmulatorApp/Resources/boot
+        type: folder
+        buildPhase: resources
       - path: Resources/qemu
         type: folder
         buildPhase: resources
@@ -41,6 +50,8 @@ targets:
     dependencies:
       - package: AEmulatorCore
       - framework: Frameworks/qemu-x86_64-softmmu.framework
+        embed: true
+      - framework: Frameworks/qemu-aarch64-softmmu.framework
         embed: true
       - framework: Frameworks/pixman-1.0.framework
         embed: true
