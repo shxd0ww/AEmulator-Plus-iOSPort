@@ -25,6 +25,8 @@ targets:
       - path: Vendor/libarchive
         excludes:
           - COPYING
+          - archive_write_disk_posix.c
+          - archive_read_extract.c
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.aemu.plus
