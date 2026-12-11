@@ -25,7 +25,7 @@ final class RarImportTests: XCTestCase {
     func testRar3ListsAndExtractsStoredMember() throws {
         let archive = try fixture("test_read_format_rar.rar")
         let entries = try RarArchive.entries(at: archive)
-        XCTAssertEqual(entries.map(\.name), ["test.txt"])
+        XCTAssertEqual(entries.map(\.name), ["test.txt", "testdir/test.txt"])
         let out = work.appendingPathComponent("test.txt")
         try RarArchive.extract("test.txt", from: archive, to: out)
         XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "test text document\r\n")
