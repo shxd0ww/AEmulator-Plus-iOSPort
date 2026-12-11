@@ -39,8 +39,7 @@ enum RarArchive {
             guard let name = archive_entry_pathname(entry).map({ String(cString: $0) }) else { continue }
             if name.hasSuffix("/") { continue }
             let size = archive_entry_size(entry)
-            let method = archive_entry_size_is_set(entry) ? archive_filter_code(handle, 0) : 0
-            out.append(Entry(name: name, size: size, compressed: method != 0))
+            out.append(Entry(name: name, size: size, compressed: archive_filter_code(handle, 0) != ARCHIVE_FILTER_NONE))
             archive_read_data_skip(handle)
         }
         return out
