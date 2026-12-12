@@ -107,3 +107,17 @@ CI gates (`ios.yml`, `catalog-full.yml`):
 
 Known format gaps: RAR (compressed members need a RAR LZ decoder — carve + mirror fallback only),
 Sony SIN/MMCF (header + MMCF table stripped, partition located by superblock scan).
+
+## What breaks CI and how to read it
+
+* A job whose step conclusion is `null` while the job is `failure` is a **dropped runner**
+  ("The hosted runner lost communication with the server"), not a test failure. Check
+  `gh api repos/{owner}/{repo}/check-runs/{job_id}/annotations`. Rerun it; do not change code.
+* `catalog-full.yml` now retries a shard once when the log names no failing ROM, and caps one ROM
+  at 30 minutes so a dead mirror cannot hold a shard for the whole timeout.
+* The gate honours `Resources/catalog_link_baseline.json` (entries whose upstream file is gone).
+  Adding an id there is a claim that the file is gone — verify it returns 403/404 from every
+  mirror first, and keep the id in the catalog so the UI still lists the machine.
+* 12 shards: ~38 ROMs each at concurrency 4. Eight shards made jobs long enough to lose runners.
+* `LinkResolver` host patterns are raw strings; a pattern containing `"#` needs `##"…"##`
+  delimiters or Swift ends the literal early (this broke the build once).
