@@ -85,6 +85,12 @@ final class FirmwareImporter {
             var wrote = false
             for candidate in candidates.systemCandidates {
                 do {
+                    // A plain ext4 candidate can be judged in place: copying a multi-gigabyte file
+                    // that holds no system tree only to reject it afterwards burns the whole budget.
+                    if Ext4Reader(url: candidate) != nil, !usableSystem(candidate) {
+                        problems.append("\(candidate.lastPathComponent): no system tree")
+                        continue
+                    }
                     try writeSystemImage(candidate, to: systemURL)
                     guard usableSystem(systemURL) else {
                         problems.append("\(candidate.lastPathComponent): no system tree after conversion")
@@ -348,6 +354,15 @@ final class FirmwareImporter {
         var pendingArchives: [URL] = []
         var compressed: [URL] = []
 
+        // Radio, modem and bootloader images are flashed to their own partitions; scanning them for
+        // a system tree costs minutes per gigabyte and never finds one.
+        let peripheralTokens = ["radio", "modem", "bootloader", "aboot", "sbl", "rpm", "tz",
+                                "hyp", "dsp", "mba", "efs", "persist", "param", "misc", "cache"]
+        func isPeripheral(_ url: URL) -> Bool {
+            let name = url.lastPathComponent.lowercased()
+            return peripheralTokens.contains { name.contains($0) }
+        }
+
         func score(_ url: URL) -> Int {
             let name = url.lastPathComponent.lowercased()
             var value = 0
@@ -440,7 +455,10 @@ final class FirmwareImporter {
                     pendingArchives.append(entry)
                     continue
                 }
-                if looksLikeImage(entry) { addCandidate(entry); continue }
+                if looksLikeImage(entry) {
+                    if !isPeripheral(entry) { addCandidate(entry) }
+                    continue
+                }
                 // Sparse chunk sets: system.img.0, system.img.1 … are one image.
                 if name.range(of: #"\.img\.\d+$"#, options: .regularExpression) != nil {
                     if let merged = try? mergeSparseChunks(entry, into: dir) { addCandidate(merged) }

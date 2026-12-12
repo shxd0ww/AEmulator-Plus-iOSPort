@@ -91,16 +91,51 @@ final class ErofsReader: ReadableFileSystem {
         read(at: UInt64(block) * UInt64(sb.blockSize), count: sb.blockSize)
     }
 
-    private func fileData(_ inode: Inode) throws -> [UInt8] {
+    /// Bytes of a file kept in the metadata block right after the inode.
+    private func inlineStart(_ inode: Inode) -> UInt64 {
+        let place = location(of: inode.nid)
+        return place.block * UInt64(sb.blockSize)
+            + UInt64(place.offset + inode.inodeSize + inode.xattrSize)
+    }
+
+    /// How many trailing bytes of a `FLAT_INLINE` file sit inline. Small files are inline whole;
+    /// larger ones keep their head blocks at `raw_blkaddr` and only the last partial block here.
+    private func inlineTail(_ inode: Inode) -> Int {
+        let size = Int(inode.size)
+        let capacity = sb.blockSize - (inode.inodeOffset + inode.inodeSize + inode.xattrSize)
+        if size <= capacity { return size }
+        let tail = size % sb.blockSize
+        return tail == 0 ? sb.blockSize : tail
+    }
+
+    private func readRange(_ inode: Inode, offset: Int, count: Int) throws -> [UInt8] {
+        guard count > 0, offset < Int(inode.size) else { return [] }
+        let want = min(count, Int(inode.size) - offset)
         switch inode.layout {
         case 0: // flat plain
-            let start = UInt64(inode.rawBlock) * UInt64(sb.blockSize)
-            return Array(read(at: start, count: Int(inode.size)).prefix(Int(inode.size)))
+            return read(at: UInt64(inode.rawBlock) * UInt64(sb.blockSize) + UInt64(offset), count: want)
         case 2: // flat inline
-            let place = location(of: inode.nid)
-            let start = place.block * UInt64(sb.blockSize)
-                + UInt64(place.offset + inode.inodeSize + inode.xattrSize)
-            return Array(read(at: start, count: Int(inode.size)).prefix(Int(inode.size)))
+            let tail = inlineTail(inode)
+            let head = Int(inode.size) - tail
+            if offset < head {
+                let take = min(want, head - offset)
+                return read(at: UInt64(inode.rawBlock) * UInt64(sb.blockSize) + UInt64(offset),
+                            count: take)
+            }
+            let inner = offset - head
+            return read(at: inlineStart(inode) + UInt64(inner), count: min(want, tail - inner))
+        case 1, 3:
+            throw FsError.unsupported("erofs compressed image (layout \(inode.layout)); "
+                + "unpack with `fsck.erofs` or use an uncompressed image")
+        default:
+            throw FsError.unsupported("erofs layout \(inode.layout)")
+        }
+    }
+
+    private func fileData(_ inode: Inode) throws -> [UInt8] {
+        switch inode.layout {
+        case 0, 2:
+            return try readRange(inode, offset: 0, count: Int(inode.size))
         case 1, 3:
             throw FsError.unsupported("erofs compressed image (layout \(inode.layout)); "
                 + "unpack with `fsck.erofs` or use an uncompressed image")
@@ -126,7 +161,7 @@ final class ErofsReader: ReadableFileSystem {
             var slots: [(nid: UInt64, nameOffset: Int, type: UInt8)] = []
             var pos = 0
             // The dirent array ends where the first name begins; names follow it in order.
-            let limit = block.count >= 12 ? Int(block.u16(at: 8)) : block.count
+            let limit = block.count >= 12 ? min(Int(block.u16(at: 8)), block.count) : block.count
             while pos + 12 <= limit {
                 let nid = block.u64(at: pos)
                 let nameOffset = Int(block.u16(at: pos + 8))
@@ -186,8 +221,17 @@ final class ErofsReader: ReadableFileSystem {
 
     func copyFile(_ path: String, to destination: URL, progress: ((Int64) -> Void)?) throws {
         let current = try resolve(path)
-        let data = try fileData(current)
-        try Data(data).write(to: destination)
-        progress?(Int64(data.count))
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        let size = Int(current.size)
+        var written = 0
+        while written < size {
+            let bytes = try readRange(current, offset: written, count: min(size - written, 4 << 20))
+            guard !bytes.isEmpty else { throw FsError.corrupt("short read at \(written) of \(path)") }
+            try output.write(contentsOf: Data(bytes))
+            written += bytes.count
+            progress?(Int64(written))
+        }
     }
 }

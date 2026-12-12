@@ -119,9 +119,9 @@ final class LzmaOutput {
     private(set) var total: Int = 0
     private var base: Int = 0
     private var buffer: [UInt8] = []
-    private let dictSize: Int
+    private(set) var dictSize: Int
     private let sink: (UnsafePointer<UInt8>, Int) -> Void
-    private let flushThreshold: Int
+    private var flushThreshold: Int
 
     init(dictSize: Int, sink: @escaping (UnsafePointer<UInt8>, Int) -> Void) {
         self.dictSize = max(dictSize, 1)
@@ -130,8 +130,21 @@ final class LzmaOutput {
         buffer.reserveCapacity(min(flushThreshold, 64 << 20))
     }
 
+    /// The window has to hold everything a match may reach back to, so it follows the dictionary
+    /// size in the stream's properties rather than the size guessed before the first chunk.
+    func reserveDictionary(_ size: Int) {
+        guard size > dictSize else { return }
+        dictSize = min(size, 512 << 20)
+        flushThreshold = max(dictSize + (1 << 20), 8 << 20)
+    }
+
+    /// Bytes still held in memory; a match farther back than this cannot be rebuilt.
+    var retained: Int { total - base }
+
     @inline(__always) func byte(at absolute: Int) -> UInt8 {
-        buffer[absolute - base]
+        let index = absolute - base
+        guard index >= 0 else { return 0 }
+        return buffer[index < buffer.count ? index : buffer.count - 1]
     }
 
     @inline(__always) func append(_ byte: UInt8) {
@@ -234,6 +247,13 @@ final class LzmaDecoder {
         resetModels()
     }
 
+    /// LZMA2 properties encode the dictionary size: 2 MiB to 1.5 GiB in 2^n / 3*2^n steps.
+    static func dictionarySize(from byte: UInt8) -> Int {
+        let value = Int(byte)
+        if value < 40 { return (2 | (value & 1)) << (value / 2 + 11) }
+        return Int(UInt32.max)
+    }
+
     static func properties(from byte: UInt8) -> (lc: Int, lp: Int, pb: Int) {
         let value = Int(byte)
         return (value % 9, (value / 9) % 5, value / 45)
@@ -241,6 +261,14 @@ final class LzmaDecoder {
 
     /// Drops the dictionary state (an LZMA2 dictionary reset).
     func resetDictionary() {
+        resetState()
+        dictBase = out.total
+    }
+
+    /// An LZMA2 state reset: the models, the state machine and the rep distances all start over.
+    /// The dictionary itself survives, so `dictBase` stays where it was.
+    func resetState() {
+        resetModels()
         state = 0
         rep0 = 0
         rep1 = 0
@@ -248,13 +276,8 @@ final class LzmaDecoder {
         rep3 = 0
     }
 
-    func resetState() {
-        state = 0
-        rep0 = 0
-        rep1 = 0
-        rep2 = 0
-        rep3 = 0
-    }
+    /// Where the live dictionary starts; a match may not reach behind it.
+    private(set) var dictBase = 0
 
     private func decodeLength(_ rd: inout RangeDecoder, choice: inout [UInt16], choice2: inout [UInt16],
                               low: inout [UInt16], mid: inout [UInt16], high: inout [UInt16],
@@ -305,7 +328,9 @@ final class LzmaDecoder {
                 if rd.decodeBit(&isRepG0[state]) == 0 {
                     if rd.decodeBit(&isRep0Long[(state << 4) + posState]) == 0 {
                         state = state < 7 ? 9 : 11
-                        guard rep0 < out.total else { throw LzmaError.corrupt("short rep out of range") }
+                        guard rep0 < min(out.retained, out.total - dictBase) else {
+                            throw LzmaError.corrupt("short rep out of range")
+                        }
                         out.append(out.byte(at: out.total - rep0 - 1))
                         remaining -= 1
                         continue
@@ -356,7 +381,9 @@ final class LzmaDecoder {
                 if rep0 == 0xFFFF_FFFF { return }
             }
 
-            guard rep0 < out.total else { throw LzmaError.corrupt("distance out of range") }
+            guard rep0 < min(out.retained, out.total - dictBase) else {
+                throw LzmaError.corrupt("distance out of range")
+            }
             var count = min(length, remaining)
             while count > 0 {
                 out.append(out.byte(at: out.total - rep0 - 1))
@@ -401,12 +428,13 @@ enum Lzma2 {
             let resetMode = Int((control >> 5) & 0x03)
             if resetMode >= 2 {
                 guard index < input.count else { throw LzmaError.corrupt("missing properties") }
-                let props = LzmaDecoder.properties(from: input[index])
+                let propertyByte = input[index]
+                let props = LzmaDecoder.properties(from: propertyByte)
+                output.reserveDictionary(LzmaDecoder.dictionarySize(from: propertyByte))
                 index += 1
                 decoder.setProperties(lc: props.lc, lp: props.lp, pb: props.pb)
-            } else if resetMode == 1 {
-                decoder.resetState()
             }
+            if resetMode >= 1 { decoder.resetState() }
             if resetMode == 3 { decoder.resetDictionary() }
             guard index + packSize <= input.count else { throw LzmaError.corrupt("truncated chunk") }
             var chunk = Array(input[index..<(index + packSize)])

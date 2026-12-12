@@ -108,58 +108,131 @@ enum OtaPayload {
             source = newDat
         }
         defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
+        guard let writer = ImageWriter(url: output) else { throw ImportError.io("cannot create \(output.path)") }
+
+        // Some OTAs ship a complete filesystem in system.new.dat and keep the transfer list as
+        // release metadata only; writing the list over it would shred the image.
+        let probe = (try? FileHandle(forReadingFrom: source)).flatMap { handle -> Data? in
+            defer { try? handle.close() }
+            return try? handle.read(upToCount: 8192)
+        } ?? Data()
+        let sourceKind = ImageFormats.kind(of: probe)
+        if [.ext4, .erofs, .sparse, .f2fs, .squashfs, .cramfs].contains(sourceKind) {
+            if let handle = try? FileHandle(forReadingFrom: source) {
+                defer { try? handle.close() }
+                while let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty {
+                    try writer.write(chunk)
+                    progress(min(1.0, Double(writer.position) / Double(max(1, fileSize(source)))))
+                }
+                try writer.finish()
+                return writer.position
+            }
+        }
 
         let commands = try String(contentsOf: transferList, encoding: .utf8)
-            .split(separator: "\n").map(String.init)
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
         guard let input = try? FileHandle(forReadingFrom: source) else {
             throw ImportError.io("cannot read \(source.lastPathComponent)")
         }
         defer { try? input.close() }
-        guard let writer = ImageWriter(url: output) else { throw ImportError.io("cannot create \(output.path)") }
 
-        var sourceOffset: UInt64 = 0
-        var totalNewBlocks = 0
-        for line in commands {
-            let parts = line.split(separator: " ")
-            if parts.count == 2, parts[0] == "new" { totalNewBlocks += Int(parts[1]) ?? 0 }
-        }
-        var doneBlocks = 0
         let block = 4096
+        // Version 1 lists a "start len" pair per line and addresses the output directly. Version 2
+        // and later write "<command> <count> <block,block,...>" where every listed block takes the
+        // next run of blocks from the source, so the list is the destination, not the position.
+        guard let version = Int(commands.first ?? "1") else {
+            throw ImportError.corrupt("transfer list version of \(transferList.lastPathComponent)")
+        }
+        let totalBlocks = commands.count > 1 ? (Int(commands[1]) ?? 0) : 0
 
-        for line in commands {
+        if version == 1 {
+            for line in commands.dropFirst() {
+                let numbers = line.split(separator: " ").compactMap { Int($0) }
+                guard numbers.count >= 2 else { continue }
+                try writer.seek(to: Int64(numbers[0]) * Int64(block))
+                try copy(input, to: writer, bytes: numbers[1] * block)
+            }
+            try writer.finish()
+            return writer.position
+        }
+
+        struct Command {
+            let name: String
+            let blocks: [Int]
+        }
+        var parsed: [Command] = []
+        var zeroed = Set<Int>()
+        for line in commands.dropFirst(2) {
             let parts = line.split(separator: " ").map(String.init)
-            if parts.isEmpty { continue }
+            guard parts.count >= 2 else { continue }
+            let numbers = parts[1].split(separator: ",").compactMap { Int($0) }
+            guard let count = numbers.first, count >= 0 else { continue }
+            var blocks = Array(numbers.dropFirst().prefix(count))
+            if blocks.isEmpty && count > 0 { blocks = [] }
             switch parts[0] {
-            case "new", "zero", "erase":
-                guard parts.count == 2, let count = Int(parts[1]) else { continue }
-                let bytes = count * block
-                if parts[0] == "new" {
-                    var remaining = bytes
-                    while remaining > 0 {
-                        let chunk = min(remaining, 4 << 20)
-                        try input.seek(toOffset: sourceOffset)
-                        guard let data = try input.read(upToCount: chunk), !data.isEmpty else {
-                            throw ImportError.corrupt("system.new.dat is shorter than its transfer list")
-                        }
-                        try writer.write(data)
-                        sourceOffset += UInt64(data.count)
-                        remaining -= data.count
-                    }
-                } else {
-                    writer.skip(bytes)
-                }
-                doneBlocks += count
-                progress(min(1.0, Double(doneBlocks) / Double(max(1, totalNewBlocks))))
+            case "new":
+                parsed.append(Command(name: "new", blocks: blocks))
+            case "zero", "erase":
+                zeroed.formUnion(blocks)
             default:
-                if parts.count == 2, let start = Int(parts[0]), let length = Int(parts[1]) {
-                    // "start,len" ranges describe the final layout; the new/zero commands already emitted them
-                    _ = start
-                    _ = length
-                }
+                break
             }
         }
+
+        var sourceOffset: UInt64 = 0
+        var done = 0
+        let total = max(1, parsed.reduce(0) { $0 + $1.blocks.count })
+        for command in parsed {
+            var index = 0
+            while index < command.blocks.count {
+                if zeroed.contains(command.blocks[index]) {
+                    sourceOffset += UInt64(block)
+                    index += 1
+                    done += 1
+                    continue
+                }
+                // Consecutive destination blocks become one write.
+                var run = 1
+                while index + run < command.blocks.count,
+                      command.blocks[index + run] == command.blocks[index] + run,
+                      !zeroed.contains(command.blocks[index + run]) {
+                    run += 1
+                }
+                try writer.seek(to: Int64(command.blocks[index]) * Int64(block))
+                try input.seek(toOffset: sourceOffset)
+                var remaining = run * block
+                while remaining > 0 {
+                    guard let chunk = try input.read(upToCount: min(remaining, 4 << 20)), !chunk.isEmpty else {
+                        throw ImportError.corrupt("system.new.dat is shorter than its transfer list")
+                    }
+                    try writer.write(chunk)
+                    remaining -= chunk.count
+                }
+                sourceOffset += UInt64(run * block)
+                index += run
+                done += run
+                progress(min(1.0, Double(done) / Double(total)))
+            }
+        }
+        if totalBlocks > 0 { try writer.truncate(to: Int64(totalBlocks) * Int64(block)) }
         try writer.finish()
         return writer.position
+    }
+
+    private static func copy(_ input: FileHandle, to writer: ImageWriter, bytes: Int) throws {
+        var remaining = bytes
+        while remaining > 0 {
+            guard let chunk = try input.read(upToCount: min(remaining, 4 << 20)), !chunk.isEmpty else {
+                throw ImportError.corrupt("system.new.dat is shorter than its transfer list")
+            }
+            try writer.write(chunk)
+            remaining -= chunk.count
+        }
+    }
+
+    private static func fileSize(_ url: URL) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
     }
 }
 

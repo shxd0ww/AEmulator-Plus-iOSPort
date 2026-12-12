@@ -98,11 +98,16 @@ final class Ext4Builder {
         }
 
         let inodeTableBlocks = (inodesPerGroup * inodeSize + blockSize - 1) / blockSize
+        // A group carries one inode table of `inodesPerGroup` entries, so the group count has to
+        // satisfy the file count as well as the data size — an image with more files than inodes
+        // would otherwise be built with an inode table that cannot describe them.
         var groups = 1
-        while true {
+        while groups < 65_536 {
             let gdt = (groups * 32 + blockSize - 1) / blockSize
             let meta = 1 + gdt + 2 + inodeTableBlocks
-            if groups * (blocksPerGroup - meta) >= dataBlocks + 16 { break }
+            let dataFits = groups * (blocksPerGroup - meta) >= dataBlocks + 16
+            let inodesFit = Int(nextInode) <= groups * inodesPerGroup
+            if dataFits && inodesFit { break }
             groups += 1
         }
         let gdtBlocks = (groups * 32 + blockSize - 1) / blockSize

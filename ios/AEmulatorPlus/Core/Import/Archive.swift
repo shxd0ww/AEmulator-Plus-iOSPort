@@ -144,12 +144,26 @@ final class ImageWriter {
         position += Int64(count)
     }
 
+    /// Moves the sparse cursor; used by transfer lists that address output blocks directly.
+    func seek(to offset: Int64) {
+        position = offset
+    }
+
     /// Absolute write for metadata blocks (does not advance the sparse position).
     func write(_ data: Data, at offset: Int64) throws {
         try handle.seek(toOffset: UInt64(offset))
         try handle.write(contentsOf: data)
         if offset + Int64(data.count) > lastWrite { lastWrite = offset + Int64(data.count) }
         if offset + Int64(data.count) > position { position = offset + Int64(data.count) }
+    }
+
+    /// Extends the image to the full partition size so a filesystem that expects trailing space
+    /// (ext4 group tables, sparse tails) still mounts.
+    func truncate(to size: Int64) throws {
+        guard size > max(position, lastWrite) else { return }
+        try handle.truncate(atOffset: UInt64(size))
+        position = size
+        lastWrite = size
     }
 
     func finish() throws {
@@ -259,15 +273,13 @@ final class ZipArchive {
         entries.first { $0.name == name || $0.name == "system/" + name }
     }
 
-    /// Streams one entry into `output`.
+    /// Streams one entry into `output`. One handle per entry: reopening per chunk turns a large
+    /// member into thousands of open/write/close cycles.
     func extract(_ entry: ZipEntry, to output: URL) throws {
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: output)
+        defer { try? handle.close() }
         try extract(entry) { chunk in
-            if !FileManager.default.fileExists(atPath: output.path) {
-                FileManager.default.createFile(atPath: output.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: output)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
             try handle.write(contentsOf: chunk)
         }
     }
