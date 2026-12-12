@@ -67,8 +67,10 @@ enum OtaPayload {
     static func rebuild(newDat: URL, transferList: URL, output: URL, progress: (Double) -> Void) throws -> Int64 {
         let source: URL
         var temporary: URL? = nil
-        let head = (try? FileHandle(forReadingFrom: newDat))?.read(upToCount: 4).map { [UInt8]($0) } ?? []
-        let kind = ImageFormats.kind(of: Data(head))
+        let handle = try? FileHandle(forReadingFrom: newDat)
+        let head = (try? handle?.read(upToCount: 8192)) ?? nil
+        try? handle?.close()
+        let kind = ImageFormats.kind(of: head ?? Data())
         if kind == .brotli || newDat.pathExtension == "br" {
             let raw = newDat.deletingPathExtension()
             let result = raw.path.withCString { output in
