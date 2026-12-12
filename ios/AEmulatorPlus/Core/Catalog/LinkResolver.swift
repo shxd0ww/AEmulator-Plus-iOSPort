@@ -175,7 +175,7 @@ enum LinkResolver {
         case .mediaFire:
             return LinkResolution(url: try await scrape(url, patterns: [
                 #"(https://download[0-9]*\.mediafire\.com/[^"'<>\\ ]+)"#,
-                #"href="(https?://[^"]*mediafire\.com/file/[^"]*)"#,
+                ##"href="(https?://[^"]*mediafire\.com/file/[^"]*)"##,
             ], host: "mediafire.com"), strategy: .mediaFire, transform: .none, note: nil)
         case .androidFileHost:
             let file = try await scrape(url, patterns: [
@@ -205,13 +205,13 @@ enum LinkResolver {
             if let hosted = try await hostedLink(on: url) { return hosted }
             let file = try await scrape(url, patterns: [
                 #"(https://[^"'<>\\ ]*xdaforums\.com/attachments/[^"'<>\\ ]+)"#,
-                #"href="(https?://[^"]+\.(?:zip|tar\.md5|img|bin|7z|rar|gz))""#,
+                ##"href="(https?://[^"]+\.(?:zip|tar\.md5|img|bin|7z|rar|gz))""##,
             ], host: "xdaforums.com")
             return LinkResolution(url: file, strategy: .xdaThread, transform: .none, note: nil)
         case .blogPage, .htmlScrape:
             if let hosted = try await hostedLink(on: url) { return hosted }
             let file = try await scrape(url, patterns: [
-                #"href="(https?://[^"]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))""#,
+                ##"href="(https?://[^"]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))""##,
                 #"(https?://[^"'<>\\ ]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))"#,
             ], host: url.host ?? "")
             return LinkResolution(url: file, strategy: strategy(for: url), transform: .none, note: nil)
@@ -402,13 +402,13 @@ enum LinkResolver {
 
     /// Hosts a page can hand the download to, in the order they are tried.
     static let fileHostPatterns: [String] = [
-        #"href="(https?://pixeldrain\.com/u/[A-Za-z0-9]+)""#,
-        #"href="(https?://mega\.nz/file/[^"#]+#[^"]+)""#,
-        #"href="(https?://(?:www\.)?mediafire\.com/(?:file|download)/[^"]+)""#,
-        #"href="(https?://drive\.google\.com/file/d/[^"]+)""#,
-        #"href="(https?://(?:www\.)?androidfilehost\.com/\?fid=[0-9]+)""#,
-        #"href="(https?://(?:www\.)?sourceforge\.net/projects/[^"]+/download)""#,
-        #"href="(https?://archive\.org/download/[^"]+)""#,
+        ##"href="(https?://pixeldrain\.com/u/[A-Za-z0-9]+)""##,
+        ##"href="(https?://mega\.nz/file/[^"#]+#[^"]+)""##,
+        ##"href="(https?://(?:www\.)?mediafire\.com/(?:file|download)/[^"]+)""##,
+        ##"href="(https?://drive\.google\.com/file/d/[^"]+)""##,
+        ##"href="(https?://(?:www\.)?androidfilehost\.com/\?fid=[0-9]+)""##,
+        ##"href="(https?://(?:www\.)?sourceforge\.net/projects/[^"]+/download)""##,
+        ##"href="(https?://archive\.org/download/[^"]+)""##,
     ]
 
     /// The first file-host link on a page that resolves to a file. The page is fetched with a
