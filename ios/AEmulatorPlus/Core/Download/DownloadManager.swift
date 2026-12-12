@@ -55,6 +55,8 @@ final class DownloadItem: ObservableObject, Identifiable {
     let romId: String
     var transform: DownloadTransform = .none
     var attempts: Int = 0
+    /// Set only when the user taps cancel; every other -999 is retried instead of shown.
+    var cancelledByUser = false
 
     @Published var received: Int64 = 0
     @Published var total: Int64 = 0
@@ -223,6 +225,7 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func cancel(_ item: DownloadItem) {
+        item.cancelledByUser = true
         item.task?.cancel()
         publish { item.phase = .failed(L("cancel")) }
         persist()
@@ -263,7 +266,9 @@ final class DownloadManager: NSObject, ObservableObject {
         } else {
             var request = URLRequest(url: item.url, cachePolicy: .reloadIgnoringLocalCacheData,
                                      timeoutInterval: 60)
-            request.setValue("AEmulator-Plus-iOS/1.0", forHTTPHeaderField: "User-Agent")
+            request.setValue(HttpSession.userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("*/*", forHTTPHeaderField: "Accept")
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             task = session.downloadTask(with: request)
         }
         item.task = task
@@ -430,11 +435,18 @@ extension DownloadManager: URLSessionDownloadDelegate {
             persist()
         } else if !item.phase.isFailed {
             // A dropped connection is retried a few times before the failure is shown.
-            if item.attempts < 3, (ns.domain == NSURLErrorDomain), ns.code != NSURLErrorCancelled {
+            // -999 is what iOS reports when a task is torn down by the system (suspension, a
+            // connection reset, a delegate that cancelled a body). Unless the user asked for it,
+            // that is a retryable interruption, not an answer.
+            let userAsked = item.cancelledByUser
+            let retryable = !userAsked && (ns.domain == NSURLErrorDomain)
+            if retryable, item.attempts < 5 {
                 item.attempts += 1
                 publish { item.phase = .queued }
                 let delay = Double(item.attempts) * 2
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.enqueue(item) }
+            } else if ns.code == NSURLErrorCancelled, !userAsked {
+                fail(item, message: TransferError.cancelled(item.url).localizedDescription)
             } else {
                 fail(item, message: message(for: error))
             }

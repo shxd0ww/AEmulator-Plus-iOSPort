@@ -16,6 +16,8 @@ final class FirmwareImporter {
         var bootImage: URL?
         var transferList: URL?
         var newDat: URL?
+        /// Every file that could be the system partition, best first.
+        var systemCandidates: [URL] = []
         var props: [String: String] = [:]
         var warnings: [String] = []
         var container = ""
@@ -77,11 +79,33 @@ final class FirmwareImporter {
             try OtaPayload.rebuild(newDat: dat, transferList: list, output: systemURL) { value in
                 progress(L("import_running"), 0.25 + value * 0.5)
             }
-        } else if let image = candidates.systemImage {
+        } else if !candidates.systemCandidates.isEmpty {
             progress(L("import_running"), 0.35)
-            try writeSystemImage(image, to: systemURL)
+            var problems: [String] = []
+            var wrote = false
+            for candidate in candidates.systemCandidates {
+                do {
+                    try writeSystemImage(candidate, to: systemURL)
+                    guard usableSystem(systemURL) else {
+                        problems.append("\(candidate.lastPathComponent): no system tree after conversion")
+                        continue
+                    }
+                    wrote = true
+                    break
+                } catch {
+                    problems.append("\(candidate.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            guard wrote else {
+                throw ImportError.unsupported("none of the \(candidates.systemCandidates.count) system images in "
+                                              + "\(url.lastPathComponent) could be used — " + problems.joined(separator: "; "))
+            }
         } else {
-            throw ImportError.unsupported("no system partition found in the archive")
+            let head = headOfFile(url, count: 8192) ?? Data()
+            throw ImportError.unsupported("\(ImageFormats.describe(name: url.lastPathComponent, head: head)) with no "
+                                          + "system partition inside: tried zip, tar, 7z, rar, gzip, xz, lz4, bzip2, "
+                                          + "brotli, cpio, sparse, ext4, EROFS, F2FS, SquashFS, CramFS, YAFFS2, "
+                                          + "super, payload.bin and a plain system/ tree")
         }
 
         if let boot = candidates.bootImage {
@@ -318,81 +342,200 @@ final class FirmwareImporter {
             return result
         }
 
-        // scan the unpacked directory (one level deep for archives inside archives)
+        // Walk everything that was unpacked, by content. A system partition is whatever holds a
+        // system tree (build.prop / framework / bin), whatever the file is called, and the deepest
+        // nested archive is opened like the first one — the Android importer goes eight levels in.
         var pendingArchives: [URL] = []
+        var compressed: [URL] = []
+
+        func score(_ url: URL) -> Int {
+            let name = url.lastPathComponent.lowercased()
+            var value = 0
+            if name.contains("system") { value += 100 }
+            if name.contains("super") { value += 40 }
+            if name.contains("vendor") || name.contains("product") || name.contains("odm") { value -= 60 }
+            if name.contains("boot") || name.contains("recovery") { value -= 80 }
+            if name.hasSuffix("_b") || name.contains("_b.") { value -= 10 }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            value += min(30, size / (50 << 20))
+            return value
+        }
+
+        func addCandidate(_ url: URL) {
+            if !result.systemCandidates.contains(url) { result.systemCandidates.append(url) }
+        }
+
+        func isSystemTree(_ dir: URL) -> Bool {
+            let fm = fileManager
+            if fm.fileExists(atPath: dir.appendingPathComponent("build.prop").path) { return true }
+            let markers = ["framework", "bin", "app", "priv-app", "javalib"]
+            let present = markers.filter { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
+            if present.contains("framework") && !present.isEmpty { return true }
+            return present.count >= 2
+        }
+
+        func looksLikeImage(_ url: URL) -> Bool {
+            guard let head = headOfFile(url, count: 8192) else { return false }
+            let kind = ImageFormats.kind(of: head)
+            if kind == .sparse || kind == .ext4 || kind == .erofs || kind == .f2fs || kind == .squashfs
+                || kind == .cramfs || kind == .superLp { return true }
+            return Yaffs2Reader.looksLikeYaffs(url)
+        }
+
         func scan(_ dir: URL, level: Int) throws {
-            let entries = try fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])
+            let entries = try fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])
             for entry in entries {
                 let name = entry.lastPathComponent.lowercased()
                 let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
                 if isDirectory {
-                    if name == "system", result.systemTree == nil,
-                       fileManager.fileExists(atPath: entry.appendingPathComponent("build.prop").path)
-                        || fileManager.fileExists(atPath: entry.appendingPathComponent("app").path)
-                        || fileManager.fileExists(atPath: entry.appendingPathComponent("framework").path) {
-                        result.systemTree = entry
-                    } else if level < 2 {
+                    if name == "system" || isSystemTree(entry) {
+                        if result.systemTree == nil { result.systemTree = entry }
+                    } else if level < 6 {
                         try scan(entry, level: level + 1)
                     }
                     continue
                 }
-                if name == "system.img" || name == "system.img.ext4" || name == "system.ext4" {
-                    if result.systemImage == nil { result.systemImage = entry }
-                } else if name == "payload.bin" {
-                    if result.systemImage == nil {
-                        try extractPayload(entry, into: dir, result: &result)
-                    }
-                } else if name == "super.img" || name == "super_empty.img" {
-                    if result.systemImage == nil {
-                        try extractSuper(entry, into: dir, result: &result)
-                    }
-                } else if name.hasSuffix(".sfs") {
-                    if result.systemTree == nil, let fs = FileSystemFactory.open(entry) {
-                        let tree = dir.appendingPathComponent("sfs-tree")
-                        try fs.extract(to: tree) { _, _ in }
-                        result.systemTree = tree
-                        result.partitions.append(.init(name: entry.lastPathComponent,
-                                                       bytes: fs.byteCount, filesystem: fs.kind))
-                    }
-                } else if name.hasSuffix(".sin") && result.systemImage == nil {
-                    let out = dir.appendingPathComponent("sin-system.img")
-                    if (try? SinImage.extractSystem(from: entry, to: out)) == true {
-                        result.systemImage = out
-                    }
-                } else if name == "system.transfer.list" {
-                    result.transferList = entry
-                } else if name == "system.new.dat" || name == "system.new.dat.br" {
-                    result.newDat = entry
-                } else if name == "boot.img" {
+                if name == "payload.bin" {
+                    if result.systemImage == nil { try? extractPayload(entry, into: dir, result: &result) }
+                    continue
+                }
+                if name == "super.img" || name == "super_empty.img" || (name.hasPrefix("super") && name.hasSuffix(".img")) {
+                    if result.systemImage == nil { try? extractSuper(entry, into: dir, result: &result) }
+                    continue
+                }
+                if name == "system.transfer.list" { result.transferList = entry; continue }
+                if name.hasPrefix("system.new.dat") { result.newDat = entry; continue }
+                if name == "boot.img" || name == "recovery.img" {
                     if result.bootImage == nil { result.bootImage = entry }
-                } else if name == "recovery.img", result.bootImage == nil {
-                    result.bootImage = entry
-                } else if name == "build.prop" && result.props.isEmpty {
+                    continue
+                }
+                if name == "build.prop" && result.props.isEmpty {
                     if let data = try? Data(contentsOf: entry) { result.props = BuildProp.parse(data) }
-                } else if ["zip", "tar", "md5", "tgz", "gz", "ftf"].contains(entry.pathExtension.lowercased()) && level < 2 {
+                    continue
+                }
+                if name.hasSuffix(".sin") && result.systemImage == nil {
+                    let out = dir.appendingPathComponent("sin-system.img")
+                    if (try? SinImage.extractSystem(from: entry, to: out)) == true { addCandidate(out) }
+                    continue
+                }
+                if name.hasSuffix(".sfs"), result.systemTree == nil, let fs = FileSystemFactory.open(entry) {
+                    let tree = dir.appendingPathComponent("sfs-tree")
+                    try fs.extract(to: tree) { _, _ in }
+                    result.systemTree = tree
+                    result.partitions.append(.init(name: entry.lastPathComponent, bytes: fs.byteCount, filesystem: fs.kind))
+                    continue
+                }
+                let size = (try? entry.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                guard size > 0 else { continue }
+                let head = headOfFile(entry, count: 8192) ?? Data()
+                let kind = ImageFormats.kind(of: head)
+                // A compressed image is unpacked and probed again: system.img.lz4, .gz, .xz, .bz2,
+                // .zst and .br are the same image as their plain form.
+                if ImageFormats.compressed.contains(kind), size > (1 << 20) {
+                    compressed.append(entry)
+                    continue
+                }
+                if ["zip", "tar", "7z", "rar", "md5", "tgz", "gz", "xz", "lz4", "bz2", "ftf", "win"].contains(entry.pathExtension.lowercased()),
+                   level < 6 {
                     pendingArchives.append(entry)
-                } else if name.hasSuffix(".img") && result.systemImage == nil {
-                    if let head = headOfFile(entry, count: 4096) {
-                        if AndroidSparse.isRawExt4(head) || AndroidSparse.isSparse(head) {
-                            result.systemImage = entry
-                        }
-                    }
+                    continue
+                }
+                if looksLikeImage(entry) { addCandidate(entry); continue }
+                // Sparse chunk sets: system.img.0, system.img.1 … are one image.
+                if name.range(of: #"\.img\.\d+$"#, options: .regularExpression) != nil {
+                    if let merged = try? mergeSparseChunks(entry, into: dir) { addCandidate(merged) }
                 }
             }
         }
+
         try scan(directory, level: 0)
+
+        for file in compressed {
+            if let raw = try? decompressImage(file, into: directory) {
+                if looksLikeImage(raw) { addCandidate(raw) }
+                else if let archive = TarArchive(url: raw) { try? archive.extractAll(to: directory) }
+            }
+        }
         for archive in pendingArchives {
             let nested = directory.appendingPathComponent("nested-\(UUID().uuidString.prefix(6))")
-            var inner = try collect(from: archive, into: nested, depth: depth + 1, warnings: &result.warnings)
+            guard let inner = try? collect(from: archive, into: nested, depth: depth + 1, warnings: &result.warnings) else { continue }
             if result.systemImage == nil { result.systemImage = inner.systemImage }
             if result.systemTree == nil { result.systemTree = inner.systemTree }
             if result.bootImage == nil { result.bootImage = inner.bootImage }
             if result.transferList == nil { result.transferList = inner.transferList }
             if result.newDat == nil { result.newDat = inner.newDat }
             if result.props.isEmpty { result.props = inner.props }
-            inner.warnings.removeAll()
+            result.systemCandidates.append(contentsOf: inner.systemCandidates)
         }
+        if let image = result.systemImage, !result.systemCandidates.contains(image) {
+            result.systemCandidates.append(image)
+        }
+        result.systemCandidates.sort { score($0) > score($1) }
+        if result.systemImage == nil, let best = result.systemCandidates.first { result.systemImage = best }
         return result
+    }
+
+    /// Unpacks a compressed image (system.img.lz4 / .gz / .xz / .bz2 / .br) next to it.
+    private func decompressImage(_ url: URL, into directory: URL) throws -> URL {
+        let head = headOfFile(url, count: 8192) ?? Data()
+        let kind = ImageFormats.kind(of: head)
+        var name = url.lastPathComponent
+        for suffix in [".gz", ".xz", ".lz4", ".bz2", ".br"] where name.lowercased().hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count))
+        }
+        let out = directory.appendingPathComponent((name.isEmpty ? "image" : name) + ".raw")
+        try? fileManager.removeItem(at: out)
+        switch kind {
+        case .gzip:
+            try Gzip.decompress(url, to: out)
+        case .xz, .lzma:
+            try decompress(url, to: out) { data, sink in try Xz.decompress(data, sink: sink) }
+        case .lz4, .lz4Legacy:
+            try decompress(url, to: out) { data, sink in try Lz4.decompress(data, sink: sink) }
+        case .bzip2:
+            try decompress(url, to: out) { data, sink in try Bzip2.decompress(data, sink: sink) }
+        case .brotli:
+            let result = out.path.withCString { output in
+                url.path.withCString { input in aemu_brotli_decompress_file(input, output) }
+            }
+            guard result == 0 else { throw ImportError.corrupt("brotli image \(url.lastPathComponent)") }
+        case .zstd:
+            throw ImportError.unsupported("\(url.lastPathComponent) is zstd-compressed; no zstd decoder is linked in")
+        default:
+            throw ImportError.unsupported("\(url.lastPathComponent) is not compressed")
+        }
+        return out
+    }
+
+    /// `system.img.0`, `system.img.1` … are the chunks of one image, in numeric order.
+    private func mergeSparseChunks(_ first: URL, into directory: URL) throws -> URL {
+        let base = first.lastPathComponent
+        guard let dot = base.lastIndex(of: ".") else { throw ImportError.corrupt("chunk set \(base)") }
+        let prefix = String(base[base.startIndex..<dot])
+        let siblings = (try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))
+            .filter { $0.lastPathComponent.hasPrefix(prefix + ".") }
+            .sorted { a, b in
+                let x = Int(a.pathExtension) ?? 0, y = Int(b.pathExtension) ?? 0
+                return x < y
+            }
+        let out = directory.appendingPathComponent(prefix + ".merged.img")
+        try? fileManager.removeItem(at: out)
+        guard let writer = ImageWriter(url: out) else { throw ImportError.io("cannot create \(out.lastPathComponent)") }
+        for chunk in siblings {
+            let handle = try FileHandle(forReadingFrom: chunk)
+            defer { try? handle.close() }
+            while let data = try handle.read(upToCount: 4 << 20), !data.isEmpty { try writer.write(data) }
+        }
+        try writer.finish()
+        return out
+    }
+
+    /// A written image is usable when the guest can mount it and it carries a system tree.
+    private func usableSystem(_ url: URL) -> Bool {
+        guard let reader = Ext4Reader(url: url) else { return false }
+        if reader.readFile(path: "/system/build.prop") != nil || reader.readFile(path: "/build.prop") != nil { return true }
+        return reader.inodeForPath("/system/framework") != nil || reader.inodeForPath("/system/bin") != nil
+            || reader.inodeForPath("/framework") != nil || reader.inodeForPath("/bin") != nil
     }
 
     // MARK: - OTA payload and dynamic partitions
@@ -453,13 +596,14 @@ final class FirmwareImporter {
     }
 
     private func writeSystemImage(_ source: URL, to destination: URL) throws {
-        let head = headOfFile(source, count: 4096) ?? Data()
-        if AndroidSparse.isSparse(head) {
+        let head = headOfFile(source, count: 8192) ?? Data()
+        let kind = ImageFormats.kind(of: head)
+        if kind == .sparse || AndroidSparse.isSparse(head) {
             try? fileManager.removeItem(at: destination)
             try AndroidSparse.unsparse(source, to: destination)
             return
         }
-        if AndroidSparse.isRawExt4(head) {
+        if kind == .ext4 || AndroidSparse.isRawExt4(head) {
             try? fileManager.removeItem(at: destination)
             if let writer = ImageWriter(url: destination) {
                 let handle = try FileHandle(forReadingFrom: source)
@@ -471,7 +615,20 @@ final class FirmwareImporter {
             }
             return
         }
-        throw ImportError.unsupported("not an ext4 or sparse system image")
+        // EROFS, F2FS, SquashFS, CramFS and YAFFS2 hold the same system tree; the guest mounts
+        // ext4 for /system, so the tree is read and rebuilt, the conversion the Android importer
+        // does for a SquashFS system.
+        if let reader = FileSystemFactory.open(source) {
+            let tree = staging.appendingPathComponent("fs-\(UUID().uuidString.prefix(6))")
+            try reader.extract(to: tree) { _, _ in }
+            defer { try? fileManager.removeItem(at: tree) }
+            try? fileManager.removeItem(at: destination)
+            try Ext4Builder().build(source: tree, destination: destination, volumeName: "system")
+            return
+        }
+        throw ImportError.unsupported("\(ImageFormats.describe(name: source.lastPathComponent, head: head)), "
+                                       + "which is not a system filesystem (ext4, sparse, EROFS, F2FS, SquashFS, "
+                                       + "CramFS, YAFFS2)")
     }
 
     private func makeUserdata(at url: URL, extraDirs: [String]) throws {
@@ -564,10 +721,12 @@ final class FirmwareImporter {
     }
 
     private func isPlainImage(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url), let head = try? handle.read(upToCount: 4096) else { return false }
+        guard let handle = try? FileHandle(forReadingFrom: url), let head = try? handle.read(upToCount: 8192) else { return false }
         try? handle.close()
-        let data = Data(head)
-        return AndroidSparse.isSparse(data) || AndroidSparse.isRawExt4(data)
+        let kind = ImageFormats.kind(of: head)
+        return kind == .sparse || kind == .ext4 || kind == .erofs || kind == .f2fs
+            || kind == .squashfs || kind == .cramfs || kind == .superLp || kind == .androidBoot
+            || FileSystemFactory.open(url) != nil
     }
 
     private func collectCarved(_ url: URL, into directory: URL,

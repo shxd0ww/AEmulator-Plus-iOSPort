@@ -55,86 +55,110 @@ enum FetchFailure: LocalizedError {
     }
 }
 
-/// Streams one URL to disk, resuming from the bytes already there.
-final class FileDownloader: NSObject, URLSessionDataDelegate {
-    private var handle: FileHandle?
+/// Streams one URL to disk through the shared session, resuming from the bytes already there.
+///
+/// A `downloadTask` is used rather than a `dataTask` because that is the kind a background
+/// session supports: the transfer continues while the app is suspended, and the file arrives as
+/// one temp file instead of a stream of buffers. Every failure keeps its real cause — a 403 or an
+/// HTML page is reported as such, never as the `-999` the task cancellation would produce.
+final class FileDownloader: NSObject, HttpTaskHandler {
     private var continuation: CheckedContinuation<Int64, Error>?
-    private var session: URLSession!
+    private var destination: URL?
+    private var handle: FileHandle?
+    private var resumedFrom: Int64 = 0
     private var received: Int64 = 0
     private var expected: Int64 = 0
-    private var progress: ((Int64, Int64) -> Void)?
+    private var status = 0
     private var failure: Error?
-
-    override init() {
-        super.init()
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
-        config.timeoutIntervalForResource = 60 * 60 * 8
-        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    }
+    private var progress: ((Int64, Int64) -> Void)?
 
     /// Appends to `file` when the server honours the range, restarts when it does not.
-    func download(_ url: URL, to file: URL, progress: @escaping (Int64, Int64) -> Void) async throws -> Int64 {
+    func download(_ url: URL, to file: URL, referer: URL? = nil,
+                  progress: @escaping (Int64, Int64) -> Void) async throws -> Int64 {
         let existing = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        if existing == 0 {
-            FileManager.default.createFile(atPath: file.path, contents: nil)
-        }
-        handle = try FileHandle(forWritingTo: file)
-        try handle?.seekToEnd()
+        if existing == 0 { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        destination = file
+        resumedFrom = existing
         received = existing
         self.progress = progress
 
-        var request = RemoteProbe.request(for: url)
-        request.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range")
-        let task = session.dataTask(with: request)
+        var request = HttpSession.request(for: url, referer: referer)
+        if existing > 0 { request.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range") }
+        let task = HttpSession.shared.session.downloadTask(with: request)
+        HttpSession.shared.register(self, for: task)
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             task.resume()
         }
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse else {
-            failure = ProbeError.notHTTP(dataTask.originalRequest?.url ?? URL(string: "https://invalid")!)
-            completionHandler(.cancel)
-            return
-        }
-        if http.statusCode == 200 {
-            // The server ignored the range: start over from zero.
-            try? handle?.truncate(atOffset: 0)
-            try? handle?.seek(toOffset: 0)
-            received = 0
-        } else if http.statusCode != 206 && !(200..<300).contains(http.statusCode) {
-            failure = ProbeError.status(http.statusCode, dataTask.originalRequest?.url ?? http.url!)
-            completionHandler(.cancel)
-            return
-        }
-        if let range = http.value(forHTTPHeaderField: "Content-Range"),
-           let total = range.split(separator: "/").last, let value = Int64(total) {
-            expected = value
-        } else if http.expectedContentLength > 0 {
-            expected = received + http.expectedContentLength
-        }
-        completionHandler(.allow)
-    }
+    // MARK: HttpTaskHandler
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        try? handle?.write(contentsOf: data)
-        received += Int64(data.count)
+    func didWrite(_ task: URLSessionDownloadTask, bytesWritten: Int64, totalWritten: Int64, totalExpected: Int64) {
+        received = resumedFrom + totalWritten
+        if totalExpected > 0 { expected = resumedFrom + totalExpected }
         progress?(received, expected)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    func didFinishDownloading(_ task: URLSessionDownloadTask, to location: URL) {
+        guard let http = task.response as? HTTPURLResponse else {
+            failure = TransferError.network("not an HTTP response", task.originalRequest?.url ?? location)
+            return
+        }
+        status = http.statusCode
+        let url = task.originalRequest?.url ?? http.url ?? location
+        guard (200..<300).contains(http.statusCode) else {
+            failure = TransferError.http(http.statusCode, url)
+            return
+        }
+        let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if type.hasPrefix("text/") || type.contains("html") || type.contains("json") || type.contains("xml") {
+            failure = TransferError.page(url, type.isEmpty ? "no content type" : type)
+            return
+        }
+        guard let destination, let handle = try? FileHandle(forWritingTo: destination) else {
+            failure = TransferError.network("cannot write the download", url)
+            return
+        }
+        do {
+            if http.statusCode == 200 { try handle.truncate(atOffset: 0) }
+            try handle.seekToEnd()
+            let input = try FileHandle(forReadingFrom: location)
+            while let chunk = try input.read(upToCount: 4 << 20), !chunk.isEmpty {
+                try handle.write(contentsOf: chunk)
+            }
+            try input.close()
+            try handle.close()
+        } catch {
+            failure = TransferError.network(error.localizedDescription, url)
+        }
+        self.handle = nil
+    }
+
+    func didComplete(_ task: URLSessionTask, error: Error?) {
+        HttpSession.shared.unregister(task)
         try? handle?.close()
         handle = nil
-        let result = error ?? failure
+        let url = task.originalRequest?.url ?? URL(string: "https://invalid")!
+        var result = failure
+        if result == nil, let error {
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled {
+                result = TransferError.cancelled(url)
+            } else {
+                result = TransferError.network(ns.localizedDescription, url)
+            }
+        }
+        if result == nil, expected > 0, received < expected, status != 206 {
+            result = TransferError.short(expected: expected, got: received)
+        }
         if let result {
             continuation?.resume(throwing: result)
         } else {
             continuation?.resume(returning: received)
         }
         continuation = nil
+        failure = nil
     }
 }
 
@@ -199,7 +223,7 @@ final class RomFetcher {
         candidates = candidates.filter { seen.insert($0.url.absoluteString).inserted }
         guard !candidates.isEmpty else {
             throw FetchFailure.exhausted(cause: "no link could be resolved for \(rom.name)",
-                                         fix: "Open the ROM's page in the catalog and copy a fresh link.",
+                                         fix: "Every source the catalog knows for this ROM refused the request.",
                                          log: log.map(\.text))
         }
 
@@ -208,7 +232,7 @@ final class RomFetcher {
         for candidate in candidates {
             report.mirror = candidate.url.absoluteString
             report.method = candidate.origin.rawValue
-            for attempt in 1...8 {
+            for attempt in 1...5 {
                 report.attempts += 1
                 progress(attempt == 1 ? L("catalog_downloading") : L("catalog_retrying"), nil)
                 note("try \(attempt) \(candidate.origin.rawValue): \(candidate.url.absoluteString)")
@@ -233,15 +257,17 @@ final class RomFetcher {
                 } catch {
                     lastCause = error.localizedDescription
                     note("try \(attempt) failed: \(lastCause)")
-                    // d. a damaged or short file is removed so the next attempt starts clean.
+                    // d. A connection that dropped keeps its bytes for the resume; a link that
+                    // answered with a page or a refusal cannot be resumed, so the file is dropped.
+                    let recoverable = (error as? TransferError)?.isRecoverable
+                        ?? (error is ProbeError ? false : true)
                     let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-                    if size > 0 {
-                        if case ProbeError.unreadable = error {} else if attempt < 8 {
-                            note("keeping \(size) bytes for the resume")
-                        } else {
-                            try? FileManager.default.removeItem(at: file)
-                        }
+                    if !recoverable {
+                        try? FileManager.default.removeItem(at: file)
+                        note("this link cannot serve the file; moving on")
+                        break
                     }
+                    if size > 0 { note("keeping \(size) bytes for the resume") }
                     if attempt < 5 {
                         let delay = pow(2.0, Double(attempt - 1))
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -250,7 +276,8 @@ final class RomFetcher {
             }
         }
         throw FetchFailure.exhausted(cause: lastCause,
-                                     fix: "Open the ROM's page and copy a fresh link, or import the file from Files.",
+                                     fix: "All \(candidates.count) sources were tried, each with five attempts and a resume. "
+                                        + "The full log is saved next to the download.",
                                      log: log.map(\.text))
     }
 

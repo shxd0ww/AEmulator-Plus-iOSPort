@@ -67,7 +67,9 @@ enum OtaPayload {
     static func rebuild(newDat: URL, transferList: URL, output: URL, progress: (Double) -> Void) throws -> Int64 {
         let source: URL
         var temporary: URL? = nil
-        if newDat.pathExtension == "br" {
+        let head = (try? FileHandle(forReadingFrom: newDat))?.read(upToCount: 4).map { [UInt8]($0) } ?? []
+        let kind = ImageFormats.kind(of: Data(head))
+        if kind == .brotli || newDat.pathExtension == "br" {
             let raw = newDat.deletingPathExtension()
             let result = raw.path.withCString { output in
                 newDat.path.withCString { input in
@@ -76,6 +78,27 @@ enum OtaPayload {
             }
             guard result == 0, FileManager.default.fileExists(atPath: raw.path) else {
                 throw ImportError.corrupt("brotli payload \(newDat.lastPathComponent)")
+            }
+            source = raw
+            temporary = raw
+        } else if kind == .xz || kind == .lzma || kind == .gzip || kind == .lz4 || kind == .bzip2 {
+            let raw = newDat.deletingPathExtension().appendingPathExtension("raw")
+            if kind == .gzip {
+                try Gzip.decompress(newDat, to: raw)
+            } else {
+                let data = [UInt8](try Data(contentsOf: newDat, options: .mappedIfSafe))
+                FileManager.default.createFile(atPath: raw.path, contents: nil)
+                let out = try FileHandle(forWritingTo: raw)
+                defer { try? out.close() }
+                let sink: (UnsafePointer<UInt8>, Int) -> Void = { pointer, count in
+                    try? out.write(contentsOf: Data(bytes: pointer, count: count))
+                }
+                switch kind {
+                case .xz, .lzma: try Xz.decompress(data, sink: sink)
+                case .lz4: try Lz4.decompress(data, sink: sink)
+                case .bzip2: try Bzip2.decompress(data, sink: sink)
+                default: break
+                }
             }
             source = raw
             temporary = raw
