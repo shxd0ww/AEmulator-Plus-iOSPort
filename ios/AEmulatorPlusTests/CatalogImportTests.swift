@@ -40,7 +40,14 @@ final class CatalogImportTests: XCTestCase {
         guard let mode = environment["AEMULATOR_CATALOG_MODE"] else {
             throw XCTSkip("set AEMULATOR_CATALOG_MODE=fast|full to run the catalog gate")
         }
-        let all = await loadRoms()
+        var all = await loadRoms()
+        // A comma-separated id list narrows the gate to those entries while a bug is being fixed;
+        // the scheduled run and the release gate always use the whole catalog.
+        if let only = environment["AEMULATOR_CATALOG_ONLY"], !only.isEmpty {
+            let wanted = Set(only.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+            all = all.filter { wanted.contains($0.rom.id) }
+            XCTAssertEqual(all.count, wanted.count, "AEMULATOR_CATALOG_ONLY names an entry that is not in the catalog")
+        }
         XCTAssertGreaterThan(all.count, 400, "the catalog lost entries")
         let slice = shard(all, spec: environment["AEMULATOR_CATALOG_SHARD"] ?? "1/1")
         let timeout = Double(environment["AEMULATOR_CATALOG_TIMEOUT"] ?? "") ?? (mode == "full" ? 2400 : 420)

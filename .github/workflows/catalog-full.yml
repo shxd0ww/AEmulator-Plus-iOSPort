@@ -10,6 +10,9 @@ on:
       ref:
         description: "Branch or SHA to test"
         default: "ios-port"
+      only:
+        description: "Comma-separated catalog ids to run instead of the whole catalog (debugging)"
+        default: ""
   schedule:
     - cron: "17 3 * * *"
 
@@ -22,6 +25,7 @@ concurrency:
 
 jobs:
   link:
+    if: inputs.only == ''
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -81,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(inputs.only != '' && '[1]' || '[1,2,3,4,5,6,7,8]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,7 +120,8 @@ jobs:
           set -o pipefail
           cd ios
           if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
-            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ matrix.shard }}/8 \
+            TEST_RUNNER_AEMULATOR_CATALOG_ONLY="${{ inputs.only }}" \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ inputs.only != '' && '1/1' || format('{0}/8', matrix.shard) }} \
             TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=2400 \
             TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=4 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
