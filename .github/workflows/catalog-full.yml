@@ -127,7 +127,7 @@ jobs:
             if TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
             TEST_RUNNER_AEMULATOR_CATALOG_ONLY="${{ inputs.only }}" \
             TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ inputs.only != '' && '1/1' || format('{0}/12', matrix.shard) }} \
-            TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=6000 \
+            TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=1800 \
             TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=4 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
             xcodebuild test \
