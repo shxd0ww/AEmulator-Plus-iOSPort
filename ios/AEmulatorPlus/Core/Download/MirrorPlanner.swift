@@ -13,6 +13,8 @@ struct RomMirror {
         case googleDrive = "Google Drive"
         case webSession = "web session"
         case miuiCdn = "MIUI CDN mirror"
+        case listed = "catalog mirror"
+        case wayback = "Wayback Machine"
     }
 
     let url: URL
@@ -63,11 +65,8 @@ enum MirrorPlanner {
         }
 
         if host.contains("sourceforge.net") {
-            let mirror = url.absoluteString
-                .replacingOccurrences(of: "https://sourceforge.net/projects/", with: "https://downloads.sourceforge.net/project/")
-                .replacingOccurrences(of: "/files/", with: "/")
-            if mirror != url.absoluteString, let alternate = URL(string: mirror) {
-                result.append(RomMirror(url: alternate, origin: .sourceForge))
+            if let resolved = try? await LinkResolver.sourceForgeFile(for: url), resolved != url {
+                result.append(RomMirror(url: resolved, origin: .sourceForge))
             }
         }
 
@@ -87,6 +86,21 @@ enum MirrorPlanner {
                driveId(url) != nil {
                 result.append(RomMirror(url: alternate, origin: .googleDrive))
             }
+        }
+
+        // Mirrors the catalog lists for this entry: a page link is resolved to its file first.
+        for text in rom.mirrors ?? [] {
+            guard let listed = URL(string: text), !LinkResolver.isForbidden(listed) else { continue }
+            if let resolution = try? await LinkResolver.resolveOnce(listed) {
+                result.append(RomMirror(url: resolution.url, origin: .listed, transform: resolution.transform))
+            } else {
+                result.append(RomMirror(url: listed, origin: .listed))
+            }
+        }
+
+        // Last resort: the Wayback Machine's copy of the same link, when it has one.
+        if !host.hasSuffix("web.archive.org"), let wayback = URL(string: "https://web.archive.org/web/2id_/" + url.absoluteString) {
+            result.append(RomMirror(url: wayback, origin: .wayback))
         }
 
         var seen = Set<String>()

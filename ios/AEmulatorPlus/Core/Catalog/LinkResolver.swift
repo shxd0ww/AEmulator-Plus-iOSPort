@@ -152,6 +152,15 @@ enum LinkResolver {
     }
 
     static func resolveOnce(_ url: URL) async throws -> LinkResolution {
+        // pixeldrain: /u/<id> is the page, /api/file/<id> is the file.
+        if (url.host ?? "").lowercased().hasSuffix("pixeldrain.com") {
+            let parts = url.pathComponents.filter { $0 != "/" }
+            if parts.count >= 2, parts[0] == "u",
+               let file = URL(string: "https://pixeldrain.com/api/file/\(parts[1])?download") {
+                return LinkResolution(url: file, strategy: .direct, transform: .none, note: nil)
+            }
+            return LinkResolution(url: url, strategy: .direct, transform: .none, note: nil)
+        }
         switch strategy(for: url) {
         case .direct:
             return LinkResolution(url: url, strategy: .direct, transform: .none, note: nil)
@@ -186,18 +195,21 @@ enum LinkResolver {
             ], host: "samfw.com")
             return LinkResolution(url: file, strategy: .samsungFirmware, transform: .none, note: nil)
         case .aeForum:
+            if let hosted = try await hostedLink(on: url) { return hosted }
             let file = try await scrape(url, patterns: [
                 #"(https?://[^"'<>\\ ]+/d/[0-9]+/file[^"'<>\\ ]*)"#,
                 #"(https?://[^"'<>\\ ]+\.(?:zip|tar|gz|img|bin|7z|rar))"#,
             ], host: "aeforum.uxazuu.space")
             return LinkResolution(url: file, strategy: .aeForum, transform: .none, note: nil)
         case .xdaThread:
+            if let hosted = try await hostedLink(on: url) { return hosted }
             let file = try await scrape(url, patterns: [
                 #"(https://[^"'<>\\ ]*xdaforums\.com/attachments/[^"'<>\\ ]+)"#,
                 #"href="(https?://[^"]+\.(?:zip|tar\.md5|img|bin|7z|rar|gz))""#,
             ], host: "xdaforums.com")
             return LinkResolution(url: file, strategy: .xdaThread, transform: .none, note: nil)
         case .blogPage, .htmlScrape:
+            if let hosted = try await hostedLink(on: url) { return hosted }
             let file = try await scrape(url, patterns: [
                 #"href="(https?://[^"]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))""#,
                 #"(https?://[^"'<>\\ ]+\.(?:zip|tar\.md5|tar|tgz|gz|img|bin|7z|rar|ftf|kdz|ozip))"#,
@@ -355,8 +367,14 @@ enum LinkResolver {
         let (data, _) = try await session.data(for: request)
         guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
               let first = array.first, let address = first["g"] as? String,
-              let fileURL = URL(string: address) else {
+              var fileURL = URL(string: address) else {
             throw Failure.unresolved("mega.nz")
+        }
+        // The API hands out http:// storage links; App Transport Security refuses them and the
+        // servers answer https as well.
+        if fileURL.scheme == "http", var parts = URLComponents(url: fileURL, resolvingAgainstBaseURL: false) {
+            parts.scheme = "https"
+            fileURL = parts.url ?? fileURL
         }
         return LinkResolution(url: fileURL, strategy: .mega,
                               transform: .mega(key: key.key, nonce: key.nonce), note: nil)
@@ -364,12 +382,56 @@ enum LinkResolver {
 
     /// The link fragment is base64url of the 16-byte key followed by the 8-byte nonce.
     static func decodeMegaKey(_ fragment: String) -> (key: Data, nonce: Data)? {
-        var text = fragment
-        if let underscore = text.firstIndex(of: "_") { text = String(text[..<underscore]) }
-        text = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        // base64url; `_` is a valid character of the key, so nothing may be cut at it.
+        var text = fragment.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        if let hash = text.firstIndex(of: "#") { text = String(text[..<hash]) }
         while text.count % 4 != 0 { text += "=" }
-        guard let data = Data(base64Encoded: text), data.count >= 24 else { return nil }
-        return (data.prefix(16), data.subdata(in: 16..<24))
+        guard let data = Data(base64Encoded: text) else { return nil }
+        let bytes = [UInt8](data)
+        if bytes.count >= 32 {
+            // A file key is eight 32-bit words: the AES key is words 0-3 xor words 4-7, the CTR
+            // nonce is words 4-5.
+            let key = (0..<16).map { bytes[$0] ^ bytes[$0 + 16] }
+            return (Data(key), Data(bytes[16..<24]))
+        }
+        guard bytes.count >= 24 else { return nil }
+        return (Data(bytes[0..<16]), Data(bytes[16..<24]))
+    }
+
+    // MARK: pages that link to a file host
+
+    /// Hosts a page can hand the download to, in the order they are tried.
+    static let fileHostPatterns: [String] = [
+        #"href="(https?://pixeldrain\.com/u/[A-Za-z0-9]+)""#,
+        #"href="(https?://mega\.nz/file/[^"#]+#[^"]+)""#,
+        #"href="(https?://(?:www\.)?mediafire\.com/(?:file|download)/[^"]+)""#,
+        #"href="(https?://drive\.google\.com/file/d/[^"]+)""#,
+        #"href="(https?://(?:www\.)?androidfilehost\.com/\?fid=[0-9]+)""#,
+        #"href="(https?://(?:www\.)?sourceforge\.net/projects/[^"]+/download)""#,
+        #"href="(https?://archive\.org/download/[^"]+)""#,
+    ]
+
+    /// The first file-host link on a page that resolves to a file. The page is fetched with a
+    /// desktop UA; links are tried in order and a host that fails hands over to the next.
+    static func hostedLink(on page: URL) async throws -> LinkResolution? {
+        var request = URLRequest(url: page)
+        request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse).map({ $0.statusCode < 400 }) ?? true else { return nil }
+        let html = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "&amp;", with: "&")
+        var found: [URL] = []
+        for pattern in fileHostPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+            for match in regex.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+                if match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: html),
+                   let link = URL(string: String(html[range])), !found.contains(link) { found.append(link) }
+            }
+        }
+        for link in found where !isForbidden(link) && link.host != page.host {
+            if let resolved = try? await resolveOnce(link) { return resolved }
+        }
+        return nil
     }
 
     // MARK: SourceForge
@@ -378,6 +440,19 @@ enum LinkResolver {
         var text = url.absoluteString
         if !text.hasSuffix("/download") { text += text.hasSuffix("/") ? "download" : "/download" }
         guard let download = URL(string: text) else { throw Failure.unresolved("sourceforge.net") }
+        // SourceForge answers a browser with a "your download will start" page, and a download
+        // client with a redirect to the mirror that holds the file: ask as a download client, with
+        // HEAD so the file itself is not fetched here.
+        var head = URLRequest(url: download)
+        head.httpMethod = "HEAD"
+        head.setValue("curl/8.4.0", forHTTPHeaderField: "User-Agent")
+        head.setValue("*/*", forHTTPHeaderField: "Accept")
+        if let (_, headResponse) = try? await session.data(for: head),
+           let http = headResponse as? HTTPURLResponse, http.statusCode < 400, let final = http.url,
+           final.host?.contains("sourceforge.net") == true,
+           !(http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("text/html") {
+            return final
+        }
         var request = URLRequest(url: download)
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)

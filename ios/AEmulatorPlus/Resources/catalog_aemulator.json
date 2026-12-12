@@ -153,7 +153,10 @@
               "emulatorVersion": "",
               "notes": "off cpu to boot",
               "size": null,
-              "url": "https://web.archive.org/web/20200328115659if_/https://dl.google.com/android/archives/android-sdk_m5-rc15_mac-x86.zip"
+              "url": "https://web.archive.org/web/20200328115659if_/https://dl.google.com/android/archives/android-sdk_m5-rc15_mac-x86.zip",
+              "mirrors": [
+                "https://archive.org/download/android_1.x_sdk_archive/Android%201.0/m5-rc15/android-sdk_m5-rc15_mac-x86.zip"
+              ]
             },
             {
               "id": "aem-211",

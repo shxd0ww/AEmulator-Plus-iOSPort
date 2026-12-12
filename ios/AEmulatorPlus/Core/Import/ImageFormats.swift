@@ -38,6 +38,8 @@ enum ImageFormats {
         }
 
         if at(0, [0x50, 0x4B, 0x03, 0x04]) || at(0, [0x50, 0x4B, 0x05, 0x06]) { return .zip }
+        // HTC CLICIMG and similar put a fixed vendor header (256 bytes) in front of a normal zip.
+        if at(256, [0x50, 0x4B, 0x03, 0x04]) { return .zip }
         if at(0, [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) { return .sevenZip }
         if at(0, [0x52, 0x61, 0x72, 0x21, 0x1A]) { return .rar }
         if at(0, [0x1F, 0x8B]) { return .gzip }

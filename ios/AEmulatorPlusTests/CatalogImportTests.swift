@@ -121,7 +121,14 @@ final class CatalogImportTests: XCTestCase {
                 let file = try await withTimeout(timeout) { try await RemoteFile.open(candidate) }
                 let head = try await withTimeout(timeout) { try await file.read(offset: 0, length: 8192) }
                 guard !RemoteProbe.looksLikeHTML(head) else { throw ProbeError.html(candidate) }
-                let container = RemoteProbe.container(of: [UInt8](head), name: candidate.lastPathComponent)
+                var headBytes = [UInt8](head)
+                // MEGA serves encrypted bytes; the first block of the stream is enough to name the container.
+                if let resolution = try? await LinkResolver.resolve(rom, allowWebView: false), resolution.url == candidate,
+                   case .mega(let key, let nonce) = resolution.transform,
+                   let plain = try? MegaDecryptor.decryptBytes(head, key: key, nonce: nonce, offset: 0) {
+                    headBytes = [UInt8](plain)
+                }
+                let container = RemoteProbe.container(of: headBytes, name: candidate.lastPathComponent)
                 outcome.container = container.rawValue
                 outcome.bytes = file.size
                 outcome.mirror = candidate.absoluteString

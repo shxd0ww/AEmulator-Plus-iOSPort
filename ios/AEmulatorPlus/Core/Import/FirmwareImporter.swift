@@ -688,9 +688,13 @@ final class FirmwareImporter {
     }
 
     private func isZip(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url), let head = try? handle.read(upToCount: 4) else { return false }
+        guard let handle = try? FileHandle(forReadingFrom: url), let head = try? handle.read(upToCount: 260) else { return false }
         try? handle.close()
-        return head.count >= 4 && head[0] == 0x50 && head[1] == 0x4B
+        func zipMagic(_ at: Int) -> Bool {
+            head.count >= at + 4 && head[head.startIndex + at] == 0x50 && head[head.startIndex + at + 1] == 0x4B
+                && head[head.startIndex + at + 2] == 0x03 && head[head.startIndex + at + 3] == 0x04
+        }
+        return (head.count >= 4 && head[head.startIndex] == 0x50 && head[head.startIndex + 1] == 0x4B) || zipMagic(256)
     }
 
     private func isGzip(_ url: URL) -> Bool {

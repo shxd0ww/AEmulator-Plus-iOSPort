@@ -207,6 +207,12 @@ final class ZipArchive {
                 }
             }
         }
+        // Bytes in front of the archive shift every offset; the directory ends where the end record starts.
+        var prefix = 0
+        if eocd >= 20, data.u32(at: eocd - 20) != 0x0706_4B50 {
+            prefix = max(0, eocd - (dirOffset + Int(data.u32(at: eocd + 12))))
+        }
+        dirOffset += prefix
         var cursor = dirOffset
         for _ in 0..<count {
             guard cursor + 46 <= data.count, data.u32(at: cursor) == 0x0201_4B50 else { break }
@@ -240,6 +246,7 @@ final class ZipArchive {
                     extra += 4 + size
                 }
             }
+            local += prefix
             let directory = name.hasSuffix("/") || (external & 0x10) != 0
             entries.append(ZipEntry(name: name, method: method, compressedSize: compressed,
                                     uncompressedSize: uncompressed, localOffset: local, isDirectory: directory))

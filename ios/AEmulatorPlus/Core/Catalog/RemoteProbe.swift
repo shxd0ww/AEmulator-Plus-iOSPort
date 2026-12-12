@@ -197,6 +197,10 @@ enum RemoteProbe {
             return Array(bytes[offset..<(offset + pattern.count)]) == pattern
         }
         if has([0x50, 0x4B, 0x03, 0x04]) { return .zip }
+        // A raw flash dump starts with erased (zero) blocks; the importer carves the partitions out.
+        if bytes.count >= 4096, !bytes.prefix(4096).contains(where: { $0 != 0 }) { return .rawImage }
+        // A zip behind a vendor header (HTC CLICIMG: 256 bytes) is still a zip.
+        if bytes.count > 262, has([0x50, 0x4B, 0x03, 0x04], at: 256) { return .zip }
         if has([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) { return .xz }
         if has([0x1F, 0x8B]) { return .gzip }
         if has([0x04, 0x22, 0x4D, 0x18]) { return .lz4 }
@@ -282,6 +286,11 @@ enum RemoteProbe {
             }
         }
         guard dirOffset > 0, dirSize > 0 else { throw ProbeError.unreadable("empty ZIP directory") }
+        // Bytes in front of the archive (HTC CLICIMG puts a 256 byte header there) shift every offset:
+        // the directory must end exactly where the end record starts.
+        let eocdAbsolute = file.size - Int64(tail.count) + Int64(eocd)
+        let prefix = max(0, eocdAbsolute - (dirOffset + Int64(dirSize)))
+        dirOffset += prefix
         let dir = try await file.read(offset: dirOffset, length: min(dirSize, 8 << 20))
         var entries: [RemoteZipEntry] = []
         var cursor = 0
@@ -320,7 +329,7 @@ enum RemoteProbe {
                 }
             }
             entries.append(RemoteZipEntry(name: name, method: method, compressedSize: compressed,
-                                          uncompressedSize: uncompressed, localOffset: local))
+                                          uncompressedSize: uncompressed, localOffset: local + prefix))
             cursor += 46 + nameLen + extraLen + commentLen
         }
         return entries

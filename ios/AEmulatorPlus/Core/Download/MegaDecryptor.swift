@@ -54,6 +54,20 @@ enum MegaDecryptor {
         #endif
     }
 
+    /// Decrypts bytes that start at `offset` (a multiple of 16) of the encrypted stream.
+    static func decryptBytes(_ data: Data, key: Data, nonce: Data, offset: UInt64) throws -> Data {
+        guard key.count == 16, nonce.count >= 8, offset % 16 == 0 else { throw Failure.badKey }
+        let blocks = (data.count + 15) / 16
+        let counters = (0..<blocks).map { counterBlock(nonce: nonce, block: offset / 16 + UInt64($0)) }
+        let stream = try ecb(key: key, blocks: counters)
+        var plain = Data(capacity: data.count)
+        for (index, byte) in data.enumerated() {
+            let block = stream[index / 16]
+            plain.append(byte ^ block[block.startIndex + index % 16])
+        }
+        return plain
+    }
+
     static func decrypt(_ input: URL, to output: URL, key: Data, nonce: Data) throws {
         guard key.count == 16, nonce.count >= 8 else { throw Failure.badKey }
         FileManager.default.createFile(atPath: output.path, contents: nil)

@@ -30,6 +30,8 @@ struct CatalogRom: Codable, Identifiable, Equatable {
     var sha256: String?
     var url: String = ""
     var format: String?
+    /// Other links for the same file, tried after the main link (catalog_*.json `mirrors`).
+    var mirrors: [String]?
 
     var directURL: URL? {
         guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
@@ -84,6 +86,7 @@ struct CatalogRom: Codable, Identifiable, Equatable {
         sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         format = try c.decodeIfPresent(String.self, forKey: .format)
+        mirrors = try c.decodeIfPresent([String].self, forKey: .mirrors)
     }
 
     /// Search covers everything the card shows.

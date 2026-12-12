@@ -15,7 +15,11 @@
           "romVersion": "",
           "notes": "Boots normally but needs adjusting for the DPI (set it to 100) and screen size. First boot takes around 5 minutes.",
           "size": null,
-          "url": "https://www.stockrom.net/2016/09/stock-rom-firmware-original-samsung_7-3.html"
+          "url": "https://www.stockrom.net/2016/09/stock-rom-firmware-original-samsung_7-3.html",
+          "mirrors": [
+            "https://mega.nz/file/7GoBkaYZ#C2E8o4aj5R2RkT6VGOqDJSewOhEqOn4bWayhetR2k70",
+            "https://drive.google.com/file/d/1yOTjZn9qaymGDKsiuXPLZQgpklcW0BxB/view?usp=sharing"
+          ]
         },
         {
           "id": "xda-02",
@@ -215,7 +219,10 @@
           "romVersion": "LRX22G",
           "notes": "",
           "size": null,
-          "url": "https://xdaforums.com/t/rom-5-0-2-deb-android-5-0-2_r1-lrx22g-12-20.2942031/"
+          "url": "https://xdaforums.com/t/rom-5-0-2-deb-android-5-0-2_r1-lrx22g-12-20.2942031/",
+          "mirrors": [
+            "http://www.mediafire.com/download/ovdy2slhokex8sq/image-deb-lrx22g.tar.gz"
+          ]
         },
         {
           "id": "xda-22",
@@ -225,7 +232,10 @@
           "romVersion": "",
           "notes": "",
           "size": null,
-          "url": "https://aeforum.uxazuu.space/d/111-miui-9-ported-from-alcatel-onetouch-pop-c5"
+          "url": "https://aeforum.uxazuu.space/d/111-miui-9-ported-from-alcatel-onetouch-pop-c5",
+          "mirrors": [
+            "https://pixeldrain.com/u/CHpZ4q43"
+          ]
         },
         {
           "id": "xda-23",
