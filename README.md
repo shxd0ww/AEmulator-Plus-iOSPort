@@ -199,10 +199,11 @@ that were tried.
 | gzip / bzip2 / xz / lz4 | yes | compressed single images and tars |
 | 7z | yes | LZMA/LZMA2, store |
 | raw ext4 / sparse / super | yes | unsparse, partition extraction |
-| payload.bin (OTA) | yes | full and incremental ops |
+| payload.bin (OTA) | yes | both v2 header layouts (7.x and 8.0+), full and incremental ops |
 | system.new.dat(.br) | yes | transfer list rebuild |
 | system.sfs (squashfs), erofs, f2fs, cramfs, yaffs2 | yes | read as a tree and rebuilt into ext4 |
-| HTC NBH | yes | partition table plus carving |
+| HTC NBH | yes | partition table, signed RUUs (no magic) and YAFFS2 carving |
+| raw NAND dumps (YAFFS2, MTD) | yes | 2K/4K pages with or without the spare area, tag offset detected; a dump whose tags were erased is read in physical chunk order |
 | ISO 9660 (Android-x86) | yes | system.img / system.sfs inside |
 | Sony FTF | partial | the FTF is a zip of `.sin` images; ext4 inside is found by carving |
 | RAR (RAR4/RAR5) | yes | vendored libarchive, stored and compressed members |
@@ -258,8 +259,15 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
   rejected with a message naming the repack command, because no Android firmware ships one.
 * **f2fs double-indirect files.** Files that need the double-indirect node are reported as
   unsupported rather than truncated; system partitions are usually ext4/erofs/squashfs.
-* **yaffs2** images are reconstructed by scanning the NAND tags of 2 KiB/64 B and 4 KiB/128 B
-  dumps; images with OOB layouts other than those two are rejected.
+* **yaffs2** images are reconstructed from the NAND tags of 2 KiB/64 B and 4 KiB/128 B dumps, and
+  from dumps without a spare area. The tag offset inside the spare is detected, so the several
+  layouts HTC, Samsung and MTD tools wrote are all read. A dump whose tags were erased (the
+  Android 1.0 engineering build on archive.org) is walked in physical chunk order: the object
+  headers are intact, so the tree comes back, but a file that was rewritten in place can hold a
+  stale chunk. Such an import carries the usual "not a bootable Android system" warning.
+* **Old signed HTC images.** The G1 and Magic RUUs (`DREAIMG.nbh`) have no NBH magic: the header
+  sits behind a 256 byte RSA signature. The extension selects the NBH path, the standard parse is
+  tried first and the YAFFS2 partitions are carved when it fails.
 * **Background work.** Imports run while the app is in the foreground; iOS suspends apps instead
   of offering Android's foreground services.
 * **Binder** is a userspace implementation of the protocol, not a kernel driver.
