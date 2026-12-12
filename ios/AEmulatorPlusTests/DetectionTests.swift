@@ -35,7 +35,8 @@ final class DetectionTests: XCTestCase {
         XCTAssertEqual(ImageFormats.kind(of: Data([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00])), .xz)
         XCTAssertEqual(ImageFormats.kind(of: Data([0x04, 0x22, 0x4D, 0x18])), .lz4)
         XCTAssertEqual(ImageFormats.kind(of: Data([0x50, 0x4B, 0x03, 0x04])), .zip)
-        XCTAssertEqual(ImageFormats.kind(of: Data([0xED, 0x26, 0xFF, 0x3A])), .sparse)
+        // The sparse magic is 0xED26FF3A, stored little-endian.
+        XCTAssertEqual(ImageFormats.kind(of: Data([0x3A, 0xFF, 0x26, 0xED])), .sparse)
     }
 
     // MARK: import

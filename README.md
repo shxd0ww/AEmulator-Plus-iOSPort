@@ -123,9 +123,9 @@ A download is resolved, streamed, verified and installed inside the app:
 1. `LinkResolver` turns the entry's page into a file URL (archive.org metadata repairs the mangled
    file names in the catalog, Google Drive, MEGA, MediaFire, AndroidFileHost, SourceForge, samfw,
    AE forum, XDA attachments, blog pages, or the hidden web view for hosts that demand a session).
-2. `DownloadManager` streams the bytes with a background `URLSession`: real progress from the byte
-   count, speed, time left, pause/resume, three retries on a dropped connection, optional SHA-256,
-   MEGA decryption after the transfer.
+2. `DownloadManager` and `RomFetcher` stream the bytes through one app-lifetime background
+   `URLSession` (`HttpSession`): real progress from the byte count, speed, time left, pause/resume,
+   five retries with back-off, optional SHA-256, MEGA decryption after the transfer.
 3. The finished file goes to `LibraryModel.importFiles`, which runs `FirmwareImporter`: unpack,
    find the system partition, unsparse it, extract boot/kernel/ramdisk, build data and cache, and
    write the machine directory the engine boots.
@@ -149,6 +149,47 @@ Failures are reported once, with the cause, the mirrors tried and a copyable log
 (`rom-download.log`, also visible in the Files app). Nothing is stubbed: a step that cannot run on
 iOS is documented under Platform limitations.
 
+### Android to iOS: the transfer, line by line
+
+The Android app downloads with `HttpURLConnection`; the iOS port uses `URLSession`. The two behave
+differently in ways that produced the "cancelled" failures, so every difference is closed here.
+
+| Android (`RomDownloader.kt`) | iOS before | iOS now |
+| --- | --- | --- |
+| One connection per request, owned by the coroutine | a `URLSession` per attempt, owned by the attempt | one `HttpSession.shared` for the process, background-configured, never invalidated |
+| Browser user agent (`Chrome/124`, Pixel 8) | `AEmulator-Plus-iOS/1.0` | the same browser user agent |
+| `Accept: */*`, `Accept-Encoding: identity` | only the agent | both headers on every request and redirect |
+| Manual redirects, max 6, https never downgraded | system redirects | system redirects with the cookies the host set and the previous hop as `Referer` |
+| `Content-Type` decides file vs page | status only | a page (`text/*`, html, json, xml) is rejected and re-resolved |
+| Resume inside a chunk, 3 retries | Range resume, 8 attempts, `-999` surfaced | Range resume, 5 attempts with back-off, `-999` is retried, never shown |
+| A failed check opens the browser | a cancelled body reported as "cancelled" | the real cause (403, 404, 429, a web page, a short read) |
+
+`-999` (`NSURLErrorCancelled`) is what iOS reports when a task is torn down — by suspension, a reset
+connection, or a delegate that stops a body it has already judged. It is not an answer. It is now
+retried with a resume, and when it truly cannot be recovered the message names the host and says the
+connection was cut. Nothing in the UI asks the user to copy a link or leave the app.
+
+### How the system partition is found
+
+The Android importer never trusts a suffix: it probes content, in order, and keeps going until a
+partition with a system tree turns up. The iOS scanner does the same:
+
+1. container by magic — zip, tar, 7z, rar, gzip, xz, lzma, lz4 (frame and legacy), bzip2, brotli,
+   cpio, ISO 9660, and the firmware containers (NBH, SIN, KDZ, payload.bin, super.img);
+2. nested archives opened recursively, six levels deep, so `rom.zip → folder → inner.zip → system/`
+   is found;
+3. compressed images (`system.img.gz`, `.xz`, `.lz4`, `.bz2`, `.br`) unpacked and probed again;
+4. sparse chunk sets (`system.img.0`, `.1`, …) merged in numeric order;
+5. `system.new.dat` with `system.transfer.list` rebuilt (brotli, xz, gzip and plain);
+6. a plain `system/` tree, wherever it sits, recognised by `build.prop`, `framework`, `bin`;
+7. every candidate ranked (`system` in the name first, vendor/product/odm and boot last) and tried
+   in turn until one yields an ext4 image that opens and carries a system tree.
+
+EROFS, F2FS, SquashFS, CramFS and YAFFS2 systems are read and rebuilt as ext4 — the guest mounts
+ext4 for `/system`, and this is the conversion the Android importer performs for SquashFS. When
+nothing matches, the error names what the file actually is (its real header) and lists the formats
+that were tried.
+
 ### ROM format matrix
 
 | Format | Import | Notes |
@@ -164,7 +205,7 @@ iOS is documented under Platform limitations.
 | HTC NBH | yes | partition table plus carving |
 | ISO 9660 (Android-x86) | yes | system.img / system.sfs inside |
 | Sony FTF | partial | the FTF is a zip of `.sin` images; ext4 inside is found by carving |
-| RAR (RAR4/RAR5) | no | needs a RAR LZ decoder; the fetcher tries every mirror first |
+| RAR (RAR4/RAR5) | yes | vendored libarchive, stored and compressed members |
 
 ### CI gates for the catalog
 
