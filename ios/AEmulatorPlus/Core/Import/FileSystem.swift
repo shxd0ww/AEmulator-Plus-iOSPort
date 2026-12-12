@@ -54,22 +54,43 @@ extension ReadableFileSystem {
     func extract(to directory: URL, progress: ((String, Double) -> Void)? = nil) throws {
         let nodes = try list()
         for node in nodes where node.isDirectory {
-            try FileManager.default.createDirectory(at: directory.appendingPathComponent(node.path),
-                                                    withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: directory.appendingPathComponent(Extraction.sanitized(node.path)),
+                                                     withIntermediateDirectories: true)
         }
         let files = nodes.filter { !$0.isDirectory }
         for (index, node) in files.enumerated() {
-            let target = directory.appendingPathComponent(node.path)
-            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
+            let target = directory.appendingPathComponent(Extraction.sanitized(node.path))
+            let parent = target.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { continue }
             if let link = linkTarget(of: node.path) {
                 try? FileManager.default.removeItem(at: target)
                 try? FileManager.default.createSymbolicLink(atPath: target.path, withDestinationPath: link)
             } else {
+                // A damaged image can name a file and a directory the same; the file wins and the
+                // stale directory is dropped instead of failing the whole extraction.
+                try? FileManager.default.removeItem(at: target)
                 try copyFile(node.path, to: target, progress: nil)
             }
             progress?(node.path, Double(index + 1) / Double(max(files.count, 1)))
         }
+    }
+}
+
+enum Extraction {
+    /// A damaged or legacy image can carry names the host cannot create: control characters, a
+    /// colon, a component longer than a file system allows, or a bare "." / "..".
+    static func sanitized(_ path: String) -> String {
+        path.split(separator: "/").map { component -> String in
+            let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+@,=#()[] ~!")
+            let name = String(component.map { character -> Character in
+                allowed.contains(character) ? character : "_"
+            })
+            if name == "." || name == ".." { return "_" }
+            return name.count > 200 ? String(name.prefix(200)) : name
+        }.joined(separator: "/")
     }
 }
 

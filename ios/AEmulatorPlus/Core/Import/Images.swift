@@ -118,15 +118,11 @@ enum OtaPayload {
         } ?? Data()
         let sourceKind = ImageFormats.kind(of: probe)
         if [.ext4, .erofs, .sparse, .f2fs, .squashfs, .cramfs].contains(sourceKind) {
-            if let handle = try? FileHandle(forReadingFrom: source) {
-                defer { try? handle.close() }
-                while let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty {
-                    try writer.write(chunk)
-                    progress(min(1.0, Double(writer.position) / Double(max(1, fileSize(source)))))
-                }
-                try writer.finish()
-                return writer.position
-            }
+            try? writer.close()
+            try? FileManager.default.removeItem(at: output)
+            try FileManager.default.copyItem(at: source, to: output)
+            progress(1)
+            return fileSize(output)
         }
 
         let commands = try String(contentsOf: transferList, encoding: .utf8)
@@ -322,6 +318,41 @@ enum NbhImage {
 // MARK: - Generic carving for SBF / PAC / SIN
 
 enum CarvedImage {
+    /// Finds YAFFS2 partitions inside a container. Old HTC and Samsung firmwares keep their
+    /// partitions as raw NAND dumps behind a signed header, so the root object header is the only
+    /// reliable marker. The first hit is the system partition on every image in the catalog.
+    static func yaffsImages(in data: Data) -> [Data] {
+        let geometries = [(2048, 64), (4096, 128), (2048, 0), (4096, 0)]
+        var found: [Int] = []
+        var offset = 0
+        let limit = min(data.count, 512 << 20)
+        while offset + 4096 < limit, found.count < 4 {
+            if data.u32(at: offset) == 3, data.u32(at: offset + 4) == 1, data[offset + 10] == 0 {
+                for (pageSize, spareSize) in geometries {
+                    let chunk = pageSize + spareSize
+                    guard offset + chunk * 4 <= data.count else { continue }
+                    if isObjectHeader(data, at: offset + chunk) {
+                        found.append(offset)
+                        offset += chunk * 4
+                        break
+                    }
+                }
+            }
+            offset += 256
+        }
+        return found.map { data.subdata(in: $0..<data.count) }
+    }
+
+    private static func isObjectHeader(_ data: Data, at offset: Int) -> Bool {
+        guard offset + 266 <= data.count else { return false }
+        let type = data.u32(at: offset)
+        guard (1...5).contains(type) else { return false }
+        let parent = data.u32(at: offset + 4)
+        guard parent >= 1, parent < 1_000_000 else { return false }
+        let name = data.string(at: offset + 10, length: 256).split(separator: "\0").first.map(String.init) ?? ""
+        return name.allSatisfy { $0.isASCII && !$0.isNewline }
+    }
+
     /// Finds the largest embedded ext4 or sparse image by streaming the file, so a 2 GB KDZ is
     /// searched in full without mapping it into memory.
     static func systemImage(from url: URL) throws -> Data? {

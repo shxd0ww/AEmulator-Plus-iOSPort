@@ -204,6 +204,15 @@ final class FirmwareImporter {
                          warnings: inout [String]) throws -> Candidates {
         var result = Candidates()
         guard depth < 4 else { return result }
+        // Formats that are decided up front return before the scan below; whatever they produced as
+        // the system image still has to be offered as a candidate or the caller sees nothing.
+        func finish(_ value: Candidates) -> Candidates {
+            var out = value
+            if let image = out.systemImage, !out.systemCandidates.contains(image) {
+                out.systemCandidates.append(image)
+            }
+            return out
+        }
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
 
         var files: [URL] = [url]
@@ -230,7 +239,7 @@ final class FirmwareImporter {
                 try archive.extract(entry, to: out)
                 result.systemImage = out
             }
-            return result
+            return finish(result)
         } else if isXz(url) {
             let tar = directory.appendingPathComponent("payload.tar")
             try decompress(url, to: tar) { data, sink in try Xz.decompress(data, sink: sink) }
@@ -268,6 +277,15 @@ final class FirmwareImporter {
                     try system.write(to: out)
                     result.systemImage = out
                     warnings.append("import_warn_carved")
+                } else {
+                    // Old signed HTC images keep YAFFS2 partitions behind the header instead of
+                    // ext4, so the partitions are carved and offered as candidates.
+                    for (index, partition) in CarvedImage.yaffsImages(in: data).enumerated() {
+                        let target = directory.appendingPathComponent("yaffs-\(index).img")
+                        try partition.write(to: target)
+                        addCandidate(target)
+                        warnings.append("import_warn_carved")
+                    }
                 }
             }
             if let data = try? Data(contentsOf: url, options: .mappedIfSafe),
@@ -277,7 +295,7 @@ final class FirmwareImporter {
                 result.bootImage = bootOut
             }
             if result.systemImage == nil { warnings.append("import_warn_carved") }
-            return result
+            return finish(result)
         } else if isIso(url) {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             if let (name, payload) = IsoImage.extract(["system.img", "system.sfs", "install.img", "system_ext.img"], from: data) {
@@ -294,7 +312,7 @@ final class FirmwareImporter {
                         try? FileManager.default.removeItem(at: tree)
                         result.systemImage = out
                         result.container = "iso+sfs"
-                        return result
+                        return finish(result)
                     }
                 }
                 let out = directory.appendingPathComponent(name)
@@ -302,10 +320,10 @@ final class FirmwareImporter {
                 result.systemImage = out
                 result.container = "iso"
             }
-            return result
+            return finish(result)
         } else if isPlainImage(url) {
             result.systemImage = url
-            return result
+            return finish(result)
         } else if isRar(url) {
             if let system = try? RarArchive.extractSystem(from: url, to: directory) {
                 result.systemImage = system
@@ -317,7 +335,7 @@ final class FirmwareImporter {
                     try? RarArchive.extract(boot.name, from: url, to: out)
                     result.bootImage = out
                 }
-                return result
+                return finish(result)
             }
             let carved = try collectCarved(url, into: directory, warnings: &warnings)
             if carved.systemImage == nil {
@@ -329,7 +347,7 @@ final class FirmwareImporter {
             if try SinImage.extractSystem(from: url, to: out) {
                 result.systemImage = out
                 result.container = "sin"
-                return result
+                return finish(result)
             }
             return try collectCarved(url, into: directory, warnings: &warnings)
         } else if isProprietary(url) {
@@ -345,7 +363,7 @@ final class FirmwareImporter {
                 try boot.write(to: out)
                 result.bootImage = out
             }
-            return result
+            return finish(result)
         }
 
         // Walk everything that was unpacked, by content. A system partition is whatever holds a
@@ -450,7 +468,7 @@ final class FirmwareImporter {
                     compressed.append(entry)
                     continue
                 }
-                if ["zip", "tar", "7z", "rar", "md5", "tgz", "gz", "xz", "lz4", "bz2", "ftf", "win"].contains(entry.pathExtension.lowercased()),
+                if ["zip", "tar", "7z", "rar", "md5", "tgz", "gz", "xz", "lz4", "bz2", "ftf", "win", "nbh"].contains(entry.pathExtension.lowercased()),
                    level < 6 {
                     pendingArchives.append(entry)
                     continue
@@ -622,15 +640,10 @@ final class FirmwareImporter {
             return
         }
         if kind == .ext4 || AndroidSparse.isRawExt4(head) {
+            // A straight copy: the sparse writer scans every block for zeros, which costs minutes
+            // on a two gigabyte image, and there is nothing to sparsify in a copy.
             try? fileManager.removeItem(at: destination)
-            if let writer = ImageWriter(url: destination) {
-                let handle = try FileHandle(forReadingFrom: source)
-                defer { try? handle.close() }
-                while let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty {
-                    try writer.write(chunk)
-                }
-                try writer.finish()
-            }
+            try fileManager.copyItem(at: source, to: destination)
             return
         }
         // EROFS, F2FS, SquashFS, CramFS and YAFFS2 hold the same system tree; the guest mounts
@@ -728,6 +741,9 @@ final class FirmwareImporter {
     }
 
     private func isNbh(_ url: URL) -> Bool {
+        // The old signed images (the G1 and Magic RUUs) carry no magic: the header is behind a
+        // 256 byte RSA signature, so the extension is the only clue.
+        if url.pathExtension.lowercased() == "nbh" { return true }
         guard let handle = try? FileHandle(forReadingFrom: url),
               let head = try? handle.read(upToCount: 12) else { return false }
         try? handle.close()
