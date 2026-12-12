@@ -72,20 +72,35 @@ final class PayloadFile {
         guard bytes.count == 20, bytes.matches([0x43, 0x72, 0x41, 0x55]) else {
             throw FsError.corrupt("payload.bin: bad magic")
         }
-        version = bytes.u64(at: 4)
+        // The header is big-endian: CrAU, u64 version, u64 manifest size.
+        func bigEndian64(_ offset: Int) -> UInt64 {
+            var value: UInt64 = 0
+            for index in offset..<(offset + 8) { value = (value << 8) | UInt64(bytes[index]) }
+            return value
+        }
+        version = bigEndian64(4)
         guard version == 2 else {
             throw FsError.unsupported("payload.bin version \(version)")
         }
-        let manifestSize = Int(bytes.u64(at: 12))
+        let manifestSize = Int(bigEndian64(12))
         guard manifestSize > 0, manifestSize < 64 << 20 else {
             throw FsError.corrupt("payload.bin: manifest size \(manifestSize)")
         }
-        let manifest = [UInt8](try handle.read(upToCount: manifestSize) ?? Data())
+        // Two header layouts are in the wild: the signature size sits before the manifest (the
+        // 7.x payloads) or after it (8.0 and later). The manifest itself tells which one this is.
+        let extra = [UInt8](try handle.read(upToCount: 4) ?? Data())
+        guard extra.count == 4 else { throw FsError.corrupt("payload.bin: short header") }
+        let signatureSize = Int(extra.u32(at: 0).byteSwapped)
+        var manifestOffset = 24
+        var manifest = [UInt8](try handle.read(upToCount: manifestSize) ?? Data())
+        if manifest.count != manifestSize || Self.partitionNames(in: manifest).isEmpty {
+            // Signature size after the manifest.
+            manifestOffset = 20
+            try handle.seek(toOffset: 20)
+            manifest = [UInt8](try handle.read(upToCount: manifestSize) ?? Data())
+        }
         guard manifest.count == manifestSize else { throw FsError.corrupt("payload.bin: short manifest") }
-        let signatureBytes = [UInt8](try handle.read(upToCount: 4) ?? Data())
-        guard signatureBytes.count == 4 else { throw FsError.corrupt("payload.bin: missing signature") }
-        let signatureSize = Int(signatureBytes.u32(at: 0))
-        dataStart = 20 + UInt64(manifestSize) + 4 + UInt64(signatureSize)
+        dataStart = UInt64(manifestOffset) + UInt64(manifestSize) + UInt64(signatureSize)
 
         var blockSizeValue = 4096
         var parsed: [Partition] = []
@@ -106,6 +121,20 @@ final class PayloadFile {
     }
 
     deinit { try? handle.close() }
+
+    private static func partitionNames(in manifest: [UInt8]) -> [String] {
+        var names: [String] = []
+        try? manifest.forEachProtoField { field, _, reader in
+            guard field == 13, let message = try? reader.lengthDelimited() else { return false }
+            try? message.forEachProtoField { inner, _, innerReader in
+                guard inner == 1, let name = try? innerReader.lengthDelimited().protoString() else { return false }
+                names.append(name)
+                return true
+            }
+            return true
+        }
+        return names
+    }
 
     private static func parsePartition(_ message: [UInt8]) throws -> Partition {
         var name = ""
