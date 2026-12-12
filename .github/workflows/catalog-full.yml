@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.only != '' && '[1]' || '[1,2,3,4,5,6,7,8]') }}
+        shard: ${{ fromJSON(inputs.only != '' && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,13 +115,18 @@ jobs:
             | sed -E 's/.*iPhone 16 Pro \(([0-9A-F-]{36})\).*/iPhone 16 Pro/')
           echo "device=${DEVICE:-iPhone 16 Pro}" >> "$GITHUB_OUTPUT"
 
-      - name: Import catalog shard ${{ matrix.shard }}/8
+      - name: Import catalog shard ${{ matrix.shard }}/12
         run: |
           set -o pipefail
           cd ios
-          if ! TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
+          # A dropped runner or a dead network link fails the shard without naming a ROM; retry
+          # those once. A shard that names a failing ROM is not retried - that is a real defect.
+          attempt=1
+          while : ; do
+            : > /tmp/catalog-shard.log
+            if TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
             TEST_RUNNER_AEMULATOR_CATALOG_ONLY="${{ inputs.only }}" \
-            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ inputs.only != '' && '1/1' || format('{0}/8', matrix.shard) }} \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ inputs.only != '' && '1/1' || format('{0}/12', matrix.shard) }} \
             TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=6000 \
             TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=4 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
@@ -131,8 +136,15 @@ jobs:
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }},OS=latest" \
             -only-testing:AEmulatorPlusTests/CatalogImportTests \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/catalog-shard.log; then
-            echo "shard ${{ matrix.shard }} failed"; exit 1
-          fi
+              break
+            fi
+            if grep -q "catalog gate FAILURE" /tmp/catalog-shard.log || [ "$attempt" -ge 2 ]; then
+              echo "shard ${{ matrix.shard }} failed"; exit 1
+            fi
+            attempt=$((attempt + 1))
+            echo "shard ${{ matrix.shard }} did not report a failing ROM; retrying (attempt $attempt)"
+            sleep 20
+          done
           if grep -q "Test skipped" /tmp/catalog-shard.log; then
             echo "the shard was skipped"; exit 1
           fi
