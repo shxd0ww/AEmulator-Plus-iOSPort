@@ -285,7 +285,10 @@ final class CatalogImportTests: XCTestCase {
         let importer = try FirmwareImporter()
         let machine = root.appendingPathComponent("machine")
         let settings = AppPrefs.shared.defaultsForNewSystems
-        let result = try await withTimeout(timeout) {
+        // A software decoder (7z, xz) and the writer both scale with the payload, so a 1.5 GB
+        // archive gets more than the flat budget; the cap keeps one ROM inside the job's step.
+        let budget = min(3600, max(timeout, Double(report.bytes) / (512 * 1024)))
+        let result = try await withTimeout(budget) {
             try await Task.detached(priority: .userInitiated) {
                 try importer.import(url: file, vmDirectory: machine,
                                     settings: settings) { _, _ in }
