@@ -364,6 +364,10 @@ enum CarvedImage {
         return name.allSatisfy { $0.isASCII && !$0.isNewline }
     }
 
+    /// Partitions inside proprietary containers are not sector aligned: a Huawei UPDATE.APP puts
+    /// the next section wherever the previous one ended, so the superblock can sit at any offset.
+    static let carveStep = 64
+
     /// Finds the largest embedded ext4 or sparse image by streaming the file, so a 2 GB KDZ is
     /// searched in full without mapping it into memory.
     static func systemImage(from url: URL) throws -> Data? {
@@ -395,7 +399,7 @@ enum CarvedImage {
                     offset += 4096
                     continue
                 }
-                offset += 512
+                offset += Self.carveStep
             }
             carry = Data(buffer.suffix(2048))
             position += Int64(chunk.count)
@@ -421,7 +425,7 @@ enum CarvedImage {
                 offset += 4096
                 continue
             }
-            offset += 512
+            offset += Self.carveStep
         }
         guard let range = best else { return nil }
         return data.subdata(in: range)

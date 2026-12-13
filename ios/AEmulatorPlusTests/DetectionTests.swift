@@ -66,7 +66,9 @@ final class DetectionTests: XCTestCase {
         var app = Data(repeating: 0, count: 0x360)
         app.replaceSubrange(0x5C..<0x60, with: Data([0x55, 0xAA, 0x5A, 0xA5]))
         app.append(Data("HW8916\0\0".utf8))
-        app.append(Data(repeating: 0x78, count: 512))
+        // 120 bytes of payload markers, so the partition starts at an offset that is not a
+        // multiple of 512: sections inside an UPDATE.APP are packed, not sector aligned.
+        app.append(Data(repeating: 0x78, count: 120))
         app.append(image)
         let romURL = temp.appendingPathComponent("UPDATE.zip")
         try app.write(to: romURL)
