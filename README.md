@@ -275,6 +275,9 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
 * **Old signed HTC images.** The G1 and Magic RUUs (`DREAIMG.nbh`) have no NBH magic: the header
   sits behind a 256 byte RSA signature. The extension selects the NBH path, the standard parse is
   tried first and the YAFFS2 partitions are carved when it fails.
+* **Truncated uploads.** A container that stops inside its system partition (the archive.org copy
+  of the EMUI 2.0 UPDATE.APP is 1.43 GB while its ext4 declares 768 MB starting at 1.46 GB) is
+  refused with the declared and actual size instead of importing half a filesystem.
 * **Background work.** Imports run while the app is in the foreground; iOS suspends apps instead
   of offering Android's foreground services.
 * **Binder** is a userspace implementation of the protocol, not a kernel driver.

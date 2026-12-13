@@ -381,18 +381,31 @@ enum CarvedImage {
         return blockSizeExponent <= 6 && blocks > 0
     }
 
+    /// Bytes an ext4 image declares it occupies, or nil when the buffer does not start with a
+    /// plausible superblock.
+    static func ext4ClaimedSize(_ data: Data) -> Int64? {
+        guard data.count >= 1100, data.u16(at: 1080) == 0xEF53 else { return nil }
+        let blockSizeExponent = data.u32(at: 1024 + 24)
+        let blocks = data.u32(at: 1024 + 4)
+        guard blockSizeExponent <= 6, blocks > 0 else { return nil }
+        return Int64(blocks) << (10 + Int64(blockSizeExponent))
+    }
+
     /// A carved partition whose superblock claims more blocks than the file holds came out of an
-    /// upload that was cut short. The image cannot be mounted, and the report says why.
+    /// upload that was cut short, so it cannot be mounted.
     static func isTruncated(_ image: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: image),
               let head = try? handle.read(upToCount: 2048) else { return false }
         try? handle.close()
         let size = (try? FileManager.default.attributesOfItem(atPath: image.path)[.size] as? NSNumber)?.int64Value ?? 0
-        guard head.count >= 1100, head.u16(at: 1080) == 0xEF53 else { return false }
-        let blockSizeExponent = head.u32(at: 1024 + 24)
-        let blocks = head.u32(at: 1024 + 4)
-        guard blockSizeExponent <= 6, blocks > 0 else { return false }
-        return Int64(blocks) << (10 + Int64(blockSizeExponent)) > size
+        guard let claimed = ext4ClaimedSize(head) else { return false }
+        return claimed > size
+    }
+
+    private static func verifyNotTruncated(_ image: Data, available: Int64) throws {
+        guard let claimed = ext4ClaimedSize(image), claimed > available else { return }
+        throw ImportError.corrupt("the container is cut short: the system partition declares "
+                                  + "\(claimed >> 20) MB but the file holds \(available >> 20) MB")
     }
 
     /// Every byte offset in `data` where a magic matches, mapped back to the start of the image.
@@ -459,11 +472,13 @@ enum CarvedImage {
         let length = min(range.length, total - range.offset)
         guard length > 8 << 20 else { return nil }
         try input.seek(toOffset: UInt64(range.offset))
-        return try input.read(upToCount: Int(length))
+        let image = try input.read(upToCount: Int(length)) ?? Data()
+        try verifyNotTruncated(image, available: length)
+        return image
     }
 
     /// Finds the largest embedded ext4 or sparse image in a proprietary container.
-    static func systemImage(in data: Data) -> Data? {
+    static func systemImage(in data: Data) throws -> Data? {
         var best: Range<Int>? = nil
         let limit = data.count
         var offset = 0
@@ -489,7 +504,9 @@ enum CarvedImage {
             }
         }
         guard let range = best else { return nil }
-        return data.subdata(in: range)
+        let image = data.subdata(in: range)
+        try verifyNotTruncated(image, available: Int64(range.count))
+        return image
     }
 
     static func bootImage(in data: Data) -> Data? {

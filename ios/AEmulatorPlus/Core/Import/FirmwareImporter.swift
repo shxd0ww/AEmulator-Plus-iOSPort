@@ -273,7 +273,7 @@ final class FirmwareImporter {
                 result.container = "nbh"
             } else {
                 let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                if let system = CarvedImage.systemImage(in: data) {
+                if let system = try CarvedImage.systemImage(in: data) {
                     try system.write(to: out)
                     result.systemImage = out
                     warnings.append("import_warn_carved")
@@ -353,7 +353,7 @@ final class FirmwareImporter {
         } else if isProprietary(url) {
             if isUpdateApp(url) { result.container = "update.app" }
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            if let system = (try? CarvedImage.systemImage(from: url)) ?? CarvedImage.systemImage(in: data) {
+            if let system = try CarvedImage.systemImage(from: url) ?? CarvedImage.systemImage(in: data) {
                 let out = directory.appendingPathComponent("system.img")
                 try system.write(to: out)
                 result.systemImage = out
@@ -363,9 +363,6 @@ final class FirmwareImporter {
                 let out = directory.appendingPathComponent("boot.img")
                 try boot.write(to: out)
                 result.bootImage = out
-            }
-            if let image = result.systemImage, CarvedImage.isTruncated(image) {
-                warnings.append("import_warn_truncated")
             }
             return finish(result)
         }
@@ -774,7 +771,7 @@ final class FirmwareImporter {
     private func collectCarved(_ url: URL, into directory: URL,
                                warnings: inout [String]) throws -> Candidates {
         var result = Candidates()
-        let streamed = try? CarvedImage.systemImage(from: url)
+        let streamed = try CarvedImage.systemImage(from: url)
         if let system = streamed {
             let out = directory.appendingPathComponent("system.img")
             try system.write(to: out)
@@ -782,7 +779,7 @@ final class FirmwareImporter {
             warnings.append("import_warn_carved")
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if result.systemImage == nil, let system = CarvedImage.systemImage(in: data) {
+        if result.systemImage == nil, let system = try CarvedImage.systemImage(in: data) {
             let out = directory.appendingPathComponent("system.img")
             try system.write(to: out)
             result.systemImage = out
@@ -792,9 +789,6 @@ final class FirmwareImporter {
             let out = directory.appendingPathComponent("boot.img")
             try boot.write(to: out)
             result.bootImage = out
-        }
-        if let image = result.systemImage, CarvedImage.isTruncated(image) {
-            warnings.append("import_warn_truncated")
         }
         return result
     }

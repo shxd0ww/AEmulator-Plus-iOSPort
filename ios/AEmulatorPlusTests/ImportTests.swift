@@ -63,6 +63,30 @@ final class ImportTests: XCTestCase {
         XCTAssertTrue(CarvedImage.isTruncated(cut))
     }
 
+    /// A container that stops in the middle of its system partition is refused, not half imported.
+    func testTruncatedContainerIsRefused() throws {
+        let tree = temp.appendingPathComponent("cut-tree")
+        try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
+        try "ro.build.version.release=4.4.2\n".write(to: tree.appendingPathComponent("build.prop"),
+                                                     atomically: true, encoding: .utf8)
+        let image = temp.appendingPathComponent("cut-system.img")
+        _ = try Ext4Builder().build(source: tree, destination: image, volumeName: "system")
+
+        var container = Data(count: 4096)
+        container.replaceSubrange(0x5C..<0x60, with: [0x55, 0xAA, 0x5A, 0xA5])
+        container.append(try Data(contentsOf: image))
+        container = container.prefix(4096 + 10 << 20)
+
+        let file = temp.appendingPathComponent("cut.app")
+        try container.write(to: file)
+        XCTAssertThrowsError(try CarvedImage.systemImage(from: file)) { error in
+            guard case ImportError.corrupt(let reason) = error else {
+                return XCTFail("unexpected error \(error)")
+            }
+            XCTAssertTrue(reason.contains("cut short"), reason)
+        }
+    }
+
     func testZipExtraction() throws {
         let base64 = "UEsDBBQAAAAIAE4+iV33VE+8bwAAAJwAAAARAAAAc3lzdGVtL2J1aWxkLnByb3BdjDsOwkAMBfvcJRagjdAWrgFR0OQC3thCK/YT2dmcn1AlohrpzdNohdBiYlhFLdYCKknIBB04uHT6r40/ePa/fdbKbVogKBVGo2ytvI8iV5aEt7F/+OE07KnI+HyNzt+P52luQCEiaZaN/Xql7gtQSwMEFAAAAAgATj6JXTRv/ysTAAAAEQAAAA0AAABzeXN0ZW0vYmluL3NoU1bUL64sLknN1U/KzNMvzuACAFBLAQIUAxQAAAAIAE4+iV33VE+8bwAAAJwAAAARAAAAAAAAAAAAAACAAQAAAABzeXN0ZW0vYnVpbGQucHJvcFBLAQIUAxQAAAAIAE4+iV00b/8rEwAAABEAAAANAAAAAAAAAAAAAACAAZ4AAABzeXN0ZW0vYmluL3NoUEsFBgAAAAACAAIAegAAANwAAAAAAA=="
         let zipURL = temp.appendingPathComponent("firmware.zip")
