@@ -200,8 +200,8 @@ final class PayloadTests: XCTestCase {
         manifest.message(13, partition.bytes)
 
         var file = Data([0x43, 0x72, 0x41, 0x55])
-        file.append(contentsOf: withUnsafeBytes(of: UInt64(2).littleEndian) { Array($0) })
-        file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).littleEndian) { Array($0) })
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(2).bigEndian) { Array($0) })
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).bigEndian) { Array($0) })
         file.append(contentsOf: manifest.bytes)
         file.append(contentsOf: [0, 0, 0, 0])     // empty signature
         file.append(payload)
@@ -237,8 +237,8 @@ final class PayloadTests: XCTestCase {
         manifest.message(13, partition.bytes)
 
         var file = Data([0x43, 0x72, 0x41, 0x55])
-        file.append(contentsOf: withUnsafeBytes(of: UInt64(2).littleEndian) { Array($0) })
-        file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).littleEndian) { Array($0) })
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(2).bigEndian) { Array($0) })
+        file.append(contentsOf: withUnsafeBytes(of: UInt64(manifest.bytes.count).bigEndian) { Array($0) })
         file.append(contentsOf: manifest.bytes)
         file.append(contentsOf: [0, 0, 0, 0])
         let url = temp.appendingPathComponent("incremental.bin")

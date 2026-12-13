@@ -90,17 +90,17 @@ final class PayloadFile {
         // 7.x payloads) or after it (8.0 and later). The manifest itself tells which one this is.
         let extra = [UInt8](try handle.read(upToCount: 4) ?? Data())
         guard extra.count == 4 else { throw FsError.corrupt("payload.bin: short header") }
-        let signatureSize = Int(extra.u32(at: 0).byteSwapped)
-        var manifestOffset = 24
         var manifest = [UInt8](try handle.read(upToCount: manifestSize) ?? Data())
-        if manifest.count != manifestSize || Self.partitionNames(in: manifest).isEmpty {
-            // Signature size after the manifest.
-            manifestOffset = 20
+        if manifest.count == manifestSize, !Self.partitionNames(in: manifest).isEmpty {
+            dataStart = 24 + UInt64(manifestSize) + UInt64(extra.u32(at: 0).byteSwapped)
+        } else {
             try handle.seek(toOffset: 20)
             manifest = [UInt8](try handle.read(upToCount: manifestSize) ?? Data())
+            guard manifest.count == manifestSize else { throw FsError.corrupt("payload.bin: short manifest") }
+            let tail = [UInt8](try handle.read(upToCount: 4) ?? Data())
+            guard tail.count == 4 else { throw FsError.corrupt("payload.bin: missing signature") }
+            dataStart = 20 + UInt64(manifestSize) + 4 + UInt64(tail.u32(at: 0).byteSwapped)
         }
-        guard manifest.count == manifestSize else { throw FsError.corrupt("payload.bin: short manifest") }
-        dataStart = UInt64(manifestOffset) + UInt64(manifestSize) + UInt64(signatureSize)
 
         var blockSizeValue = 4096
         var parsed: [Partition] = []

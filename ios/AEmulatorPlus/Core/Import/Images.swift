@@ -140,7 +140,9 @@ enum OtaPayload {
         guard let version = Int(commands.first ?? "1") else {
             throw ImportError.corrupt("transfer list version of \(transferList.lastPathComponent)")
         }
-        let totalBlocks = commands.count > 1 ? (Int(commands[1]) ?? 0) : 0
+        // The block count line is optional: some tools write only the version and then commands.
+        let hasBlockCount = commands.count > 1 && Int(commands[1]) != nil
+        let totalBlocks = hasBlockCount ? Int(commands[1]) ?? 0 : 0
 
         if version == 1 {
             for line in commands.dropFirst() {
@@ -156,19 +158,22 @@ enum OtaPayload {
         struct Command {
             let name: String
             let blocks: [Int]
+            /// A lenient list writes "new <count>" with no block list; the blocks are then the next
+            /// count blocks of the source, in order.
+            let sequential: Int
         }
         var parsed: [Command] = []
         var zeroed = Set<Int>()
-        for line in commands.dropFirst(2) {
+        for line in commands.dropFirst(hasBlockCount ? 2 : 1) {
             let parts = line.split(separator: " ").map(String.init)
             guard parts.count >= 2 else { continue }
             let numbers = parts[1].split(separator: ",").compactMap { Int($0) }
             guard let count = numbers.first, count >= 0 else { continue }
-            var blocks = Array(numbers.dropFirst().prefix(count))
-            if blocks.isEmpty && count > 0 { blocks = [] }
+            let blocks = Array(numbers.dropFirst().prefix(count))
             switch parts[0] {
             case "new":
-                parsed.append(Command(name: "new", blocks: blocks))
+                parsed.append(Command(name: "new", blocks: blocks,
+                                      sequential: blocks.isEmpty ? count : 0))
             case "zero", "erase":
                 zeroed.formUnion(blocks)
             default:
@@ -178,8 +183,14 @@ enum OtaPayload {
 
         var sourceOffset: UInt64 = 0
         var done = 0
-        let total = max(1, parsed.reduce(0) { $0 + $1.blocks.count })
+        let total = max(1, parsed.reduce(0) { $0 + max($1.blocks.count, $1.sequential) })
         for command in parsed {
+            if command.blocks.isEmpty, command.sequential > 0 {
+                try copy(input, to: writer, bytes: command.sequential * block)
+                done += command.sequential
+                progress(min(1.0, Double(done) / Double(total)))
+                continue
+            }
             var index = 0
             while index < command.blocks.count {
                 if zeroed.contains(command.blocks[index]) {
