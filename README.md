@@ -278,6 +278,15 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
   inside the app, picks the file link it produces and continues the download. Nothing is handed to
   Safari, the system browser or the share sheet: the CI job greps the download path for
   `UIApplication.open`, `SFSafariViewController` and friends and fails if one appears.
+* **The link gate.** `Catalog full import` runs the whole catalog through the probe on every
+  push, and `AEMULATOR_CATALOG_MODE=full` downloads and imports it nightly. The probe asks for one
+  byte over a range request and drops the stream, so a 3.4 GB ROM costs a few kilobytes; a server
+  that ignores ranges (axisgsi answers `200` and streams the file) is read as a stream and hung up
+  on after the bytes needed. Archive.org answers `403` to a burst of range requests and the same
+  URL succeeds seconds later, so those answers are retried with backoff, while a Cloudflare `403`
+  is not retried. `Resources/catalog_link_baseline.json` names the entries whose upstream is gone
+  (two archive.org items are darked and answer `403` with no files) or that only answer a real
+  browser; the gate prints them as `KNOWN` and fails on everything else.
 * **Catalog sizes.** The upstream catalog's `file_size_bytes` field is unreliable for some
   submissions (it disagrees with the `Content-Length` the server returns). The download UI shows
   the size the server reports once the transfer starts, not the catalog field.
