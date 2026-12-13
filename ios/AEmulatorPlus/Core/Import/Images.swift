@@ -63,8 +63,16 @@ struct BootImage {
 // MARK: - OTA payloads
 
 enum OtaPayload {
+    struct Rebuild {
+        var bytes: Int64
+        /// Bytes the transfer list took from the payload, and the payload's own size.
+        var consumed: Int64
+        var sourceSize: Int64
+    }
+
     /// Rebuilds system.img from a `system.new.dat(.br)` plus its transfer list.
-    static func rebuild(newDat: URL, transferList: URL, output: URL, progress: (Double) -> Void) throws -> Int64 {
+    static func rebuild(newDat: URL, transferList: URL, output: URL,
+                        progress: (Double) -> Void) throws -> Rebuild {
         let source: URL
         var temporary: URL? = nil
         let handle = try? FileHandle(forReadingFrom: newDat)
@@ -122,7 +130,7 @@ enum OtaPayload {
             try? FileManager.default.removeItem(at: output)
             try FileManager.default.copyItem(at: source, to: output)
             progress(1)
-            return fileSize(output)
+            return Rebuild(bytes: fileSize(output), consumed: 0, sourceSize: fileSize(source))
         }
 
         let commands = try String(contentsOf: transferList, encoding: .utf8)
@@ -152,7 +160,8 @@ enum OtaPayload {
                 try copy(input, to: writer, bytes: numbers[1] * block)
             }
             try writer.finish()
-            return writer.position
+            return Rebuild(bytes: writer.position, consumed: (try? input.offsetInFile) ?? 0,
+                           sourceSize: fileSize(source))
         }
 
         struct Command {
@@ -224,7 +233,8 @@ enum OtaPayload {
         }
         if totalBlocks > 0 { try writer.truncate(to: Int64(totalBlocks) * Int64(block)) }
         try writer.finish()
-        return writer.position
+        return Rebuild(bytes: writer.position, consumed: (try? input.offsetInFile) ?? 0,
+                       sourceSize: fileSize(source))
     }
 
     private static func copy(_ input: FileHandle, to writer: ImageWriter, bytes: Int) throws {

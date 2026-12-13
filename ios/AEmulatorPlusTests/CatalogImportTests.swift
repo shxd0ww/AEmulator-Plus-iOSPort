@@ -143,7 +143,42 @@ final class CatalogImportTests: XCTestCase {
     private func runLink(_ rom: CatalogRom, outcome: inout RomOutcome, timeout: Double) async throws {
         var lastError: Error = ProbeError.unreadable("no candidate link")
         var firstError: Error?
-        for candidate in try await candidates(rom, outcome: &outcome) {
+        // A host that throttles a burst of requests answers a page, a 403 or a 404 for a few
+        // seconds and serves the file again on the next try, so the entry is retried before it
+        // counts against the gate.
+        var urls: [URL] = []
+        for attempt in 1...3 {
+            if attempt > 1 {
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 4_000_000_000)
+                outcome.fallbacks.append("link retry x\(attempt)")
+            }
+            do {
+                urls = try await candidates(rom, outcome: &outcome)
+            } catch {
+                lastError = Self.annotate(error)
+                if firstError == nil { firstError = Self.annotate(error) }
+                urls = []
+            }
+            var retry = false
+            for candidate in urls {
+                if await probeLink(candidate, rom: rom, outcome: &outcome, timeout: timeout,
+                                   lastError: &lastError, firstError: &firstError) {
+                    return
+                }
+                retry = retry || Self.isTransient(lastError)
+            }
+            if attempt < 3, !(retry || Self.isTransient(lastError)) { break }
+        }
+        // The entry's own link explains a failure better than the last mirror that was tried.
+        throw firstError ?? lastError
+    }
+
+    /// One candidate link: resolves, reads the head and names the container. Returns true when the
+    /// link serves the ROM.
+    @MainActor
+    private func probeLink(_ candidate: URL, rom: CatalogRom, outcome: inout RomOutcome,
+                           timeout: Double, lastError: inout Error,
+                           firstError: inout Error?) async -> Bool {
             do {
                 let file = try await withTimeout(timeout) { try await RemoteFile.open(candidate) }
                 let head = try await withTimeout(timeout) { try await file.read(offset: 0, length: 8192) }
@@ -168,15 +203,27 @@ final class CatalogImportTests: XCTestCase {
                     outcome.systemEntry = probe.systemEntry ?? ""
                     outcome.systemMagic = probe.systemMagic ?? "container"
                 }
-                return
+                return true
             } catch {
                 lastError = Self.annotate(error)
                 if firstError == nil { firstError = Self.annotate(error) }
                 outcome.fallbacks.append("link failed: \(candidate.host ?? "?")")
+                return false
             }
+    }
+
+    /// A page instead of a file, a throttled status or a timeout is worth another try.
+    static func isTransient(_ error: Error) -> Bool {
+        switch error {
+        case ProbeError.html:
+            return true
+        case ProbeError.status(let code, _):
+            return code == 403 || code == 404 || code == 429 || code >= 500
+        case ProbeError.unreadable(let why):
+            return why.hasPrefix("timed out")
+        default:
+            return false
         }
-        // The entry's own link explains a failure better than the last mirror that was tried.
-        throw firstError ?? lastError
     }
 
     /// Hosts that answer a browser with a Cloudflare check instead of the file. A 403 from one of

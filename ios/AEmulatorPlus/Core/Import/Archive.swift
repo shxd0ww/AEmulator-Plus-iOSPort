@@ -121,23 +121,42 @@ final class ImageWriter {
         }
     }
 
-    /// Writes the buffer, leaving holes for runs of zero bytes (images stay sparse on disk).
+    /// Writes the buffer, leaving holes for zero blocks (images stay sparse on disk). Sparseness
+    /// is kept at block granularity and the writes are coalesced, because splitting every run of
+    /// non-zero bytes into its own write costs one system call per run and turns a two gigabyte
+    /// partition into millions of them.
     func writeBytes(_ bytes: UnsafePointer<UInt8>, count: Int) throws {
+        let block = Self.sparseBlock
         var index = 0
         while index < count {
-            if bytes[index] == 0 {
-                index += 1
-                position += 1
+            let length = min(block, count - index)
+            guard !Self.isZero(bytes + index, count: length) else {
+                position += Int64(length)
+                index += length
                 continue
             }
-            let start = index
-            while index < count && bytes[index] != 0 { index += 1 }
-            let length = index - start
+            var end = index + length
+            while end < count, end - index < Self.sparseRun {
+                let next = min(block, count - end)
+                guard !Self.isZero(bytes + end, count: next) else { break }
+                end += next
+            }
             try handle.seek(toOffset: UInt64(position))
-            try handle.write(contentsOf: Data(bytes: bytes + start, count: length))
-            position += Int64(length)
+            try handle.write(contentsOf: Data(bytes: bytes + index, count: end - index))
+            position += Int64(end - index)
             lastWrite = position
+            index = end
         }
+    }
+
+    private static let sparseBlock = 4096
+    private static let sparseRun = 1 << 20
+    private static let zeroPage = [UInt8](repeating: 0, count: 4096)
+
+    private static func isZero(_ bytes: UnsafePointer<UInt8>, count: Int) -> Bool {
+        if count == zeroPage.count { return memcmp(bytes, zeroPage, count) == 0 }
+        for index in 0..<count where bytes[index] != 0 { return false }
+        return true
     }
 
     func skip(_ count: Int) {

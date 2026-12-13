@@ -180,7 +180,8 @@ final class ImportTests: XCTestCase {
         try "2\nnew 2\n".write(to: list, atomically: true, encoding: .utf8)
         let out = temp.appendingPathComponent("system.img")
         let written = try OtaPayload.rebuild(newDat: dat, transferList: list, output: out) { _ in }
-        XCTAssertEqual(written, 8192)
+        XCTAssertEqual(written.bytes, 8192)
+        XCTAssertEqual(written.consumed, 8192)
         XCTAssertEqual(try Data(contentsOf: out).count, 8192)
     }
 }

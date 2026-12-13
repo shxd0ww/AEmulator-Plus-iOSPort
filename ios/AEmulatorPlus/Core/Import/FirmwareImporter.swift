@@ -76,8 +76,20 @@ final class FirmwareImporter {
             try builder.build(source: tree, destination: systemURL, volumeName: "system")
         } else if let list = candidates.transferList, let dat = candidates.newDat {
             progress(L("import_running"), 0.25)
-            try OtaPayload.rebuild(newDat: dat, transferList: list, output: systemURL) { value in
+            let rebuilt = try OtaPayload.rebuild(newDat: dat, transferList: list, output: systemURL) { value in
                 progress(L("import_running"), 0.25 + value * 0.5)
+            }
+            guard systemOpens(systemURL) else {
+                let head = headOfFile(dat, count: 8192) ?? Data()
+                var detail = ImageFormats.describe(name: dat.lastPathComponent, head: head)
+                // A payload whose transfer list maps a fraction of it is not the pair the list
+                // describes; the rebuilt image is then mostly holes and cannot mount.
+                if rebuilt.sourceSize > 64 << 20, rebuilt.consumed * 2 < rebuilt.sourceSize {
+                    detail += "; its transfer list accounts for \(rebuilt.consumed >> 20) MB of the "
+                        + "\(rebuilt.sourceSize >> 20) MB payload, so the two do not belong together"
+                }
+                throw ImportError.unsupported("the OTA payload rebuilds into an image with no system "
+                                              + "tree (\(detail))")
             }
         } else if !candidates.systemCandidates.isEmpty {
             progress(L("import_running"), 0.35)
@@ -568,6 +580,16 @@ final class FirmwareImporter {
     }
 
     /// A written image is usable when the guest can mount it and it carries a system tree.
+    /// True when the image mounts and holds a system tree, whatever filesystem it uses.
+    private func systemOpens(_ url: URL) -> Bool {
+        guard let fs = FileSystemFactory.open(url) else { return false }
+        if usableSystem(url) { return true }
+        guard let nodes = try? fs.list() else { return false }
+        let paths = Set(nodes.map { $0.path })
+        return paths.contains("build.prop") || paths.contains("system/build.prop")
+            || paths.contains("system/bin") || paths.contains("bin")
+    }
+
     private func usableSystem(_ url: URL) -> Bool {
         guard let reader = Ext4Reader(url: url) else { return false }
         if reader.readFile(path: "/system/build.prop") != nil || reader.readFile(path: "/build.prop") != nil { return true }
