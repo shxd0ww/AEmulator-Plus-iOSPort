@@ -160,7 +160,7 @@ enum OtaPayload {
                 try copy(input, to: writer, bytes: numbers[1] * block)
             }
             try writer.finish()
-            return Rebuild(bytes: writer.position, consumed: (try? input.offsetInFile) ?? 0,
+            return Rebuild(bytes: writer.position, consumed: Int64((try? input.offsetInFile) ?? 0),
                            sourceSize: fileSize(source))
         }
 
@@ -233,7 +233,7 @@ enum OtaPayload {
         }
         if totalBlocks > 0 { try writer.truncate(to: Int64(totalBlocks) * Int64(block)) }
         try writer.finish()
-        return Rebuild(bytes: writer.position, consumed: (try? input.offsetInFile) ?? 0,
+        return Rebuild(bytes: writer.position, consumed: Int64((try? input.offsetInFile) ?? 0),
                        sourceSize: fileSize(source))
     }
 
