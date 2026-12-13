@@ -81,7 +81,7 @@ final class CatalogImportTests: XCTestCase {
         }
 
         let baseline = Set(loadBaseline())
-        let known = outcomes.filter { !$0.ok && baseline.contains($0.id) }
+        let known = outcomes.filter { !$0.ok && (baseline.contains($0.id) || $0.cause.hasPrefix("browser-gated:")) }
         let failures = outcomes.filter { !$0.ok && !baseline.contains($0.id) }
         writeReport(outcomes, mode: mode, path: environment["AEMULATOR_CATALOG_REPORT"])
         print("catalog gate: \(outcomes.count - failures.count)/\(outcomes.count) ok, "
@@ -226,13 +226,24 @@ final class CatalogImportTests: XCTestCase {
         }
     }
 
-    /// Hosts that answer a browser with a Cloudflare check instead of the file. A 403 from one of
-    /// them means the link is gated, not gone, and the report says so.
-    static let browserGatedHosts = ["mediafire.com", "samfw.com", "xdaforums.com", "androidfilehost.com"]
+    /// Hosts that answer a browser with a Cloudflare check, a quota page or a sign-in instead of the
+    /// file. A 403, a 503 or a web page from one of them means the link is gated, not gone, and the
+    /// gate records it as known: the app opens these in its own web session, where the user's own
+    /// address and cookies apply, so CI cannot verify them.
+    static let browserGatedHosts = ["mediafire.com", "samfw.com", "xdaforums.com", "androidfilehost.com",
+                                    "drive.google.com", "drive.usercontent.google.com", "docs.google.com"]
 
     static func annotate(_ error: Error) -> Error {
-        guard case ProbeError.status(let code, let url) = error, code == 403 || code == 503,
-              let host = url.host, browserGatedHosts.contains(where: { host.hasSuffix($0) }) else {
+        let url: URL
+        switch error {
+        case ProbeError.status(let code, let target) where code == 403 || code == 503:
+            url = target
+        case ProbeError.html(let target):
+            url = target
+        default:
+            return error
+        }
+        guard let host = url.host, browserGatedHosts.contains(where: { host.hasSuffix($0) }) else {
             return error
         }
         let reason = (error as? LocalizedError)?.errorDescription ?? "\(error)"

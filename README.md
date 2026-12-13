@@ -220,8 +220,10 @@ that were tried.
   multi-gigabyte ROM cannot exhaust the runner's disk or its 150 minute step budget; a full sweep
   takes 24 nights, and the link gate still covers all 461 entries on every push. Reports are uploaded as JSON artifacts with the mirror, the attempt count and the
   cause per ROM. Entries that only answer a browser (Cloudflare on MediaFire and samfw, the XDA
-  thread pages) are listed in `Resources/catalog_link_baseline.json` and printed as `KNOWN` with a
-  `browser-gated:` cause instead of failing the gate; the app opens them in its own web session.
+  thread pages, the Google Drive quota page) are printed as `KNOWN` with a `browser-gated:` cause
+  instead of failing the gate: the app opens them in its own web session, where the user's own
+  address and cookies apply, so a data-centre runner cannot verify them. Entries whose upstream file
+  is gone or broken are listed in `Resources/catalog_link_baseline.json`.
 
 CI proves this on every push: `DownloadInstallTests` downloads a real 105 MB Nexus S factory image
 from the catalog over the network, checks the byte count and the SHA-256, runs the importer and
@@ -291,6 +293,10 @@ CI does all of the above on a macOS runner, runs the unit and UI tests on a simu
   inside the app, picks the file link it produces and continues the download. Nothing is handed to
   Safari, the system browser or the share sheet: the CI job greps the download path for
   `UIApplication.open`, `SFSafariViewController` and friends and fails if one appears.
+* **A payload that is not a system.** The HarmonyOS 4 port (`aem-241`) ships a 4.6 GB text file
+  named `system.new.dat.br` and a transfer list that maps 18 MB of it, so the two do not belong
+  together; the importer now rebuilds the image, checks that it mounts and holds a system tree, and
+  refuses it with the payload's kind and the byte counts instead of writing a file full of holes.
 * **The link gate.** `Catalog full import` runs the whole catalog through the probe on every
   push, and `AEMULATOR_CATALOG_MODE=full` downloads and imports it nightly. The probe asks for one
   byte over a range request and drops the stream, so a 3.4 GB ROM costs a few kilobytes; a server
