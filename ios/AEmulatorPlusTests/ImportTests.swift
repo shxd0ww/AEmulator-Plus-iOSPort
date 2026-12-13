@@ -46,6 +46,23 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(reader.readFile(path: "/payload.bin"), data)
     }
 
+    /// An ext4 carved out of an upload that was cut short claims more blocks than the file holds;
+    /// the importer reports that instead of failing on a mount it cannot do.
+    func testTruncatedCarveIsDetected() throws {
+        let tree = temp.appendingPathComponent("trunc-tree")
+        try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
+        try "ro.build.version.release=4.4.2\n".write(to: tree.appendingPathComponent("build.prop"),
+                                                     atomically: true, encoding: .utf8)
+        let image = temp.appendingPathComponent("full.img")
+        _ = try Ext4Builder().build(source: tree, destination: image, volumeName: "system")
+        XCTAssertFalse(CarvedImage.isTruncated(image))
+
+        let full = try Data(contentsOf: image)
+        let cut = temp.appendingPathComponent("cut.img")
+        try full.prefix(full.count / 3).write(to: cut)
+        XCTAssertTrue(CarvedImage.isTruncated(cut))
+    }
+
     func testZipExtraction() throws {
         let base64 = "UEsDBBQAAAAIAE4+iV33VE+8bwAAAJwAAAARAAAAc3lzdGVtL2J1aWxkLnByb3BdjDsOwkAMBfvcJRagjdAWrgFR0OQC3thCK/YT2dmcn1AlohrpzdNohdBiYlhFLdYCKknIBB04uHT6r40/ePa/fdbKbVogKBVGo2ytvI8iV5aEt7F/+OE07KnI+HyNzt+P52luQCEiaZaN/Xql7gtQSwMEFAAAAAgATj6JXTRv/ysTAAAAEQAAAA0AAABzeXN0ZW0vYmluL3NoU1bUL64sLknN1U/KzNMvzuACAFBLAQIUAxQAAAAIAE4+iV33VE+8bwAAAJwAAAARAAAAAAAAAAAAAACAAQAAAABzeXN0ZW0vYnVpbGQucHJvcFBLAQIUAxQAAAAIAE4+iV00b/8rEwAAABEAAAANAAAAAAAAAAAAAACAAZ4AAABzeXN0ZW0vYmluL3NoUEsFBgAAAAACAAIAegAAANwAAAAAAA=="
         let zipURL = temp.appendingPathComponent("firmware.zip")

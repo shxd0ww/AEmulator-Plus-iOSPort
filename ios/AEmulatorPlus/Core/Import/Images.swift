@@ -381,6 +381,20 @@ enum CarvedImage {
         return blockSizeExponent <= 6 && blocks > 0
     }
 
+    /// A carved partition whose superblock claims more blocks than the file holds came out of an
+    /// upload that was cut short. The image cannot be mounted, and the report says why.
+    static func isTruncated(_ image: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: image),
+              let head = try? handle.read(upToCount: 2048) else { return false }
+        try? handle.close()
+        let size = (try? FileManager.default.attributesOfItem(atPath: image.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard head.count >= 1100, head.u16(at: 1080) == 0xEF53 else { return false }
+        let blockSizeExponent = head.u32(at: 1024 + 24)
+        let blocks = head.u32(at: 1024 + 4)
+        guard blockSizeExponent <= 6, blocks > 0 else { return false }
+        return Int64(blocks) << (10 + Int64(blockSizeExponent)) > size
+    }
+
     /// Every byte offset in `data` where a magic matches, mapped back to the start of the image.
     private static func magicHits(_ data: Data, magic: Data, header: Int) -> [Int] {
         var hits: [Int] = []

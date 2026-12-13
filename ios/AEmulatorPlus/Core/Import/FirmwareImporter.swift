@@ -364,6 +364,9 @@ final class FirmwareImporter {
                 try boot.write(to: out)
                 result.bootImage = out
             }
+            if let image = result.systemImage, CarvedImage.isTruncated(image) {
+                warnings.append("import_warn_truncated")
+            }
             return finish(result)
         }
 
@@ -789,6 +792,9 @@ final class FirmwareImporter {
             let out = directory.appendingPathComponent("boot.img")
             try boot.write(to: out)
             result.bootImage = out
+        }
+        if let image = result.systemImage, CarvedImage.isTruncated(image) {
+            warnings.append("import_warn_truncated")
         }
         return result
     }
