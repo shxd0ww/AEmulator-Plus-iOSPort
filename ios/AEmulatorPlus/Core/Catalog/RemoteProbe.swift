@@ -84,10 +84,24 @@ struct RemoteFile {
                           acceptsRanges: http.statusCode == 206, session: session)
     }
 
-    /// Reads up to `length` bytes at `offset`. A server that ignores ranges (axisgsi and several
-    /// mirrors answer 200 and stream the whole 3 GB) is read as a stream and stopped early, so a
-    /// probe never pulls more than the bytes it needs.
+    /// Reads up to `length` bytes at `offset`, retrying the rate-limited answers the same way
+    /// `open` does: a probe issues several range reads and any one of them can be throttled.
     func read(offset: Int64, length: Int) async throws -> Data {
+        var attempt = 0
+        while true {
+            do { return try await readOnce(offset: offset, length: length) }
+            catch {
+                attempt += 1
+                guard attempt <= 3, RemoteFile.isRateLimited(error) else { throw error }
+                let seconds = Double(attempt * attempt) + Double.random(in: 0...1.5)
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            }
+        }
+    }
+
+    /// A server that ignores ranges (axisgsi and several mirrors answer 200 and stream the whole
+    /// 3 GB) is read as a stream and stopped early, so a probe never pulls more than it needs.
+    private func readOnce(offset: Int64, length: Int) async throws -> Data {
         guard length > 0 else { return Data() }
         let end = min(offset + Int64(length), size) - 1
         guard end >= offset else { return Data() }

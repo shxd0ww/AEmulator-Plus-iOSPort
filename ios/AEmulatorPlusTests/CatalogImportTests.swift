@@ -140,6 +140,7 @@ final class CatalogImportTests: XCTestCase {
     @MainActor
     private func runLink(_ rom: CatalogRom, outcome: inout RomOutcome, timeout: Double) async throws {
         var lastError: Error = ProbeError.unreadable("no candidate link")
+        var firstError: Error?
         for candidate in try await candidates(rom, outcome: &outcome) {
             do {
                 let file = try await withTimeout(timeout) { try await RemoteFile.open(candidate) }
@@ -168,10 +169,12 @@ final class CatalogImportTests: XCTestCase {
                 return
             } catch {
                 lastError = error
+                if firstError == nil { firstError = error }
                 outcome.fallbacks.append("link failed: \(candidate.host ?? "?")")
             }
         }
-        throw lastError
+        // The entry's own link explains a failure better than the last mirror that was tried.
+        throw firstError ?? lastError
     }
 
     /// The resolved link followed by every mirror the app would try, in order and deduplicated.
