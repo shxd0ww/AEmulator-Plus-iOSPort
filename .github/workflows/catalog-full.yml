@@ -179,6 +179,13 @@ jobs:
           fi
           grep -q "catalog gate: " /tmp/catalog-shard.log || { echo "no shard report"; exit 1; }
 
+      - name: Collect crash reports
+        if: always()
+        run: |
+          mkdir -p /tmp/crashes
+          cp ~/Library/Logs/DiagnosticReports/*.ips /tmp/crashes/ 2>/dev/null || true
+          ls -la /tmp/crashes || true
+
       - name: Upload the shard report
         if: always()
         uses: actions/upload-artifact@v4
@@ -187,5 +194,6 @@ jobs:
           path: |
             /tmp/catalog-shard.log
             /tmp/catalog-shard-${{ matrix.shard }}.json
+            /tmp/crashes/
           if-no-files-found: warn
           retention-days: 30
