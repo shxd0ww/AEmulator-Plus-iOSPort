@@ -346,6 +346,9 @@ final class Ext4Builder {
         for (block, data) in pending.sorted(by: { $0.key < $1.key }) {
             try writer.write(data, at: Int64(block * blockSize))
         }
+        // The superblock declares the whole partition, so the file has to reach the end of it or a
+        // reader that trusts `s_blocks_count` (and the carving check) sees a truncated image.
+        try writer.truncate(to: Int64(totalBlocks) * Int64(blockSize))
         try writer.finish()
         return Int64(totalBlocks) * Int64(blockSize)
     }
