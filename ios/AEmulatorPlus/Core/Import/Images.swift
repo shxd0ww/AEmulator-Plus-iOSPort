@@ -378,7 +378,13 @@ enum CarvedImage {
         guard data.u16(at: offset + 1080) == 0xEF53 else { return false }
         let blockSizeExponent = data.u32(at: offset + 1024 + 24)
         let blocks = data.u32(at: offset + 1024 + 4)
-        return blockSizeExponent <= 6 && blocks > 0
+        let inodes = data.u32(at: offset + 1024)
+        let inodeSize = data.u16(at: offset + 1024 + 88)
+        let revision = data.u32(at: offset + 1024 + 76)
+        return blockSizeExponent <= 6 && blocks >= 1024
+            && inodes >= 16 && inodes < 2_000_000
+            && (inodeSize == 0 || [128, 256, 512, 1024].contains(Int(inodeSize)))
+            && (revision == 0 || revision == 1)
     }
 
     /// Bytes an ext4 image declares it occupies, or nil when the buffer does not start with a
@@ -429,7 +435,7 @@ enum CarvedImage {
         let total = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
         guard total > 0 else { return nil }
         let window: Int64 = 1 << 20
-        var best: (offset: Int64, length: Int64)?
+        var best: (offset: Int64, length: Int64, truncated: Bool)?
         var carry = Data()
         var position: Int64 = 0
         while position < total {
@@ -441,13 +447,12 @@ enum CarvedImage {
             var offset = 0
             while offset + 2048 < buffer.count {
                 let sparse = buffer.u32(at: offset) == AndroidSparse.magic
-                let ext4 = buffer.u16(at: offset + 1080) == 0xEF53
-                if sparse || ext4 {
+                if sparse || looksLikeExt4(buffer, at: offset) {
                     let absolute = base + Int64(offset)
-                    let length = sparse
-                        ? Int64(sparseSize(buffer, at: offset))
-                        : (total - absolute)
-                    if best == nil || length > best!.length { best = (absolute, length) }
+                    let candidate = carveCandidate(buffer, at: offset, sparse: sparse, available: total - absolute)
+                    if best == nil || prefer(candidate, over: (absolute, best!.length, best!.truncated)) {
+                        best = (absolute, candidate.length, candidate.truncated)
+                    }
                     offset += 4096
                     continue
                 }
@@ -456,13 +461,17 @@ enum CarvedImage {
             if best == nil {
                 for hit in magicHits(buffer, magic: ext4Magic, header: 1080) where looksLikeExt4(buffer, at: hit) {
                     let absolute = base + Int64(hit)
-                    let length = total - absolute
-                    if best == nil || length > best!.length { best = (absolute, length) }
+                    let candidate = carveCandidate(buffer, at: hit, sparse: false, available: total - absolute)
+                    if best == nil || prefer(candidate, over: (absolute, best!.length, best!.truncated)) {
+                        best = (absolute, candidate.length, candidate.truncated)
+                    }
                 }
                 for hit in magicHits(buffer, magic: sparseMagic, header: 0) where buffer.u32(at: hit) == AndroidSparse.magic {
                     let absolute = base + Int64(hit)
-                    let length = Int64(sparseSize(buffer, at: hit))
-                    if best == nil || length > best!.length { best = (absolute, length) }
+                    let candidate = carveCandidate(buffer, at: hit, sparse: true, available: total - absolute)
+                    if best == nil || prefer(candidate, over: (absolute, best!.length, best!.truncated)) {
+                        best = (absolute, candidate.length, candidate.truncated)
+                    }
                 }
             }
             carry = Data(buffer.suffix(2048))
@@ -473,21 +482,22 @@ enum CarvedImage {
         guard length > 8 << 20 else { return nil }
         try input.seek(toOffset: UInt64(range.offset))
         let image = try input.read(upToCount: Int(length)) ?? Data()
-        try verifyNotTruncated(image, available: length)
+        if range.truncated { try verifyNotTruncated(image, available: length) }
         return image
     }
 
     /// Finds the largest embedded ext4 or sparse image in a proprietary container.
     static func systemImage(in data: Data) throws -> Data? {
-        var best: Range<Int>? = nil
+        var best: (range: Range<Int>, truncated: Bool)? = nil
         let limit = data.count
         var offset = 0
         while offset + 2048 < limit {
             let sparse = data.u32(at: offset) == AndroidSparse.magic
-            let ext4 = data.u16(at: offset + 1080) == 0xEF53
-            if sparse || ext4 {
-                let end = min(data.count, offset + (sparse ? sparseSize(data, at: offset) : data.count - offset))
-                if best == nil || (end - offset) > (best!.count) { best = offset..<end }
+            if sparse || looksLikeExt4(data, at: offset) {
+                let candidate = carveCandidate(data, at: offset, sparse: sparse, available: Int64(limit - offset))
+                if best == nil || prefer(candidate, over: (Int64(offset), Int64(best!.range.count), best!.truncated)) {
+                    best = (offset..<(offset + Int(candidate.length)), candidate.truncated)
+                }
                 offset += 4096
                 continue
             }
@@ -495,18 +505,41 @@ enum CarvedImage {
         }
         if best == nil {
             for hit in magicHits(data, magic: ext4Magic, header: 1080) where looksLikeExt4(data, at: hit) {
-                let end = data.count
-                if best == nil || (end - hit) > (best!.count) { best = hit..<end }
+                let candidate = carveCandidate(data, at: hit, sparse: false, available: Int64(limit - hit))
+                if best == nil || prefer(candidate, over: (Int64(hit), Int64(best!.range.count), best!.truncated)) {
+                    best = (hit..<(hit + Int(candidate.length)), candidate.truncated)
+                }
             }
             for hit in magicHits(data, magic: sparseMagic, header: 0) where data.u32(at: hit) == AndroidSparse.magic {
-                let end = min(data.count, hit + sparseSize(data, at: hit))
-                if best == nil || (end - hit) > (best!.count) { best = hit..<end }
+                let candidate = carveCandidate(data, at: hit, sparse: true, available: Int64(limit - hit))
+                if best == nil || prefer(candidate, over: (Int64(hit), Int64(best!.range.count), best!.truncated)) {
+                    best = (hit..<(hit + Int(candidate.length)), candidate.truncated)
+                }
             }
         }
         guard let range = best else { return nil }
-        let image = data.subdata(in: range)
-        try verifyNotTruncated(image, available: Int64(range.count))
+        let image = data.subdata(in: range.range)
+        if range.truncated { try verifyNotTruncated(image, available: Int64(range.range.count)) }
         return image
+    }
+
+    /// A partition that fits the container beats one that does not (the system partition is the
+    /// largest image in a dump), and the larger of two fitting candidates wins.
+    private static func prefer(_ candidate: (length: Int64, truncated: Bool),
+                               over best: (offset: Int64, length: Int64, truncated: Bool)) -> Bool {
+        if candidate.truncated != best.truncated { return !candidate.truncated }
+        return candidate.length > best.length
+    }
+
+    /// How much of a candidate to carve: a sparse image states its size, an ext4 states its block
+    /// count, and a partition that declares more than the container holds is cut short.
+    private static func carveCandidate(_ data: Data, at offset: Int, sparse: Bool,
+                                       available: Int64) -> (length: Int64, truncated: Bool) {
+        if sparse {
+            return (Int64(sparseSize(data, at: offset)), false)
+        }
+        guard let claimed = ext4ClaimedSize(data[offset...]) else { return (available, false) }
+        return (min(claimed, available), claimed > available)
     }
 
     static func bootImage(in data: Data) -> Data? {

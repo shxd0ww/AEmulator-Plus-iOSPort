@@ -48,7 +48,9 @@ final class CatalogImportTests: XCTestCase {
             all = all.filter { wanted.contains($0.rom.id) }
             XCTAssertEqual(all.count, wanted.count, "AEMULATOR_CATALOG_ONLY names an entry that is not in the catalog")
         }
-        XCTAssertGreaterThan(all.count, 400, "the catalog lost entries")
+        if environment["AEMULATOR_CATALOG_ONLY"]?.isEmpty ?? true {
+            XCTAssertGreaterThan(all.count, 400, "the catalog lost entries")
+        }
         let slice = shard(all, spec: environment["AEMULATOR_CATALOG_SHARD"] ?? "1/1")
         let timeout = Double(environment["AEMULATOR_CATALOG_TIMEOUT"] ?? "") ?? (mode == "full" ? 2400 : 420)
         let concurrency = max(1, Int(environment["AEMULATOR_CATALOG_CONCURRENCY"] ?? "") ?? 8)
