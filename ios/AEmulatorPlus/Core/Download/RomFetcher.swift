@@ -354,7 +354,7 @@ enum LocalProbe {
             result.systemMagic = "sevenzip"
         case .rawImage:
             result.systemMagic = RemoteProbe.magic(of: bytes)
-        case .rar, .kdz, .nbh, .sin:
+        case .rar, .kdz, .nbh, .sin, .updateApp:
             result.systemMagic = result.container.rawValue
         case .unknown:
             result.systemMagic = RemoteProbe.magic(of: bytes)
