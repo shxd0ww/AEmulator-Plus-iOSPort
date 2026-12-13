@@ -366,7 +366,32 @@ enum CarvedImage {
 
     /// Partitions inside proprietary containers are not sector aligned: a Huawei UPDATE.APP puts
     /// the next section wherever the previous one ended, so the superblock can sit at any offset.
+    /// The grid scan runs first, then a magic search picks up the packed containers.
     static let carveStep = 64
+    static let ext4Magic = Data([0x53, 0xEF])
+    static let sparseMagic = Data([0x3A, 0xFF, 0x26, 0xED])
+
+    /// A `53 EF` pair on its own is common in compressed data, so a candidate also has to carry a
+    /// plausible superblock: a block size exponent of at most 6 and a non-zero block count.
+    static func looksLikeExt4(_ data: Data, at offset: Int) -> Bool {
+        guard offset >= 0, offset + 1100 <= data.count else { return false }
+        guard data.u16(at: offset + 1080) == 0xEF53 else { return false }
+        let blockSizeExponent = data.u32(at: offset + 1024 + 24)
+        let blocks = data.u32(at: offset + 1024 + 4)
+        return blockSizeExponent <= 6 && blocks > 0
+    }
+
+    /// Every byte offset in `data` where a magic matches, mapped back to the start of the image.
+    private static func magicHits(_ data: Data, magic: Data, header: Int) -> [Int] {
+        var hits: [Int] = []
+        var search = data.startIndex
+        while let range = data.range(of: magic, in: search..<data.endIndex) {
+            let hit = data.distance(from: data.startIndex, to: range.lowerBound) - header
+            if hit >= 0 { hits.append(hit) }
+            search = data.index(after: range.lowerBound)
+        }
+        return hits
+    }
 
     /// Finds the largest embedded ext4 or sparse image by streaming the file, so a 2 GB KDZ is
     /// searched in full without mapping it into memory.
@@ -401,6 +426,18 @@ enum CarvedImage {
                 }
                 offset += Self.carveStep
             }
+            if best == nil {
+                for hit in magicHits(buffer, magic: ext4Magic, header: 1080) where looksLikeExt4(buffer, at: hit) {
+                    let absolute = base + Int64(hit)
+                    let length = total - absolute
+                    if best == nil || length > best!.length { best = (absolute, length) }
+                }
+                for hit in magicHits(buffer, magic: sparseMagic, header: 0) where buffer.u32(at: hit) == AndroidSparse.magic {
+                    let absolute = base + Int64(hit)
+                    let length = Int64(sparseSize(buffer, at: hit))
+                    if best == nil || length > best!.length { best = (absolute, length) }
+                }
+            }
             carry = Data(buffer.suffix(2048))
             position += Int64(chunk.count)
         }
@@ -426,6 +463,16 @@ enum CarvedImage {
                 continue
             }
             offset += Self.carveStep
+        }
+        if best == nil {
+            for hit in magicHits(data, magic: ext4Magic, header: 1080) where looksLikeExt4(data, at: hit) {
+                let end = data.count
+                if best == nil || (end - hit) > (best!.count) { best = hit..<end }
+            }
+            for hit in magicHits(data, magic: sparseMagic, header: 0) where data.u32(at: hit) == AndroidSparse.magic {
+                let end = min(data.count, hit + sparseSize(data, at: hit))
+                if best == nil || (end - hit) > (best!.count) { best = hit..<end }
+            }
         }
         guard let range = best else { return nil }
         return data.subdata(in: range)
