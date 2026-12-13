@@ -81,8 +81,11 @@ final class CatalogImportTests: XCTestCase {
         }
 
         let baseline = Set(loadBaseline())
-        let known = outcomes.filter { !$0.ok && (baseline.contains($0.id) || $0.cause.hasPrefix("browser-gated:")) }
-        let failures = outcomes.filter { !$0.ok && !baseline.contains($0.id) }
+        func isKnown(_ outcome: RomOutcome) -> Bool {
+            baseline.contains(outcome.id) || outcome.cause.hasPrefix("browser-gated:")
+        }
+        let known = outcomes.filter { !$0.ok && isKnown($0) }
+        let failures = outcomes.filter { !$0.ok && !isKnown($0) }
         writeReport(outcomes, mode: mode, path: environment["AEMULATOR_CATALOG_REPORT"])
         print("catalog gate: \(outcomes.count - failures.count)/\(outcomes.count) ok, "
               + "\(known.count) known dead upstream")
