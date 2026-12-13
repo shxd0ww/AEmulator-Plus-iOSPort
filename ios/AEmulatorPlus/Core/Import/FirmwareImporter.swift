@@ -351,6 +351,7 @@ final class FirmwareImporter {
             }
             return try collectCarved(url, into: directory, warnings: &warnings)
         } else if isProprietary(url) {
+            if isUpdateApp(url) { result.container = "update.app" }
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             if let system = (try? CarvedImage.systemImage(from: url)) ?? CarvedImage.systemImage(in: data) {
                 let out = directory.appendingPathComponent("system.img")
@@ -811,6 +812,16 @@ final class FirmwareImporter {
         let ext = url.pathExtension.lowercased()
         if ["sbf", "pac", "sin", "nb0", "ozip", "dz", "kdz"].contains(ext) { return true }
         if ext == "ftf" { return true }
-        return false
+        return isUpdateApp(url)
+    }
+
+    /// Huawei UPDATE.APP: `55 AA 5A A5` at 0x5C behind a zero-filled lead-in. The payload carries
+    /// no name table, so the partitions are carved out of the stream like a proprietary container.
+    private func isUpdateApp(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url),
+              let head = try? handle.read(upToCount: 0x60) else { return false }
+        try? handle.close()
+        let bytes = [UInt8](head)
+        return bytes.count >= 0x60 && Array(bytes[0x5C..<0x60]) == [0x55, 0xAA, 0x5A, 0xA5]
     }
 }

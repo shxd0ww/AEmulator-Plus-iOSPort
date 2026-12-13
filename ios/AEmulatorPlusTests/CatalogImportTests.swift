@@ -168,13 +168,26 @@ final class CatalogImportTests: XCTestCase {
                 }
                 return
             } catch {
-                lastError = error
-                if firstError == nil { firstError = error }
+                lastError = Self.annotate(error)
+                if firstError == nil { firstError = Self.annotate(error) }
                 outcome.fallbacks.append("link failed: \(candidate.host ?? "?")")
             }
         }
         // The entry's own link explains a failure better than the last mirror that was tried.
         throw firstError ?? lastError
+    }
+
+    /// Hosts that answer a browser with a Cloudflare check instead of the file. A 403 from one of
+    /// them means the link is gated, not gone, and the report says so.
+    static let browserGatedHosts = ["mediafire.com", "samfw.com", "xdaforums.com", "androidfilehost.com"]
+
+    static func annotate(_ error: Error) -> Error {
+        guard case ProbeError.status(let code, let url) = error, code == 403 || code == 503,
+              let host = url.host, browserGatedHosts.contains(where: { host.hasSuffix($0) }) else {
+            return error
+        }
+        let reason = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        return ProbeError.unreadable("browser-gated: \(reason)")
     }
 
     /// The resolved link followed by every mirror the app would try, in order and deduplicated.

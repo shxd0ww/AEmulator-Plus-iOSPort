@@ -167,7 +167,7 @@ enum ProbeError: LocalizedError {
 /// What the probe learned about a ROM.
 struct ProbeResult {
     enum Container: String {
-        case zip, tar, sevenZip, xz, gzip, lz4, bzip2, payload, rawImage, sparse, boot, rar, kdz, nbh, sin, unknown
+        case zip, tar, sevenZip, xz, gzip, lz4, bzip2, payload, rawImage, sparse, boot, rar, kdz, nbh, sin, updateApp, unknown
     }
 
     var container: Container = .unknown
@@ -251,6 +251,10 @@ enum RemoteProbe {
         case .sevenZip:
             result.systemMagic = try await magicOfSevenZip(file)
             result.systemEntry = "7z"
+        case .updateApp:
+            result.systemMagic = "update.app"
+            result.systemEntry = file.url.lastPathComponent
+            result.note = "Huawei UPDATE.APP"
         case .rar, .kdz, .nbh, .sin:
             // Recognised container whose payload is only reachable after the full download.
             result.systemMagic = result.container.rawValue
@@ -276,6 +280,8 @@ enum RemoteProbe {
             return Array(bytes[offset..<(offset + pattern.count)]) == pattern
         }
         if has([0x50, 0x4B, 0x03, 0x04]) { return .zip }
+        // Huawei UPDATE.APP: a 0x60 byte signed header, then the partition images.
+        if has([0x55, 0xAA, 0x5A, 0xA5], at: 0x5C) { return .updateApp }
         // A raw flash dump starts with erased (zero) blocks; the importer carves the partitions out.
         if bytes.count >= 4096, !bytes.prefix(4096).contains(where: { $0 != 0 }) { return .rawImage }
         // A zip behind a vendor header (HTC CLICIMG: 256 bytes) is still a zip.

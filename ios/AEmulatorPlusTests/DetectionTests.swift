@@ -59,6 +59,27 @@ final class DetectionTests: XCTestCase {
         return image
     }
 
+    /// A Huawei UPDATE.APP: a signed header at 0x5C, no name table, and the system partition as a
+    /// plain ext4 image in the stream. The importer carves it the way it carves a proprietary dump.
+    func testHuaweiUpdateAppImports() throws {
+        let image = try Data(contentsOf: try systemImage())
+        var app = Data(repeating: 0, count: 0x360)
+        app.replaceSubrange(0x5C..<0x60, with: Data([0x55, 0xAA, 0x5A, 0xA5]))
+        app.append(Data("HW8916\0\0".utf8))
+        app.append(Data(repeating: 0x78, count: 512))
+        app.append(image)
+        let romURL = temp.appendingPathComponent("UPDATE.zip")
+        try app.write(to: romURL)
+
+        let importer = try FirmwareImporter()
+        let machine = temp.appendingPathComponent("machine")
+        let result = try importer.import(url: romURL, vmDirectory: machine,
+                                         settings: AppPrefs.shared.defaultsForNewSystems) { _, _ in }
+        XCTAssertEqual(result.image.release, "4.4.2")
+        let reader = try XCTUnwrap(Ext4Reader(url: machine.appendingPathComponent("system.img")))
+        XCTAssertNotNil(reader.readFile(path: "/build.prop"))
+    }
+
     /// A ROM zip whose system tree sits two archives deep — the shape the old scan stopped at.
     func testNestedZipWithSystemTreeImports() throws {
         let tree = temp.appendingPathComponent("tree")

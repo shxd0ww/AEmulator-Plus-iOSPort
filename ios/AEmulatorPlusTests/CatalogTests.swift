@@ -138,6 +138,28 @@ final class CatalogTests: XCTestCase {
         XCTAssertGreaterThan(Double(ok) / Double(roms.count), 0.9, "less than 90% of the catalog resolved")
     }
 
+    /// Container sniffing on the bytes the probe reads, including the Huawei UPDATE.APP header
+    /// (magic at 0x5C) that the EMUI entry in the catalog uses.
+    func testContainerSniffing() {
+        var updateApp = [UInt8](repeating: 0, count: 8192)
+        updateApp.replaceSubrange(0x5C..<0x60, with: [0x55, 0xAA, 0x5A, 0xA5])
+        XCTAssertEqual(RemoteProbe.container(of: updateApp, name: "UPDATE.zip"), .updateApp)
+
+        XCTAssertEqual(RemoteProbe.container(of: [0x50, 0x4B, 0x03, 0x04], name: "a.zip"), .zip)
+        XCTAssertEqual(RemoteProbe.container(of: [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00], name: "a"), .xz)
+
+        var erased = [UInt8](repeating: 0, count: 8192)
+        erased[4096] = 0x78
+        XCTAssertEqual(RemoteProbe.container(of: erased, name: "dump.bin"), .rawImage)
+
+        var ext4 = [UInt8](repeating: 0, count: 8192)
+        ext4[1080] = 0x53
+        ext4[1081] = 0xEF
+        XCTAssertEqual(RemoteProbe.container(of: ext4, name: "system"), .rawImage)
+
+        XCTAssertEqual(RemoteProbe.container(of: [0x00, 0x01, 0x02], name: "x"), .unknown)
+    }
+
     /// Entries whose upstream file is gone but which must stay in the catalog for parity.
     private func loadBaseline() throws -> [String] {
         guard let url = Bundle.main.url(forResource: "catalog_link_baseline", withExtension: "json")
