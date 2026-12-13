@@ -95,7 +95,7 @@ final class CatalogTests: XCTestCase {
         var failures: [String] = []
         var lines: [String] = []
 
-        for batch in roms.chunked(into: 12) {
+        for batch in roms.chunked(into: 6) {
             await withTaskGroup(of: (CatalogRom, Result<LinkResolution, Error>).self) { group in
                 for rom in batch {
                     group.addTask {
@@ -121,6 +121,9 @@ final class CatalogTests: XCTestCase {
                     }
                 }
             }
+            // Archive.org throttles bursts of metadata requests; a short pause between batches
+            // keeps the audit inside its rate limit.
+            try? await Task.sleep(nanoseconds: 300_000_000)
         }
 
         let report = """

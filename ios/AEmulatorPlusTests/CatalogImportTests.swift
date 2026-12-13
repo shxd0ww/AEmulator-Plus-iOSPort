@@ -96,11 +96,20 @@ final class CatalogImportTests: XCTestCase {
 
     /// Entries whose upstream file is gone; the catalog keeps them, the gate records them.
     private func loadBaseline() -> [String] {
-        guard let url = Bundle(for: CatalogImportTests.self)
-                .url(forResource: "catalog_link_baseline", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let list = try? JSONDecoder().decode([String].self, from: data) else { return [] }
-        return list
+        let candidates = [Bundle.main,
+                          Bundle(for: CatalogImportTests.self)]
+            .compactMap { $0.url(forResource: "catalog_link_baseline", withExtension: "json") }
+            + [URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .appendingPathComponent("../AEmulatorPlus/Resources/catalog_link_baseline.json")]
+        for url in candidates {
+            if let data = try? Data(contentsOf: url),
+               let list = try? JSONDecoder().decode([String].self, from: data) {
+                return list
+            }
+        }
+        print("catalog gate: the known-dead baseline could not be read")
+        return []
     }
 
     // MARK: one ROM

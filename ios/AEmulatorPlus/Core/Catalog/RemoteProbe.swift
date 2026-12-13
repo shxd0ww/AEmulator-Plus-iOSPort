@@ -12,11 +12,48 @@ struct RemoteFile {
     let acceptsRanges: Bool
     private let session: URLSession
 
+    /// Archive.org answers 403 to a burst of range requests; the same URL succeeds a few seconds
+    /// later. Only those hosts are retried on 403 - a Cloudflare challenge (samfw, forums) is a
+    /// deliberate answer and is reported as such.
+    static func isRateLimited(_ error: Error) -> Bool {
+        if let probe = error as? ProbeError, case .status(let code, let url) = probe {
+            let host = (url.host ?? "").lowercased()
+            let archive = host == "archive.org" || host.hasSuffix(".archive.org")
+            if code == 429 || code >= 500 { return true }
+            return archive && code == 403
+        }
+        if let urlError = error as? URLError {
+            return [.timedOut, .networkConnectionLost, .cannotConnectToHost, .dnsLookupFailed,
+                    .notConnectedToInternet, .cannotFindHost].contains(urlError.code)
+        }
+        return false
+    }
+
     static func open(_ url: URL, session: URLSession = .shared) async throws -> RemoteFile {
+        var attempt = 0
+        while true {
+            do { return try await openOnce(url, session: session) }
+            catch {
+                attempt += 1
+                guard attempt <= 3, isRateLimited(error) else { throw error }
+                let seconds = Double(attempt * attempt) + Double.random(in: 0...1.5)
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            }
+        }
+    }
+
+    private static func openOnce(_ url: URL, session: URLSession) async throws -> RemoteFile {
         var request = RemoteProbe.request(for: url)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.timeoutInterval = 90
-        var (data, response) = try await session.data(for: request)
+        var (bytes, response) = try await session.bytes(for: request)
+        // A server that ignores the range answers 200 and starts streaming the whole file; reading
+        // a handful of bytes and dropping the stream is what keeps a 3 GB probe cheap.
+        var head = Data()
+        for try await byte in bytes {
+            head.append(byte)
+            if head.count >= 8 { break }
+        }
         if let code = (response as? HTTPURLResponse)?.statusCode, code == 403, url.scheme == "http",
            var upgraded = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             upgraded.scheme = "https"
@@ -24,9 +61,11 @@ struct RemoteFile {
                 var retry = RemoteProbe.request(for: secure)
                 retry.setValue("bytes=0-0", forHTTPHeaderField: "Range")
                 retry.timeoutInterval = 90
-                if let (body, upgradedResponse) = try? await session.data(for: retry) {
-                    data = body
-                    response = upgradedResponse
+                (bytes, response) = try await session.bytes(for: retry)
+                head = Data()
+                for try await byte in bytes {
+                    head.append(byte)
+                    if head.count >= 8 { break }
                 }
             }
         }
@@ -45,12 +84,16 @@ struct RemoteFile {
                           acceptsRanges: http.statusCode == 206, session: session)
     }
 
-    /// Reads up to `length` bytes at `offset`. A server that ignores ranges still returns the right
-    /// bytes: the whole body is sliced instead.
+    /// Reads up to `length` bytes at `offset`. A server that ignores ranges (axisgsi and several
+    /// mirrors answer 200 and stream the whole 3 GB) is read as a stream and stopped early, so a
+    /// probe never pulls more than the bytes it needs.
     func read(offset: Int64, length: Int) async throws -> Data {
         guard length > 0 else { return Data() }
         let end = min(offset + Int64(length), size) - 1
         guard end >= offset else { return Data() }
+        if !acceptsRanges && size > Int64(length) * 4 {
+            return try await stream(offset: offset, length: length)
+        }
         var request = RemoteProbe.request(for: url)
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
         request.timeoutInterval = 90
@@ -64,6 +107,28 @@ struct RemoteFile {
             return data.subdata(in: start..<min(data.count, start + length))
         }
         return data
+    }
+}
+
+extension RemoteFile {
+    /// Reads the first `length` bytes of a server that ignores range requests, then hangs up.
+    func stream(offset: Int64, length: Int) async throws -> Data {
+        var request = RemoteProbe.request(for: url)
+        request.timeoutInterval = 90
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ProbeError.status((response as? HTTPURLResponse)?.statusCode ?? -1, url)
+        }
+        var out = Data()
+        out.reserveCapacity(length)
+        let skip = Int(min(offset, 64 << 20))
+        var index = 0
+        for try await byte in bytes {
+            if index < skip { index += 1; continue }
+            out.append(byte)
+            if out.count >= length { break }
+        }
+        return out
     }
 }
 

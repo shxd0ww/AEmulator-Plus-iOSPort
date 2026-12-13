@@ -327,23 +327,51 @@ enum LinkResolver {
             if let index = parts.firstIndex(of: "d"), parts.count > index + 1 { id = parts[index + 1] }
         }
         guard let fileId = id else { throw Failure.unresolved("drive.google.com") }
-        let base = "https://drive.usercontent.google.com/download?id=\(fileId)&export=download"
-        guard let start = URL(string: base) else { throw Failure.unresolved("drive.google.com") }
+        // The confirmation page (large files, virus scan warning) is a form whose hidden inputs
+        // carry the one-time uuid that drive.usercontent.google.com wants; posting the form is not
+        // allowed, the same fields go in the query string.
+        let page = "https://drive.google.com/uc?export=download&id=\(fileId)"
+        guard let start = URL(string: page) else { throw Failure.unresolved("drive.google.com") }
         let (data, _) = try await session.data(from: start)
-        let text = String(decoding: data.prefix(16384), as: UTF8.self)
-        guard let confirm = firstMatch(text, pattern: "name=\"confirm\" value=\"([^\"]+)\"")
-                ?? firstMatch(text, pattern: "confirm=([0-9A-Za-z_-]+)") else {
-            return start   // small files skip the confirmation page
+        let text = String(decoding: data.prefix(65536), as: UTF8.self)
+        var items: [URLQueryItem] = []
+        var seen = Set<String>()
+        for (name, value) in hiddenInputs(text) where seen.insert(name).inserted {
+            items.append(URLQueryItem(name: name, value: value))
         }
-        var items = URLComponents(string: base)?.queryItems ?? []
-        items.append(URLQueryItem(name: "confirm", value: confirm))
-        if let uuid = firstMatch(text, pattern: "name=\"uuid\" value=\"([^\"]+)\"") {
-            items.append(URLQueryItem(name: "uuid", value: uuid))
+        if items.isEmpty {
+            if let confirm = firstMatch(text, pattern: "confirm=([0-9A-Za-z_-]+)") {
+                items = [URLQueryItem(name: "id", value: fileId),
+                         URLQueryItem(name: "export", value: "download"),
+                         URLQueryItem(name: "confirm", value: confirm)]
+            } else {
+                return start   // small files skip the confirmation page
+            }
         }
-        components = URLComponents(string: base)
+        if !items.contains(where: { $0.name == "id" }) {
+            items.insert(URLQueryItem(name: "id", value: fileId), at: 0)
+        }
+        if !items.contains(where: { $0.name == "export" }) {
+            items.append(URLQueryItem(name: "export", value: "download"))
+        }
+        components = URLComponents(string: "https://drive.usercontent.google.com/download")
         components?.queryItems = items
         guard let resolved = components?.url else { throw Failure.unresolved("drive.google.com") }
         return resolved
+    }
+
+    /// Every hidden field of the first form on the page, in order.
+    static func hiddenInputs(_ html: String) -> [(String, String)] {
+        guard let regex = try? NSRegularExpression(
+            pattern: "<input[^>]*type=\"hidden\"[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"",
+            options: [.caseInsensitive]) else { return [] }
+        let range = NSRange(html.startIndex..<html.endIndex, in: html)
+        return regex.matches(in: html, range: range).compactMap { match in
+            guard match.numberOfRanges == 3,
+                  let name = Range(match.range(at: 1), in: html),
+                  let value = Range(match.range(at: 2), in: html) else { return nil }
+            return (String(html[name]), String(html[value]))
+        }
     }
 
     // MARK: MEGA
