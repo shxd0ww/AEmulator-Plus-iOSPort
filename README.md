@@ -29,8 +29,10 @@ like `AppPrefs.wrap()`.
 **Importer.** `Core/Import` is a real firmware pipeline, not a stub:
 
 * containers: ZIP, TAR, TAR.MD5, gzip/TGZ, **xz**, **lz4**, **bzip2**, **7z**, TWRP `.win`
-  backups, HTC NBH, Motorola SBF, Spreadtrum PAC, Sony SIN/FTF, ISO 9660 (Android-x86), raw and
-  Android-sparse images;
+  backups, HTC NBH, Motorola SBF, Spreadtrum PAC, Sony SIN/FTF, **Huawei UPDATE.APP**, ISO 9660
+  (Android-x86), raw and Android-sparse images. UPDATE.APP carries no name table, so its
+  partitions are carved: the stream is scanned for an ext4 superblock (checked for a plausible
+  block size and block count) and for the boot image's `ANDROID!` header;
 * OTA payloads: `system.new.dat` + `system.transfer.list`, Brotli `.br`, and **`payload.bin`**
   (full OTA, `update_metadata.proto`): REPLACE, REPLACE_XZ, REPLACE_BZ, ZERO and DISCARD
   operations are applied; incremental operations (BSDIFF/SOURCE_COPY/PUFFDIFF) are detected and
@@ -212,9 +214,14 @@ that were tried.
 
 * **Link gate** (every push): all 461 entries must resolve and serve a real archive — not a web
   page, not an error. Reported per ROM.
-* **Full import gate** (every push, one rotating shard of eight; nightly, all eight): each ROM is
-  downloaded, validated and imported, and the job fails if a single one fails. Reports are uploaded
-  as JSON artifacts with the mirror, the attempt count and the cause per ROM.
+* **Full import gate** (nightly, one shard of 24; `workflow_dispatch` can ask for every shard):
+  each ROM is downloaded, validated and imported, and the job fails if a single one fails. A shard
+  is about 19 ROMs, which keeps the download volume inside the job's 240 minute budget; a full
+  sweep of the catalog therefore takes 24 nights, and the link gate still covers all 461 entries
+  on every push. Reports are uploaded as JSON artifacts with the mirror, the attempt count and the
+  cause per ROM. Entries that only answer a browser (Cloudflare on MediaFire and samfw, the XDA
+  thread pages) are listed in `Resources/catalog_link_baseline.json` and printed as `KNOWN` with a
+  `browser-gated:` cause instead of failing the gate; the app opens them in its own web session.
 
 CI proves this on every push: `DownloadInstallTests` downloads a real 105 MB Nexus S factory image
 from the catalog over the network, checks the byte count and the SHA-256, runs the importer and
