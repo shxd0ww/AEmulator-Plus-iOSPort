@@ -34,15 +34,16 @@ jobs:
     steps:
       - id: pick
         run: |
+          # 72 shards of ~7 ROMs, and a night owns the three of its day: one job per chunk keeps
+          # each runner well inside its disk and time budget, so a single multi-gigabyte ROM cannot
+          # take the whole night down. The catalog is imported end to end once every 24 days.
           if [ -n "${{ inputs.only }}" ]; then
             echo 'shards=[1]' >> "$GITHUB_OUTPUT"
           elif [ "${{ inputs.shards }}" = "all" ]; then
-            echo 'shards=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]' >> "$GITHUB_OUTPUT"
+            echo "shards=[$(seq -s, 1 72)]" >> "$GITHUB_OUTPUT"
           else
-            # One shard a night: 24 shards of ~19 ROMs, so a shard finishes inside its timeout
-            # and the whole catalog is imported once every 24 days.
             n=$(( 10#$(date -u +%j) % 24 + 1 ))
-            echo "shards=[$n]" >> "$GITHUB_OUTPUT"
+            echo "shards=[$n,$((n + 24)),$((n + 48))]" >> "$GITHUB_OUTPUT"
           fi
 
   link:
@@ -142,7 +143,8 @@ jobs:
             | sed -E 's/.*iPhone 16 Pro \(([0-9A-F-]{36})\).*/iPhone 16 Pro/')
           echo "device=${DEVICE:-iPhone 16 Pro}" >> "$GITHUB_OUTPUT"
 
-      - name: Import catalog shard ${{ matrix.shard }}/24
+      - name: Import catalog shard ${{ matrix.shard }}/72
+        timeout-minutes: 150
         run: |
           set -o pipefail
           cd ios
@@ -153,9 +155,9 @@ jobs:
             : > /tmp/catalog-shard.log
             if TEST_RUNNER_AEMULATOR_CATALOG_MODE=full \
             TEST_RUNNER_AEMULATOR_CATALOG_ONLY="${{ inputs.only }}" \
-            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ inputs.only != '' && '1/1' || format('{0}/24', matrix.shard) }} \
-            TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=1500 \
-            TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=3 \
+            TEST_RUNNER_AEMULATOR_CATALOG_SHARD=${{ inputs.only != '' && '1/1' || format('{0}/72', matrix.shard) }} \
+            TEST_RUNNER_AEMULATOR_CATALOG_TIMEOUT=1200 \
+            TEST_RUNNER_AEMULATOR_CATALOG_CONCURRENCY=2 \
             TEST_RUNNER_AEMULATOR_CATALOG_REPORT=/tmp/catalog-shard-${{ matrix.shard }}.json \
             xcodebuild test \
             -project AEmulatorPlus.xcodeproj \

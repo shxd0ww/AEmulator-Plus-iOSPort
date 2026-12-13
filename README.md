@@ -214,11 +214,11 @@ that were tried.
 
 * **Link gate** (every push): all 461 entries must resolve and serve a real archive — not a web
   page, not an error. Reported per ROM.
-* **Full import gate** (nightly, one shard of 24; `workflow_dispatch` can ask for every shard):
-  each ROM is downloaded, validated and imported, and the job fails if a single one fails. A shard
-  is about 19 ROMs, which keeps the download volume inside the job's 240 minute budget; a full
-  sweep of the catalog therefore takes 24 nights, and the link gate still covers all 461 entries
-  on every push. Reports are uploaded as JSON artifacts with the mirror, the attempt count and the
+* **Full import gate** (nightly; `workflow_dispatch` can ask for every shard): each ROM is
+  downloaded, validated and imported, and the job fails if a single one fails. The catalog is cut
+  into 72 shards of about seven ROMs, and a night runs the three that belong to its day, so one
+  multi-gigabyte ROM cannot exhaust the runner's disk or its 150 minute step budget; a full sweep
+  takes 24 nights, and the link gate still covers all 461 entries on every push. Reports are uploaded as JSON artifacts with the mirror, the attempt count and the
   cause per ROM. Entries that only answer a browser (Cloudflare on MediaFire and samfw, the XDA
   thread pages) are listed in `Resources/catalog_link_baseline.json` and printed as `KNOWN` with a
   `browser-gated:` cause instead of failing the gate; the app opens them in its own web session.
